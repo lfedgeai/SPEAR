@@ -53,6 +53,8 @@ WASM-Rust 示例通过 `cargo build --release --target wasm32-wasip1` 构建，�
 
 ## Rust 示例列表（Rust guest SDK 编译为 WASM）
 
+- `wasm-rust/user_stream_chat_completion`：Rust-first 的交互式文本对话示例，采用 epoll 驱动 user stream，并支持 `/model` 与 `/exit` 命令
+  - 产物：`./build/rust/user_stream_chat_completion.wasm`
 - `wasm-rust/user_stream_live_caption`：Rust-first 的实时字幕示例，采用 epoll 驱动事件循环，并按 `app` / `protocol` / `rtasr_session` / `stream` 模块拆分
   - 产物：`./build/rust/user_stream_live_caption.wasm`
 - `wasm-rust/user_stream_voice_chat`：Rust-first 的语音对话示例，采用 epoll 驱动 user stream，并在转写完成后串接下游 Chat Completion
@@ -70,9 +72,10 @@ WASM-Rust 示例通过 `cargo build --release --target wasm32-wasip1` 构建，�
 
 该示例演示：
 
-1) 通过 `cchat_ctl_set_param` 开启 MCP（会话参数：`mcp.enabled=true`、`mcp.server_ids=["fs"]` 等）
-2) 运行时把 MCP tools 注入到 `tools`
-3) 通过 `AUTO_TOOL_CALL` 让运行时自动执行模型返回的 MCP tool call
+1) 通过 `cchat_ctl(GET_AVAILABLE_MCP_SERVERS)` 发现当前 task/session 可用的 MCP servers
+2) 通过 `cchat_ctl_set_param` 开启 MCP（会话参数：`mcp.enabled=true`、`mcp.server_ids=["fs"]` 等）
+3) 运行时把 MCP tools 注入到 `tools`
+4) 通过 `AUTO_TOOL_CALL` 让运行时自动执行模型返回的 MCP tool call
 
 ### 前置条件
 

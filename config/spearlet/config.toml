@@ -54,6 +54,9 @@ file = "./logs/spearlet.log"
 [spearlet.ai]
 # Backend routing policy / 后端路由策略
 default_policy = "weighted_random"
+# Skip TLS certificate verification for remote AI HTTP requests (dev-only) /
+# 对远端 AI HTTP 请求跳过 TLS 证书校验（仅建议开发环境）
+insecure_skip_verify = true
 # Backend snapshot report interval (ms) / backend 快照上报间隔（毫秒）
 backend_report_interval_ms = 60000
 

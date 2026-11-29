@@ -42,7 +42,7 @@ export default function ObjectPickerModal(props: {
           description="Pick an object from the catalog for the current form."
         />
 
-        <div className="space-y-3">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -50,7 +50,7 @@ export default function ObjectPickerModal(props: {
             data-testid="object-picker-filter"
           />
 
-          <div className="overflow-hidden rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--background))]">
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--background))]">
             <div className="grid grid-cols-12 border-b border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
               <div className="col-span-6">Object</div>
               <div className="col-span-2">Size</div>
@@ -59,15 +59,22 @@ export default function ObjectPickerModal(props: {
             </div>
 
             {objectsQuery.isLoading ? (
-              <div className="p-3 text-sm text-[hsl(var(--muted-foreground))]">Loading…</div>
+              <div className="min-h-[280px] p-3 text-sm text-[hsl(var(--muted-foreground))]">
+                Loading…
+              </div>
             ) : objectsQuery.isError ? (
-              <div className="p-3 text-sm text-[hsl(var(--muted-foreground))]">
+              <div className="min-h-[280px] p-3 text-sm text-[hsl(var(--muted-foreground))]">
                 Failed to load objects
               </div>
             ) : rows.length === 0 ? (
-              <div className="p-3 text-sm text-[hsl(var(--muted-foreground))]">No objects</div>
+              <div className="min-h-[280px] p-3 text-sm text-[hsl(var(--muted-foreground))]">
+                No objects
+              </div>
             ) : (
-              <div className="max-h-[280px] overflow-auto">
+              <div
+                className="min-h-[280px] overflow-y-auto"
+                data-testid="object-picker-scroll-region"
+              >
                 {rows.map((object) => (
                   <div
                     key={object.key}

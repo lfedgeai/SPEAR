@@ -10,6 +10,7 @@
 
 - 可复用的 `user stream` 状态管理
 - 可复用的 `SSF v1` / stream 协议解析
+- 可复用的 chat completion 响应视图与文本提取
 - 可复用的 RTASR transcript 事件解析
 - 面向 app 编排的 RTASR 基础会话骨架
 
@@ -28,6 +29,7 @@
 - `ctl_pump`：`user_stream_ctl_*` 事件 draining 辅助
 - `event_loop`：轻量 `EpollDriver` 与 ready-event wrapper
 - `app_event`：把底层 ready event 分类成逻辑 `AppEvent`
+- `chat_response`：类型化 chat completion 响应视图与 `display_text()` 提取辅助
 - `stream`：`ManagedStream`、`StreamEndpoint`、`BufferedTextOutput`
 - `user_stream_protocol`：`SSF v1` / `CTRL(open)` / `utterance_begin` 解析辅助
 - `rtasr_protocol`：transcript 事件解析辅助

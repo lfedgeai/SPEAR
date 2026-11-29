@@ -7,7 +7,12 @@ import type {
   AiBackendRemoteInput,
   AiBackendSummary,
 } from '@/api/ai-backends'
-import { AI_BACKEND_PROVIDERS } from './backendFamilyRegistry'
+import {
+  AI_BACKEND_PROVIDER_FAMILIES,
+  OPENAI_COMPATIBLE_REMOTE_PROVIDER_FAMILIES,
+  resolveCanonicalProviderFamily,
+  STRUCTURED_REMOTE_PROVIDER_FAMILIES,
+} from './backendFamilyRegistry'
 
 export type BackendDetailSummaryView = {
   operations: string[]
@@ -26,25 +31,22 @@ function isOpenAiRemoteInput(
   value?: AiBackendRemoteInput,
 ): value is Extract<
   AiBackendRemoteInput,
-  { provider_family: typeof AI_BACKEND_PROVIDERS.OPENAI }
+  { provider_family: typeof AI_BACKEND_PROVIDER_FAMILIES.OPENAI }
 > {
-  return value?.provider_family === AI_BACKEND_PROVIDERS.OPENAI
+  return value?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.OPENAI
 }
 
 function isOllamaRemoteInput(
   value?: AiBackendRemoteInput,
 ): value is Extract<
   AiBackendRemoteInput,
-  { provider_family: typeof AI_BACKEND_PROVIDERS.OLLAMA }
+  { provider_family: typeof AI_BACKEND_PROVIDER_FAMILIES.OLLAMA }
 > {
-  return value?.provider_family === AI_BACKEND_PROVIDERS.OLLAMA
+  return value?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.OLLAMA
 }
 
 function usesStructuredRemoteProviderInput(provider: string): boolean {
-  return (
-    provider === AI_BACKEND_PROVIDERS.OPENAI ||
-    provider === AI_BACKEND_PROVIDERS.OLLAMA
-  )
+  return STRUCTURED_REMOTE_PROVIDER_FAMILIES.has(provider)
 }
 
 export function resolveBackendDetailSummary(
@@ -52,7 +54,12 @@ export function resolveBackendDetailSummary(
 ): BackendDetailSummaryView {
   const remoteOpenAi = isOpenAiRemoteInput(backend.remote) ? backend.remote : undefined
   const remoteOllama = isOllamaRemoteInput(backend.remote) ? backend.remote : undefined
-  const normalizedProvider = backend.provider.trim().toLowerCase()
+  const normalizedProvider = resolveCanonicalProviderFamily({
+    hosting: backend.hosting === 'local' ? 'local' : 'remote',
+    provider: backend.provider,
+    remote_provider_family: backend.remote?.provider_family,
+    local_provider_family: backend.local?.provider_family,
+  })
 
   return {
     operations: usesStructuredRemoteProviderInput(normalizedProvider)
@@ -67,19 +74,18 @@ export function resolveBackendDetailSummary(
     baseUrl: usesStructuredRemoteProviderInput(normalizedProvider)
       ? remoteOpenAi?.config.base_url || remoteOllama?.config.base_url || ''
       : backend.spec?.base_url || '',
-    credentialRef:
-      normalizedProvider === AI_BACKEND_PROVIDERS.OPENAI
-        ? remoteOpenAi?.config.credential_ref || ''
-        : !usesStructuredRemoteProviderInput(normalizedProvider)
-          ? backend.credential_ref || backend.spec?.credential_ref || ''
-          : '',
+    credentialRef: OPENAI_COMPATIBLE_REMOTE_PROVIDER_FAMILIES.has(normalizedProvider)
+      ? remoteOpenAi?.config.credential_ref || ''
+      : !usesStructuredRemoteProviderInput(normalizedProvider)
+        ? backend.credential_ref || backend.spec?.credential_ref || ''
+        : '',
   }
 }
 
 export function resolveBackendProviderFields(
   backend: AiBackendSummary,
 ): BackendDetailProviderField[] {
-  if (backend.local?.provider_family === AI_BACKEND_PROVIDERS.LLAMACPP) {
+  if (backend.local?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP) {
     const fields: BackendDetailProviderField[] = []
     const config = backend.local.config
     if (config.model_url) fields.push({ label: 'Model URL', value: config.model_url })
@@ -99,7 +105,7 @@ export function resolveBackendProviderFields(
     return fields
   }
 
-  if (backend.local?.provider_family === AI_BACKEND_PROVIDERS.VLLM) {
+  if (backend.local?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.VLLM) {
     const fields: BackendDetailProviderField[] = []
     const config = backend.local.config
     if (config.mode) fields.push({ label: 'Mode', value: config.mode })

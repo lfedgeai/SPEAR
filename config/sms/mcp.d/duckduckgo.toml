@@ -1,8 +1,6 @@
 server_id = "duckduckgo-search"
 display_name = "DuckDuckGo Search"
 transport = "stdio"
-tool_namespace = ""
-allowed_tools = ["duckduckgo_search"]
 
 [stdio]
 command = "npx"

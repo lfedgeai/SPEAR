@@ -79,6 +79,8 @@
 - 新增 `DELETE /admin/api/tasks/{task_id}` 的 Web Admin 代理接口。
 - 在任务列表页和任务详情页补充了删除入口。
 - Web Admin 现在会向协同删除 API 提交 `reason` 与 `force` 参数。
+- 任务视角的管理台实例列表现在会先校验 task 是否仍存在，再读取 instance index；这样在 task 元数据已删除后，orphan instance 行不会再被误展示为该 task 的 active replica。
+- SMS 现在也会在控制面边界主动收敛 orphan instance：启动时执行一次 orphan sweep，而 `ReportInstance` 对于 `task_id` 已不存在的实例上报会直接拒绝并 tombstone，避免残留状态被重新写回索引。
 
 ### 4.2 代码组织整理
 

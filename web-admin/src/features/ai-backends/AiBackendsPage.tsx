@@ -29,10 +29,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 
 import AiBackendEditorDialog from './AiBackendEditorDialog'
-import LocalBackendCreateDialog from './LocalBackendCreateDialog'
+import BackendTemplatePickerDialog from './BackendTemplatePickerDialog'
 import type { PlacementPolicyInput } from './AiBackendEditorForm'
-import RemoteBackendCreateDialog from './RemoteBackendCreateDialog'
-import { AI_BACKEND_PROVIDERS, REMOTE_PROVIDER_OPTIONS } from './backendFamilyRegistry'
+import {
+  AI_BACKEND_PROVIDER_FAMILIES,
+  getAiBackendProviderLabel,
+  REMOTE_PROVIDER_FAMILY_OPTIONS,
+} from './backendFamilyRegistry'
+import { getAiBackendTemplate, type AiBackendTemplateId } from './backendTemplates'
+import TemplateBackendCreateDialog from './TemplateBackendCreateDialog'
 
 function StateBadge(props: { state: string }) {
   if (props.state === 'enabled') return <Badge variant="success">enabled</Badge>
@@ -85,10 +90,11 @@ function summarizeBackendStatusReason(statuses: AiBackendNodeStatusSnapshot[] | 
 export default function AiBackendsPage() {
   const queryClient = useQueryClient()
   const [editDialogOpen, setEditDialogOpen] = useState(false)
-  const [remoteCreateOpen, setRemoteCreateOpen] = useState(false)
-  const [localCreateOpen, setLocalCreateOpen] = useState(false)
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
+  const [selectedCreateTemplateId, setSelectedCreateTemplateId] = useState<AiBackendTemplateId | null>(
+    null,
+  )
   const [editingBackend, setEditingBackend] = useState<AiBackendSummary | null>(null)
-  const [createMenuOpen, setCreateMenuOpen] = useState(false)
   const [viewMode, setViewMode] = useState<'backends' | 'models'>('backends')
   const [search, setSearch] = useState('')
   const [hostingFilter, setHostingFilter] = useState<'all' | 'remote' | 'local'>('all')
@@ -98,6 +104,13 @@ export default function AiBackendsPage() {
   )
   const [pageSize, setPageSize] = useState(20)
   const [page, setPage] = useState(1)
+  const selectedCreateTemplate = selectedCreateTemplateId
+    ? getAiBackendTemplate(selectedCreateTemplateId)
+    : undefined
+  const guidedCreateTemplate =
+    selectedCreateTemplate?.input_mode === 'guided' ? selectedCreateTemplate : undefined
+  const customCreateTemplate =
+    selectedCreateTemplate?.input_mode === 'custom' ? selectedCreateTemplate : undefined
 
   const query = useQuery({
     queryKey: ['ai-backends', search, hostingFilter, stateFilter, pageSize, page],
@@ -139,10 +152,10 @@ export default function AiBackendsPage() {
 
       const supportsRemotePreflight =
         input.backend.hosting === 'remote' &&
-        REMOTE_PROVIDER_OPTIONS.includes(input.backend.provider)
+        REMOTE_PROVIDER_FAMILY_OPTIONS.includes(input.backend.provider)
       const supportsLocalPreflight =
         input.backend.hosting === 'local' &&
-        input.backend.provider === AI_BACKEND_PROVIDERS.LLAMACPP
+        input.backend.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       if ((supportsRemotePreflight || supportsLocalPreflight) && targetNodeUuids.length > 0) {
         const preflight = await preflightAiBackend({
           backend: input.backend,
@@ -271,39 +284,14 @@ export default function AiBackendsPage() {
           >
             Refresh
           </Button>
-          <div className="relative">
-            <Button onClick={() => setCreateMenuOpen((open) => !open)}>Create Backend</Button>
-            {createMenuOpen ? (
-              <div className="absolute right-0 z-10 mt-2 w-56 rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-1 shadow-md">
-                <button
-                  className="flex w-full flex-col rounded-[calc(var(--radius)-4px)] px-3 py-2 text-left hover:bg-[hsl(var(--muted))]"
-                  onClick={() => {
-                    setCreateMenuOpen(false)
-                    setEditingBackend(null)
-                    setRemoteCreateOpen(true)
-                  }}
-                >
-                  <span className="text-sm font-medium">Create Remote Backend</span>
-                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                    For OpenAI, Ollama, and other external endpoints.
-                  </span>
-                </button>
-                <button
-                  className="flex w-full flex-col rounded-[calc(var(--radius)-4px)] px-3 py-2 text-left hover:bg-[hsl(var(--muted))]"
-                  onClick={() => {
-                    setCreateMenuOpen(false)
-                    setEditingBackend(null)
-                    setLocalCreateOpen(true)
-                  }}
-                >
-                  <span className="text-sm font-medium">Create Local Backend</span>
-                  <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                    For node-local runtimes like llama.cpp and vLLM.
-                  </span>
-                </button>
-              </div>
-            ) : null}
-          </div>
+          <Button
+            onClick={() => {
+              setEditingBackend(null)
+              setTemplatePickerOpen(true)
+            }}
+          >
+            Add Backend
+          </Button>
         </div>
       </div>
 
@@ -470,7 +458,7 @@ export default function AiBackendsPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2">
-                        <div className="font-mono text-xs">{backend.provider}</div>
+                        <div className="text-xs">{getAiBackendProviderLabel(backend.provider)}</div>
                         <div className="font-mono text-xs text-[hsl(var(--muted-foreground))]">
                           {backend.model}
                         </div>
@@ -551,7 +539,7 @@ export default function AiBackendsPage() {
                       className="border-t border-[hsl(var(--border))]"
                     >
                       <td className="px-3 py-2">
-                        <div className="font-medium">{view.provider}</div>
+                        <div className="font-medium">{getAiBackendProviderLabel(view.provider)}</div>
                         <div className="font-mono text-xs text-[hsl(var(--muted-foreground))]">
                           {view.model}
                         </div>
@@ -614,17 +602,38 @@ export default function AiBackendsPage() {
         </CardContent>
       </Card>
 
-      <RemoteBackendCreateDialog
-        open={remoteCreateOpen}
-        onOpenChange={setRemoteCreateOpen}
+      <BackendTemplatePickerDialog
+        open={templatePickerOpen}
+        onOpenChange={setTemplatePickerOpen}
+        onSelectTemplate={(templateId) => {
+          setTemplatePickerOpen(false)
+          setSelectedCreateTemplateId(templateId)
+        }}
+      />
+
+      <TemplateBackendCreateDialog
+        open={!!guidedCreateTemplate}
+        template={guidedCreateTemplate}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedCreateTemplateId(null)
+          }
+        }}
         onSubmit={async (input, placementPolicy) => {
           await createMutation.mutateAsync({ backend: input, placementPolicy })
         }}
       />
 
-      <LocalBackendCreateDialog
-        open={localCreateOpen}
-        onOpenChange={setLocalCreateOpen}
+      <AiBackendEditorDialog
+        open={!!customCreateTemplate}
+        title={customCreateTemplate?.editor_title}
+        description={customCreateTemplate?.editor_description}
+        submitLabel={customCreateTemplate?.submit_label}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedCreateTemplateId(null)
+          }
+        }}
         onSubmit={async (input, placementPolicy) => {
           await createMutation.mutateAsync({ backend: input, placementPolicy })
         }}

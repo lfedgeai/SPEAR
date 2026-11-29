@@ -471,3 +471,53 @@ async fn test_deleting_task_preserves_status_on_runtime_updates() {
     .unwrap();
     assert!(complete_resp.get_ref().success);
 }
+
+#[tokio::test]
+async fn test_report_instance_rejects_missing_task_and_does_not_store_orphan() {
+    let sms_service = create_test_sms_service().await;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let instance_id = Uuid::new_v4().to_string();
+    let task_id = Uuid::new_v4().to_string();
+
+    let report = InstanceRegistryServiceTrait::report_instance(
+        &sms_service,
+        Request::new(Instance {
+            instance_id: instance_id.clone(),
+            task_id: task_id.clone(),
+            node_uuid: "node-orphan".to_string(),
+            status: InstanceStatus::Running as i32,
+            created_at_ms: now_ms,
+            updated_at_ms: now_ms,
+            last_seen_ms: now_ms,
+            current_execution_id: String::new(),
+            metadata: std::collections::HashMap::new(),
+        }),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+
+    assert!(!report.accepted);
+
+    let stored = ExecutionIndexServiceTrait::get_instance(
+        &sms_service,
+        Request::new(crate::proto::sms::GetInstanceRequest { instance_id }),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(!stored.found);
+
+    let task_rows = ExecutionIndexServiceTrait::list_task_instances(
+        &sms_service,
+        Request::new(ListTaskInstancesRequest {
+            task_id,
+            limit: 10,
+            page_token: String::new(),
+        }),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(task_rows.instances.is_empty());
+}

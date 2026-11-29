@@ -623,5 +623,5 @@ JS_SAMPLES ?= chat_completion chat_completion_tool_sum router_filter_keyword use
 BUILD_JS_SAMPLES ?= 1
 SAMPLES_RUST_DIR ?= samples/wasm-rust
 SAMPLES_RUST_BUILD ?= $(SAMPLES_BUILD)/rust
-RUST_SAMPLES ?= user_stream_live_caption user_stream_voice_chat
+RUST_SAMPLES ?= user_stream_chat_completion user_stream_live_caption user_stream_voice_chat
 BUILD_RUST_SAMPLES ?= 1

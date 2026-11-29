@@ -208,12 +208,8 @@ impl BackendPreflightProviderFamily {
         outcome: BackendPreflightOutcomeResponse,
     ) -> BackendPreflightProviderResultResponse {
         match self {
-            Self::OpenAiCompatible => {
-                BackendPreflightProviderResultResponse::OpenAiCompatible {
-                    outcome: BackendPreflightOpenAiCompatibleOutcomeResponse::from_generic(
-                        outcome,
-                    ),
-                }
+            Self::OpenAiCompatible => BackendPreflightProviderResultResponse::OpenAiCompatible {
+                outcome: BackendPreflightOpenAiCompatibleOutcomeResponse::from_generic(outcome),
             },
             Self::Qwen => BackendPreflightProviderResultResponse::Qwen {
                 outcome: BackendPreflightOpenAiCompatibleOutcomeResponse::from_generic(outcome),
@@ -387,7 +383,7 @@ fn backend_preflight_failure_response(
 /// POST /internal/ai/backends/preflight
 /// 在 SPEARlet 节点本地验证 remote backend 的可达性与权限。
 pub(super) async fn preflight_backend(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     Json(body): Json<BackendPreflightRequest>,
 ) -> (StatusCode, Json<BackendPreflightResponse>) {
     if body.backend.hosting.trim().to_ascii_lowercase() != "remote" {
@@ -442,7 +438,8 @@ pub(super) async fn preflight_backend(
         .requested_checks
         .unwrap_or_else(|| default_requested_checks(&spec));
     let http = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .danger_accept_invalid_certs(state.config.ai.insecure_skip_verify)
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
     let report = preflight_remote_backend(&http, &resolver, &spec, &requested_checks).await;

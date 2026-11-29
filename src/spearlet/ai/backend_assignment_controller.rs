@@ -147,6 +147,7 @@ impl BackendAssignmentController {
         Arc::new_cyclic(|weak| Self {
             http: Client::builder()
                 .connect_timeout(Duration::from_secs(15))
+                .danger_accept_invalid_certs(config.ai.insecure_skip_verify)
                 .build()
                 .unwrap_or_else(|_| Client::new()),
             llamacpp: LlamaCppSupervisor::new(config.as_ref()),
@@ -745,8 +746,8 @@ mod tests {
     use super::*;
     use crate::ai_backend_types::{
         BACKEND_FAMILY_LLAMACPP, BACKEND_FAMILY_OLLAMA_CHAT, BACKEND_FAMILY_VLLM,
-        BACKEND_FAMILY_VLLM_OPENAI_COMPATIBLE,
-        BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI, BACKEND_PROVIDER_VLLM,
+        BACKEND_FAMILY_VLLM_OPENAI_COMPATIBLE, BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI,
+        BACKEND_PROVIDER_VLLM,
     };
     use crate::proto::sms::{
         AiBackendDesiredState, AiBackendManagementMode, AiBackendPlacementRecord, AiBackendRecord,
@@ -876,7 +877,8 @@ mod tests {
         let mut client = test_client();
         let mut runtime_backends = Vec::new();
         let mut live_local_ids = std::collections::HashSet::new();
-        let mut assignment = sample_assignment(AiBackendHosting::Remote, BACKEND_FAMILY_OLLAMA_CHAT);
+        let mut assignment =
+            sample_assignment(AiBackendHosting::Remote, BACKEND_FAMILY_OLLAMA_CHAT);
         let backend = assignment.backend.as_mut().expect("backend");
         backend.provider = BACKEND_PROVIDER_OLLAMA.to_string();
         backend.credential_ref = None;
@@ -913,7 +915,10 @@ mod tests {
         let status = controller
             .materialize_assignment(
                 &mut client,
-                &clear_assignment_base_url(sample_assignment(AiBackendHosting::Local, BACKEND_FAMILY_VLLM)),
+                &clear_assignment_base_url(sample_assignment(
+                    AiBackendHosting::Local,
+                    BACKEND_FAMILY_VLLM,
+                )),
                 &mut runtime_backends,
                 &mut live_local_ids,
                 "node-1",
@@ -935,7 +940,10 @@ mod tests {
         let status = controller
             .materialize_assignment(
                 &mut client,
-                &clear_assignment_base_url(sample_assignment(AiBackendHosting::Local, BACKEND_FAMILY_VLLM)),
+                &clear_assignment_base_url(sample_assignment(
+                    AiBackendHosting::Local,
+                    BACKEND_FAMILY_VLLM,
+                )),
                 &mut runtime_backends,
                 &mut live_local_ids,
                 "node-1",

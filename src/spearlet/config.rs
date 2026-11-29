@@ -367,6 +367,11 @@ impl AppConfig {
                 config.spearlet.ai.enable_stub_backend = b;
             }
         }
+        if let Ok(v) = std::env::var("SPEARLET_AI_INSECURE_SKIP_VERIFY") {
+            if let Ok(b) = v.parse::<bool>() {
+                config.spearlet.ai.insecure_skip_verify = b;
+            }
+        }
         if let Ok(v) = std::env::var("SPEARLET_AI_BACKEND_CONTROL_PLANE_POLL_INTERVAL_MS") {
             if let Ok(n) = v.parse::<u64>() {
                 config
@@ -562,6 +567,9 @@ impl SpearletConfig {
 pub struct AiConfig {
     pub default_policy: Option<String>,
     pub enable_stub_backend: bool,
+    /// Whether remote AI HTTP clients should skip TLS certificate verification.
+    /// 远端 AI HTTP 客户端是否跳过 TLS 证书校验。
+    pub insecure_skip_verify: bool,
     /// Unified AI backend control-plane polling configuration
     /// / 统一 AI backend 控制面轮询配置
     pub backend_control_plane_sync: BackendControlPlaneSyncConfig,
@@ -579,6 +587,7 @@ impl Default for AiConfig {
         Self {
             default_policy: None,
             enable_stub_backend: true,
+            insecure_skip_verify: true,
             backend_control_plane_sync: BackendControlPlaneSyncConfig::default(),
             backend_report_interval_ms: 60_000,
             credentials: Vec::new(),
@@ -607,6 +616,8 @@ impl Default for BackendControlPlaneSyncConfig {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::OnceLock;
+
     use super::{
         validate_spearlet_config, AiBackendConfig, AiBackendProviderView, AiBackendTypedView,
         AiConfig, LocalBackendProviderView, RemoteBackendProviderView, SpearletConfig,
@@ -616,10 +627,59 @@ mod tests {
         BACKEND_PROVIDER_LLAMACPP, BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI,
     };
 
+    static ENV_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+
     #[test]
     fn ai_config_uses_expected_backend_report_interval_by_default() {
         let config = AiConfig::default();
         assert_eq!(config.backend_report_interval_ms, 60_000);
+        assert!(config.insecure_skip_verify);
+    }
+
+    #[test]
+    fn load_with_cli_allows_disabling_ai_insecure_skip_verify_via_env() {
+        let _guard = ENV_LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .expect("lock env");
+        let temp_home = std::env::temp_dir().join(format!(
+            "spearlet-config-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("unix epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&temp_home).expect("create temp spear home");
+        std::env::set_var("SPEAR_HOME", &temp_home);
+        std::env::remove_var("SPEARLET_AI_INSECURE_SKIP_VERIFY");
+        std::env::set_var("SPEARLET_AI_INSECURE_SKIP_VERIFY", "false");
+
+        let args = crate::spearlet::config::CliArgs {
+            config: None,
+            node_name: None,
+            grpc_addr: None,
+            http_addr: None,
+            sms_grpc_addr: None,
+            sms_http_addr: None,
+            storage_backend: None,
+            storage_path: None,
+            local_models_dir: None,
+            auto_register: None,
+            log_level: None,
+            log_format: None,
+            log_file: None,
+            sms_connect_timeout_ms: None,
+            sms_connect_retry_ms: None,
+            reconnect_total_timeout_ms: None,
+        };
+        let config = super::AppConfig::load_with_cli(&args).expect("load config");
+
+        assert!(!config.spearlet.ai.insecure_skip_verify);
+
+        std::env::remove_var("SPEARLET_AI_INSECURE_SKIP_VERIFY");
+        std::env::remove_var("SPEAR_HOME");
+        let _ = std::fs::remove_dir_all(temp_home);
     }
 
     #[test]
@@ -1153,9 +1213,7 @@ impl LocalBackendConfigView {
             CanonicalBackendProvider::Internal => LocalBackendProviderView::Internal(self),
             CanonicalBackendProvider::OpenAi
             | CanonicalBackendProvider::Qwen
-            | CanonicalBackendProvider::Unknown(_) => {
-                LocalBackendProviderView::Unknown(self)
-            }
+            | CanonicalBackendProvider::Unknown(_) => LocalBackendProviderView::Unknown(self),
         }
     }
 }

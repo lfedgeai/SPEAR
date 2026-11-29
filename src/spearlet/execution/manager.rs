@@ -16,7 +16,7 @@ use super::{
     instance::{HealthStatus, InstanceId, InstanceStatus, TaskInstance},
     runtime::{
         ExecutionCompletionEvent, ExecutionContext, ExecutionStatus as RuntimeExecutionStatus,
-        RuntimeManager,
+        InstanceLifecycleEvent, InstanceLifecycleState, RuntimeManager,
     },
     scheduler::{InstanceScheduler, SchedulingPolicy},
     sms_reporter::{SmsAppendLogLine, SmsReporter},
@@ -328,7 +328,7 @@ impl TaskExecutionManager {
     /// Create a new task execution manager / 创建新的任务执行管理器
     pub async fn new(
         config: TaskExecutionManagerConfig,
-        runtime_manager: Arc<RuntimeManager>,
+        mut runtime_manager: Arc<RuntimeManager>,
         spearlet_config: Arc<crate::spearlet::config::SpearletConfig>,
         sms_channel: Option<Channel>,
     ) -> ExecutionResult<Arc<Self>> {
@@ -338,6 +338,14 @@ impl TaskExecutionManager {
         let (work_sender, work_receiver) = mpsc::unbounded_channel();
         let (shutdown_sender, shutdown_receiver) = oneshot::channel();
         let (completion_sender, completion_receiver) = mpsc::unbounded_channel();
+        let (instance_lifecycle_sender, instance_lifecycle_receiver) = mpsc::unbounded_channel();
+
+        Arc::get_mut(&mut runtime_manager)
+            .ok_or_else(|| ExecutionError::InvalidConfiguration {
+                message: "runtime manager must not be shared before TaskExecutionManager::new"
+                    .to_string(),
+            })?
+            .bind_instance_lifecycle_sender(instance_lifecycle_sender);
 
         let sms_channel = if let Some(ch) = sms_channel {
             Some(ch)
@@ -391,6 +399,13 @@ impl TaskExecutionManager {
         tokio::spawn(async move {
             manager_clone
                 .run_async_completion_loop(completion_receiver)
+                .await;
+        });
+
+        let manager_clone = manager.clone();
+        tokio::spawn(async move {
+            manager_clone
+                .run_instance_lifecycle_loop(instance_lifecycle_receiver)
                 .await;
         });
 
@@ -1766,7 +1781,29 @@ impl TaskExecutionManager {
         .map_err(|_| ExecutionError::ExecutionTimeout {
             timeout_ms: self.config.instance_creation_timeout_ms,
         })??;
-        runtime.start_instance(&instance).await?;
+        if let Err(start_error) = runtime.start_instance(&instance).await {
+            // Best-effort cleanup keeps partially initialized runtime resources from leaking when
+            // startup fails before the instance is registered into manager state.
+            // 在实例尚未注册进 manager 状态前，如果启动失败，这里尽力清理 runtime 侧的半初始化资源，避免泄漏。
+            instance.set_status(InstanceStatus::Error(start_error.to_string()));
+            if let Err(stop_error) = runtime.stop_instance(&instance).await {
+                warn!(
+                    instance_id = %instance.id(),
+                    task_id = %instance.task_id(),
+                    error = %stop_error,
+                    "failed to stop instance after startup failure"
+                );
+            }
+            if let Err(cleanup_error) = runtime.cleanup_instance(&instance).await {
+                warn!(
+                    instance_id = %instance.id(),
+                    task_id = %instance.task_id(),
+                    error = %cleanup_error,
+                    "failed to cleanup instance after startup failure"
+                );
+            }
+            return Err(start_error);
+        }
         Ok(instance)
     }
 
@@ -1913,6 +1950,109 @@ impl TaskExecutionManager {
     ) {
         while let Some(ev) = receiver.recv().await {
             let _ = self.complete_inflight_execution(ev).await;
+        }
+    }
+
+    /// Consume runtime-reported instance lifecycle events from all runtimes.
+    /// 消费所有运行时上报的实例生命周期事件。
+    async fn run_instance_lifecycle_loop(
+        &self,
+        mut receiver: mpsc::UnboundedReceiver<InstanceLifecycleEvent>,
+    ) {
+        while let Some(event) = receiver.recv().await {
+            self.handle_instance_lifecycle_event(event).await;
+        }
+    }
+
+    /// Synthesize a failed execution completion when a runtime dies mid-flight.
+    /// 当运行时在执行过程中异常退出时，合成一条失败的 execution 完成事件。
+    fn emit_runtime_fatal_completion_if_needed(
+        &self,
+        instance: &Arc<TaskInstance>,
+        reason: &str,
+        runtime_metadata: std::collections::HashMap<String, serde_json::Value>,
+    ) {
+        let Some(execution_id) = instance.current_execution_id() else {
+            return;
+        };
+        if !self.inflight_async_executions.contains_key(&execution_id) {
+            return;
+        }
+        let _ = self.completion_sender.send(ExecutionCompletionEvent {
+            execution_id,
+            execution_status: RuntimeExecutionStatus::Failed,
+            completed_at_ms: chrono::Utc::now().timestamp_millis(),
+            duration_ms: 0,
+            output: Vec::new(),
+            error_message: Some(reason.to_string()),
+            runtime_metadata,
+        });
+    }
+
+    /// Apply one runtime lifecycle event to in-memory state and cleanup flows.
+    /// 将单条运行时生命周期事件应用到内存状态和清理流程。
+    async fn handle_instance_lifecycle_event(&self, event: InstanceLifecycleEvent) {
+        let instance = event.instance.clone();
+        let instance_id = instance.id().to_string();
+        let registered = self.instances.contains_key(&instance_id);
+
+        match event.state {
+            InstanceLifecycleState::Starting => {
+                instance.set_status(InstanceStatus::Starting);
+            }
+            InstanceLifecycleState::Ready => {
+                instance.set_status(InstanceStatus::Ready);
+            }
+            InstanceLifecycleState::Stopping => {
+                instance.set_status(InstanceStatus::Stopping);
+            }
+            InstanceLifecycleState::Stopped => {
+                instance.set_status(InstanceStatus::Stopped);
+            }
+            InstanceLifecycleState::FatalExit => {
+                let reason = event
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "runtime fatal exit".to_string());
+                instance.set_status(InstanceStatus::Error(reason.clone()));
+                self.emit_runtime_fatal_completion_if_needed(
+                    &instance,
+                    &reason,
+                    event.runtime_metadata.clone(),
+                );
+            }
+        }
+
+        if registered {
+            self.report_instance_lifecycle_state_to_sms(&instance);
+        }
+
+        if event.state != InstanceLifecycleState::FatalExit || !registered {
+            return;
+        }
+
+        let reason = event
+            .reason
+            .clone()
+            .unwrap_or_else(|| "runtime fatal exit".to_string());
+        warn!(
+            instance_id = %instance_id,
+            task_id = %instance.task_id(),
+            phase = %event.phase.clone().unwrap_or_default(),
+            reason = %reason,
+            "runtime reported fatal instance exit; draining instance"
+        );
+        if let Err(error) = self
+            .drain_and_destroy_instance(&instance_id, Some(reason.clone()))
+            .await
+        {
+            warn!(
+                instance_id = %instance_id,
+                task_id = %instance.task_id(),
+                reason = %reason,
+                error = %error,
+                "failed to drain instance after fatal runtime exit"
+            );
         }
     }
 

@@ -8,10 +8,15 @@ use uuid::Uuid;
 
 use crate::sms::config::SmsConfig;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
+use crate::sms::orphan_instance_cleanup::{
+    cleanup_orphan_instances, task_exists, tombstone_orphan_instance,
+};
 use crate::sms::placement::outcome::normalize_outcome_class;
 use crate::sms::placement::policy::select_top_candidates;
 use crate::sms::placement::state::PlacementState;
-use crate::sms::registry::mcp::{delete_mcp_record, list_mcp_records, upsert_mcp_record};
+use crate::sms::registry::mcp::{
+    delete_mcp_record, list_mcp_records, restore_persisted_mcp_records, upsert_mcp_record,
+};
 use crate::sms::registry::state::{BackendRegistryState, McpRegistryState};
 use crate::sms::runtime::{
     build_runtime_stores, start_assignment_reconcile_loop, start_cleanup_loop,
@@ -211,10 +216,7 @@ impl SmsServiceImpl {
             transport: String,
             stdio: Option<FileStdio>,
             http: Option<FileHttp>,
-            tool_namespace: Option<String>,
-            allowed_tools: Option<Vec<String>>,
             budgets: Option<FileBudgets>,
-            approval_policy: Option<FileApprovalPolicy>,
         }
         #[derive(serde::Deserialize)]
         struct FileStdio {
@@ -236,12 +238,6 @@ impl SmsServiceImpl {
             max_concurrency: Option<u64>,
             max_tool_output_bytes: Option<u64>,
         }
-        #[derive(serde::Deserialize)]
-        struct FileApprovalPolicy {
-            default_policy: Option<String>,
-            per_tool: Option<std::collections::HashMap<String, String>>,
-        }
-
         let dir = expand_tilde(dir);
         let mut count = 0usize;
         let entries = std::fs::read_dir(&dir).with_context(|| format!("read_dir {}", dir))?;
@@ -312,14 +308,6 @@ impl SmsServiceImpl {
                     headers: h.headers.unwrap_or_default(),
                     auth_ref: h.auth_ref.unwrap_or_default(),
                 }),
-                tool_namespace: cfg.tool_namespace.unwrap_or_default(),
-                allowed_tools: cfg.allowed_tools.unwrap_or_default(),
-                approval_policy: cfg.approval_policy.map(|p| {
-                    crate::proto::sms::McpApprovalPolicy {
-                        default_policy: p.default_policy.unwrap_or_default(),
-                        per_tool: p.per_tool.unwrap_or_default(),
-                    }
-                }),
                 budgets: cfg.budgets.map(|b| crate::proto::sms::McpBudgets {
                     tool_timeout_ms: b.tool_timeout_ms.unwrap_or(0),
                     max_concurrency: b.max_concurrency.unwrap_or(0),
@@ -352,6 +340,7 @@ impl SmsServiceImpl {
         let instance_execution_index = runtime.instance_execution_index.clone();
         let admin_credentials = runtime.admin_credentials.clone();
         let ai_backend_repository = runtime.ai_backend_repository.clone();
+        let mcp_registry_repository = runtime.mcp_registry_repository.clone();
 
         {
             crate::sms::projectors::start_index_projectors(
@@ -376,7 +365,11 @@ impl SmsServiceImpl {
             unified_events,
             instance_execution_index,
             placement_state: Arc::new(PlacementState::new()),
-            mcp_registry: Arc::new(McpRegistryState::new(1024, 1024)),
+            mcp_registry: Arc::new(McpRegistryState::new(
+                Some(mcp_registry_repository),
+                1024,
+                1024,
+            )),
             backend_registry: Arc::new(BackendRegistryState::new()),
             admin_credentials,
             ai_backend_repository,
@@ -386,6 +379,35 @@ impl SmsServiceImpl {
         };
 
         start_assignment_reconcile_loop(service.clone());
+
+        match restore_persisted_mcp_records(&service.mcp_registry).await {
+            Ok(restored) if restored > 0 => {
+                tracing::info!(
+                    restored,
+                    "restored persisted mcp registry records during sms startup"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                warn!(error = %error, "failed to restore persisted mcp registry records during sms startup");
+            }
+        }
+
+        match cleanup_orphan_instances(
+            service.task_service.clone(),
+            service.instance_execution_index.clone(),
+            service.unified_events.clone(),
+        )
+        .await
+        {
+            Ok(cleaned) if cleaned > 0 => {
+                warn!(cleaned, "cleaned orphan instances during sms startup");
+            }
+            Ok(_) => {}
+            Err(error) => {
+                warn!(error = %error, "failed to clean orphan instances during sms startup");
+            }
+        }
 
         service
     }
@@ -1130,6 +1152,30 @@ impl InstanceRegistryServiceTrait for SmsServiceImpl {
         }
         if inst.last_seen_ms == 0 {
             inst.last_seen_ms = inst.updated_at_ms;
+        }
+        if !task_exists(self.task_service.clone(), &inst.task_id)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?
+        {
+            let deleted_at_ms = inst.updated_at_ms.max(inst.last_seen_ms);
+            let accepted = tombstone_orphan_instance(
+                &self.instance_execution_index,
+                &self.unified_events,
+                &inst,
+                deleted_at_ms,
+            )
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+            warn!(
+                instance_id = %inst.instance_id,
+                task_id = %inst.task_id,
+                accepted,
+                "rejecting instance report for missing task"
+            );
+            return Ok(Response::new(ReportInstanceResponse {
+                accepted: false,
+                stored_updated_at_ms: deleted_at_ms,
+            }));
         }
         let (accepted, stored_updated_at_ms) = self
             .instance_execution_index

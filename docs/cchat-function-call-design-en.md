@@ -181,11 +181,19 @@ Given a session `fd`:
         - Append `role=tool, tool_call_id=..., content=tool_result`.
      3) Go back to step 1.
 
+### Backend affinity across iterations
+
+- Tool-enabled continuations must stay on the same backend after the first routing decision.
+- The canonical request now models this as `routing.pinned_backend`, which is distinct from caller-specified `routing.backend`.
+- `routing.backend` remains authoritative for explicit caller intent.
+- `routing.pinned_backend` is runtime-injected and only scopes to the current auto tool-call loop, so it does not leak into later independent turns.
+- The router honors `routing.backend` first, then `routing.pinned_backend`, and only falls back to weighted-random selection when neither is set.
+
 ### Termination and limits
 
 To prevent infinite loops and resource exhaustion:
 
-- `max_iterations`: default 8 (configurable)
+- `max_iterations`: default 32 through the runtime fallback constant (configurable)
 - `max_tool_output_bytes`: default 64KiB (configurable)
 - `max_total_tool_calls`: default 32 (configurable). Caps total tool invocations triggered by `AUTO_TOOL_CALL` (each WASM tool execution counts as 1).
 
@@ -213,6 +221,7 @@ To prevent infinite loops and resource exhaustion:
 
 - Parse OpenAI-compatible: prefer `choices[0].message.tool_calls`, also support legacy `function_call`.
 - Parse failure: treat as no tool calls but emit debug logs.
+- If the request did not advertise any tools, but the backend still returns `tool_calls`, treat that response as a protocol violation and return `unexpected_tool_calls` instead of silently continuing with a partial assistant turn.
 
 ## Observability
 
@@ -226,12 +235,15 @@ To prevent infinite loops and resource exhaustion:
 
 ## Configuration and rollout
 
-- `AUTO_TOOL_CALL` flag: default off; gradual rollout.
+- Raw `AUTO_TOOL_CALL` flag on `cchat_send(fd, flags)`: default off to preserve explicit low-level control.
+- High-level SDK or product helpers may enable `AUTO_TOOL_CALL` by default once tools are registered on the request, so tool-capable chat paths can auto-complete without forcing every caller to manage flags manually.
 - Global limits: max_iterations / max_total_tool_calls / max_tool_output_bytes / strict_unknown_tool.
 
 ## Compatibility and migration
 
-- Behavior remains unchanged when `AUTO_TOOL_CALL` is not set.
+- Behavior remains unchanged when `AUTO_TOOL_CALL` is not set on the raw low-level hostcall.
+- High-level wrappers should keep plain chat requests unchanged when no tools are registered, even if they adopt an "auto tool-call when tools exist" default strategy.
+- Console-style chat should still surface a readable fallback when a turn commits without assistant text, because those paths may not run the full auto-tool loop.
 - Legacy tool schema can be wrapped:
   - If `fn_json` lacks top-level `type/function` but includes `name/parameters`, wrap it into the OpenAI tools shape.
 - IR changes require backend adapters to serialize messages with the new optional fields while keeping old fields compatible.

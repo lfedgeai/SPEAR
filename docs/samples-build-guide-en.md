@@ -13,6 +13,7 @@
 - Source: `samples/wasm-js/user_stream_chat_completion/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → user input over user stream → Chat Completion)
 - Source: `samples/wasm-js/user_stream_live_caption/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR live captions)
 - Source: `samples/wasm-js/user_stream_voice_chat/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR transcript → Chat Completion)
+- Source: `samples/wasm-rust/user_stream_chat_completion/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven interactive text chat state machine with bounded multi-turn transcript replay)
 - Source: `samples/wasm-rust/user_stream_live_caption/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven live-caption state machine)
 - Source: `samples/wasm-rust/user_stream_voice_chat/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven voice-chat state machine)
 - Shared SDK helper crate: `sdk/rust/crates/spear-wasm-helper/src/lib.rs` (reusable Rust-first sample helpers for user-stream state, SSF parsing, RTASR event parsing, and the base RTASR session skeleton)
@@ -57,9 +58,10 @@ WASM-JS samples:
 
 WASM-Rust samples:
 - Built by `cargo build --release --target wasm32-wasip1`
+- Rust chat-oriented samples now reuse `spear-wasm-helper::chat_response` so user-visible reply extraction and future `tool_calls` access stay consistent across samples
 - Controlled by Makefile vars:
   - `BUILD_RUST_SAMPLES=0` to skip WASM-Rust samples
-  - `RUST_SAMPLES="user_stream_live_caption user_stream_voice_chat"` to select which Rust-first samples to build
+  - `RUST_SAMPLES="user_stream_chat_completion user_stream_live_caption user_stream_voice_chat"` to select which Rust-first samples to build
   - `SAMPLES_RUST_DIR="samples/wasm-rust"` to point to the Rust-first sample root
 
 ## clang usage

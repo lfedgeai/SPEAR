@@ -6,10 +6,8 @@ use crate::spearlet::param_keys::mcp as mcp_keys;
 #[derive(Clone, Debug, Default)]
 pub struct McpTaskPolicy {
     pub enabled: bool,
-    pub default_server_ids: Vec<String>,
+    pub default_enabled_server_ids: Vec<String>,
     pub allowed_server_ids: Vec<String>,
-    pub task_tool_allowlist: Vec<String>,
-    pub task_tool_denylist: Vec<String>,
 }
 
 fn parse_bool(s: &str) -> Option<bool> {
@@ -47,26 +45,18 @@ pub fn parse_task_config(map: &HashMap<String, String>) -> McpTaskPolicy {
     let enabled = get_str(map, mcp_keys::task_config::ENABLED)
         .and_then(parse_bool)
         .unwrap_or(false);
-    let default_server_ids = get_str(map, mcp_keys::task_config::DEFAULT_SERVER_IDS)
-        .map(parse_string_list_str)
-        .unwrap_or_default();
+    let default_enabled_server_ids =
+        get_str(map, mcp_keys::task_config::DEFAULT_ENABLED_SERVER_IDS)
+            .map(parse_string_list_str)
+            .unwrap_or_default();
     let allowed_server_ids = get_str(map, mcp_keys::task_config::ALLOWED_SERVER_IDS)
         .map(parse_string_list_str)
-        .unwrap_or_else(|| default_server_ids.clone());
-
-    let task_tool_allowlist = get_str(map, mcp_keys::task_config::TOOL_ALLOWLIST)
-        .map(parse_string_list_str)
-        .unwrap_or_default();
-    let task_tool_denylist = get_str(map, mcp_keys::task_config::TOOL_DENYLIST)
-        .map(parse_string_list_str)
-        .unwrap_or_default();
+        .unwrap_or_else(|| default_enabled_server_ids.clone());
 
     McpTaskPolicy {
         enabled,
-        default_server_ids,
+        default_enabled_server_ids,
         allowed_server_ids,
-        task_tool_allowlist,
-        task_tool_denylist,
     }
 }
 
@@ -78,7 +68,7 @@ pub fn task_default_session_params(task: &McpTaskPolicy) -> McpSessionParams {
     let allowed_set: HashSet<&str> = task.allowed_server_ids.iter().map(|s| s.as_str()).collect();
     let mut seen = HashSet::<String>::new();
     let mut server_ids = Vec::new();
-    for sid in task.default_server_ids.iter() {
+    for sid in task.default_enabled_server_ids.iter() {
         let sid = sid.trim();
         if sid.is_empty() {
             continue;
@@ -97,8 +87,6 @@ pub fn task_default_session_params(task: &McpTaskPolicy) -> McpSessionParams {
     McpSessionParams {
         enabled: true,
         server_ids,
-        task_tool_allowlist: task.task_tool_allowlist.clone(),
-        task_tool_denylist: task.task_tool_denylist.clone(),
         ..Default::default()
     }
 }
@@ -131,43 +119,27 @@ mod tests {
             "true".to_string(),
         );
         m.insert(
-            mcp_keys::task_config::DEFAULT_SERVER_IDS.to_string(),
+            mcp_keys::task_config::DEFAULT_ENABLED_SERVER_IDS.to_string(),
             "[\"gitlab\",\"fs\"]".to_string(),
         );
         let p = parse_task_config(&m);
         assert!(p.enabled);
         assert_eq!(
-            p.default_server_ids,
+            p.default_enabled_server_ids,
             vec!["gitlab".to_string(), "fs".to_string()]
         );
-        assert_eq!(p.allowed_server_ids, p.default_server_ids);
+        assert_eq!(p.allowed_server_ids, p.default_enabled_server_ids);
     }
 
     #[test]
     fn test_task_default_intersects_allowed() {
         let task = McpTaskPolicy {
             enabled: true,
-            default_server_ids: vec!["b".to_string(), "c".to_string(), "b".to_string()],
+            default_enabled_server_ids: vec!["b".to_string(), "c".to_string(), "b".to_string()],
             allowed_server_ids: vec!["a".to_string(), "b".to_string()],
             ..Default::default()
         };
         let eff = task_default_session_params(&task);
         assert_eq!(eff.server_ids, vec!["b".to_string()]);
-    }
-
-    #[test]
-    fn test_task_default_includes_task_tool_lists() {
-        let task = McpTaskPolicy {
-            enabled: true,
-            default_server_ids: vec!["gitlab".to_string()],
-            allowed_server_ids: vec!["gitlab".to_string()],
-            task_tool_allowlist: vec!["read_*".to_string()],
-            task_tool_denylist: vec!["delete_*".to_string()],
-        };
-        let eff = task_default_session_params(&task);
-        assert!(eff.enabled);
-        assert_eq!(eff.server_ids, vec!["gitlab".to_string()]);
-        assert_eq!(eff.task_tool_allowlist, vec!["read_*".to_string()]);
-        assert_eq!(eff.task_tool_denylist, vec!["delete_*".to_string()]);
     }
 }

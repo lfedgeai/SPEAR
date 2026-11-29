@@ -6,19 +6,32 @@ This document summarizes the current Web Admin in `spear-next`.
 
 - Independent port (default `127.0.0.1:8081`) with Axum router
 - Nodes list with search, sort, pagination
-- AI Backends control page for backend definitions, placements, and credentials
+- AI Backends control page for backend definitions and placements
+- Shared Credentials control page for reusable auth refs across AI Backends and MCP servers
 - AI Models list (read-only aggregated view; split into Local/Remote with a model detail page)
 - AI Backends page-level `Backends` / `Model Views` switch
-- Dedicated create flows for:
-  - `Create Remote Backend`
-  - `Create Local Backend`
+- Unified task creation entry: `Create`
+  - opens a task template picker first
+  - selected templates open the guided task form with sensible defaults
+  - expert-oriented `Custom` lives under the picker `Advanced` group and opens with advanced fields expanded
+- Unified backend creation entrypoint: `Add Backend`
+  - the picker groups templates by `Chat` / `ASR` / `Realtime ASR` / `Advanced`
+  - `Chat` now surfaces `OpenAI API`, `DeepSeek API`, `TokenRhythm API`, `Qwen API`, `Other OpenAI Compatible`, and `Ollama Endpoint` in that order
+  - common templates open a guided minimal form
+  - `Custom Backend` opens the full editor
+  - the full editor keeps `provider` scoped to canonical families, while `DeepSeek/TokenRhythm/Other OpenAI Compatible` remain template-layer presets only
 - Backend detail page panels for:
   - placements
   - node status
   - read-model views
 - MCP server management
+  - create `Local Command` (`stdio`) servers and `Remote HTTP` (`streamable_http`) servers from one transport-aware dialog
+  - new MCP drafts default to `Remote HTTP` so the common hosted-server path is ready without an extra transport switch
+- `TokenRhythm API` guided backend template
+  - pre-fills `base_url = https://tokenrhythm.studio/v1` from the published `/v1/chat/completions` endpoint shape
+  - reuses the standard OpenAI-compatible bearer-token credential flow through `credential_ref`
 - Execution history page
-- Stats cards (total, online, offline, recent 60s)
+- Dashboard overview page with stats cards (total, online, offline, recent 60s)
 - SSE stream `GET /admin/api/nodes/stream`
   - For testing: `?once=true` returns a single snapshot event
 - Theme toggle (Dark/Light)
@@ -36,8 +49,23 @@ This document summarizes the current Web Admin in `spear-next`.
 - UI source lives in `web-admin/` and build output overwrites `assets/admin/*`
 - UI stack: Radix primitives + Tailwind (shadcn/ui style), enterprise console look
 - SSE cancellation uses a `CancellationToken` to allow graceful shutdown
+- Guided `Add Backend` templates are now driven by a centralized registry that defines:
+  - scenario grouping
+  - minimal field schema (input type, required state, default source)
+  - placement strategy
+  - payload build strategy registry
+- To keep `backendTemplates.ts` from becoming overloaded, the guided logic now lives in adjacent utility modules:
+  - `guidedTemplateSchema.ts`
+  - `guidedTemplateStrategies.ts`
+- Task creation now follows the same modular direction:
+  - `taskTemplates.ts` owns executable template metadata and source options
+  - `taskTemplateStrategies.ts` owns default form state and create-payload assembly
 - Dialog editors that need a fresh draft on reopen remount their form body instead of using synchronous `useEffect` state resets
 - Shared page helpers that are not React components live in adjacent `*.ts` utility modules so Fast Refresh lint rules stay compatible
+- MCP server management now follows the same modular direction:
+  - `src/api/mcp.ts` normalizes backend transport enums into UI-friendly transport names
+  - `features/mcp/mcpTransport.ts` owns transport labels and target formatting
+- The Dashboard remains a lightweight overview page and does not expose a pluggable widget system
 
 ## Endpoints
 
@@ -51,7 +79,7 @@ This document summarizes the current Web Admin in `spear-next`.
 - `GET /admin/api/ai-backend-statuses` → node-side runtime status list
 - `GET /admin/api/ai-backend-statuses/{backend_id}` → node-side runtime status list for one backend
 - `GET /admin/api/ai-backend-assignments/{node_uuid}` → assignments materialized onto one node
-- `GET /admin/api/ai/credentials` → reusable credential registry for AI backends
+- `GET /admin/api/credentials` → reusable credential registry shared by AI backends and MCP servers
 
 ### Historical Endpoints (Removed)
 
@@ -111,7 +139,7 @@ If you add an “API key configuration” component to Web Admin, design it as �
   - sticky header
   - scrollable body
   - fixed footer actions
-- Long forms such as `Create Task` and `Create Local Backend` are grouped into explicit sections to reduce scanning cost.
+- Long forms such as `Create Task` and `Add Backend` are grouped into explicit sections to reduce scanning cost.
 
 ## Related Current Docs
 

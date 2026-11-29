@@ -16,14 +16,13 @@
 - 让 MCP tools 可被 Chat Completion 的 tool calling 直接使用，Agent 无感知。
 - 默认安全（默认拒绝、allowlist、命名空间、预算限制、可审计）。
 - 端到端支持 stdio transport（本地子进程）。
-  - Registry schema 也允许 `streamable_http`，但 Spearlet 侧当前只支持 stdio 执行。
+- 端到端支持通过 `http://` 与 `https://` 访问的 `streamable_http` transport。
 
 ## 非目标
 
 - 不在第一阶段实现“对外的通用 MCP 网关”（供 Spear 外部第三方客户端连接）。
 - 不在第一阶段实现全部 MCP 能力（resources/prompts 可分期落地）。
 - 不实现独立的 `mcp_open/list_tools/call_tool/close` hostcall API（后续工作）。
-- 不在 Spearlet 侧执行 Streamable HTTP transport（后续工作）。
 - 不允许绕过注册中心的任意子进程启动与任意网络连接。
 
 ## 可复用的 Spear 现有基础
@@ -42,24 +41,30 @@
 - **Spear MCP 注册中心**：Spear 管理的 MCP Server 列表与治理策略。
 - **Tool 注入**：将 MCP tools 转换为 OpenAI 兼容的 `tools`，参与 Chat Completion。
 - **命名空间工具名**：对外暴露给模型的稳定 tool name。
-  - 注入形态（当前）：`mcp__<base64(server_id)>__<base64(tool_name)>`
-  - 路由兼容形态：`mcp.<server_id>.<tool_name>`
+  - 注入形态（当前）：`mcp_<server_slug>_<tool_slug>_<hash>`
+  - 运行时解析：通过单次请求内的 catalog 映射回真实 `(server_id, tool_name)`
+  - 路由兼容形态：`mcp__<base64(server_id)>__<base64(tool_name)>` 与 `mcp.<server_id>.<tool_name>`
 
 ## 高层架构
 
 ### 组件
 
 1. **MCP Registry（SMS，控制面）**
-   - SMS 维护一份内存态的 MCP server registry。
-   - SMS 支持从目录扫描 `*.toml`/`*.json` 启动加载（bootstrap）。
+   - SMS 维护一份内存态的 MCP server registry 快照，并把权威主数据持久化到 admin KV。
+   - SMS 支持从目录扫描 `*.toml`/`*.json` 启动加载（bootstrap），并把导入结果写入同一份持久化 registry。
    - Spearlet 通过 gRPC 从 SMS 拉取 registry，并在本地缓存快照。
 
 2. **Registry 同步（Spearlet，数据面）**
    - Spearlet 使用 watch+poll 的方式保持 registry 快照最新。
 
-3. **Stdio MCP client（Spearlet，数据面）**
-   - 每次 `tools/list` 与 `tools/call` 会按配置通过 stdio spawn MCP server 子进程，并使用 `rmcp` 进行通信。
-   - 当前限制：仅支持 stdio（尽管 registry schema 允许 `streamable_http`）。
+3. **Transport adapters（Spearlet，数据面）**
+   - Spearlet 会先把 MCP record 解析成 transport-specific adapter，再执行 `tools/list` 与 `tools/call`。
+   - `stdio` 继续保持当前“每次调用启动一个子进程”的行为，并通过 `rmcp` 通信。
+   - `streamable_http` 使用独立 HTTP adapter，负责请求头解析、`auth_ref` 展开，并显式执行 MCP JSON-RPC 握手（`initialize` -> `notifications/initialized` -> 方法调用）。
+4. **Web Admin 预览链路**
+   - Web Admin 现在可以在保存前发起一次非持久化的 MCP 预览请求。
+   - 预览接口会构造内存中的 `McpServerRecord`，从 SMS 拉取 credential materials，并复用与运行时 `tools/list` 相同的 transport 编译路径。
+   - 这意味着预览会验证真实的远端 HTTP 行为，包括自定义 headers，以及由 `auth_ref` 解析出的 bearer auth。
 
 4. **Chat Completion 注入与执行（Spearlet，会话内）**
    - `cchat` host API 在 auto tool-call loop 内注入 MCP tools（`tools/list`）并执行 MCP tool call（`tools/call`）。
@@ -70,7 +75,7 @@
 
 ## MCP Server 注册中心
 
-注册中心的权威存储在 SMS；Spearlet 不应持久化注册数据，只做缓存。
+注册中心的权威存储在 SMS；Spearlet 不应持久化注册数据，只做缓存，而 MCP registry 的持久化由 SMS admin KV 负责。
 
 ### 注册记录建议字段
 
@@ -88,13 +93,18 @@
   - `url`（string）
   - `headers`（map<string,string> 或引用）
   - `auth_ref`（Spear 密钥/凭证引用）
-- `tool_namespace`（string，默认 `mcp.<server_id>`）
-- `allowed_tools`（pattern 列表，默认全拒绝）
-- `approval_policy`（按工具或按 server：`never` | `always` | `policy`）
 - `budgets`：
   - `tool_timeout_ms`
   - `max_concurrency`
   - `max_tool_output_bytes`
+
+当前 fallback 默认值集中定义在 `src/spearlet/mcp/budgets.rs`：
+
+- 默认 `tool_timeout_ms`：`8000`
+- 最小 `tool_timeout_ms`：`100`
+- 最大 `tool_timeout_ms`：`120000`
+- 默认 `max_tool_output_bytes`：`65536`
+- 最大 `max_tool_output_bytes`：`10485760`
 
 ### 注册中心操作
 
@@ -111,12 +121,29 @@
 
 ## Tool 命名与冲突规避
 
-业界最佳实践是避免“平铺工具名空间”。Spear 对模型暴露的 MCP 工具使用稳定命名空间：
+业界最佳实践不仅要避免“平铺工具名空间”，还要满足上游 provider 对 `function.name` 长度等约束。
 
-- 对模型暴露的工具名（注入后）：`mcp__<base64(server_id)>__<base64(tool_name)>`
-- 内部路由：反解析为 `(server_id, tool_name)`；同时兼容 `mcp.<server_id>.<tool_name>` 形态。
+- 对模型暴露的工具名（注入后）：`mcp_<server_slug>_<tool_slug>_<hash>`
+- 内部路由：通过单次请求内的 alias catalog 还原为 `(server_id, tool_name)`
+- 兼容路由：继续接受 `mcp__<base64(server_id)>__<base64(tool_name)>` 与 `mcp.<server_id>.<tool_name>` 历史形态
 
-这能显著降低重名冲突风险，并让审计与策略判断更直观。
+这样既能降低重名冲突风险，也能兼容函数名长度更严格的 provider，并保持审计与策略判断清晰。
+
+## Stateful MCP Session
+
+有些 MCP server 虽然每个 tool 看起来是独立调用，但整体上依赖同一个 session 内的状态，常见形态例如：
+
+- `connect_*`
+- `set_active_connection`
+- `list_*`
+
+对于这类 server，Spear 会在当前 chat/tool 循环内，按 `server_id` 复用同一个 request-scoped transport session：
+
+- `tools/list` 与后续 `tools/call` 共享同一个 MCP transport session
+- 同一次请求内连续 MCP 调用之间可以保留状态
+- host call 结束时会关闭该 session，避免状态泄漏到无关请求
+
+这个能力实现于 request-scoped MCP client facade，而不是把状态逻辑硬编码进 `cchat`。
 
 ## 在 Chat Completion 中注入 MCP tools
 
@@ -128,7 +155,6 @@
 - 通过 chat session params 显式启用（复用现有 `cchat_ctl_set_param` 链路）：
   - `mcp.enabled`: boolean
   - `mcp.server_ids`: string[]
-  - 可选：`mcp.tool_allowlist`: string[] patterns（会话级进一步收敛）
 
 当前实现说明：
 
@@ -137,28 +163,24 @@
 
 这样可以保持 WASM API 面稳定，并且让 MCP 的启用更可控、更可审计。
 
-### 让用户选择 MCP 工具（best practice）
+### 让用户选择 MCP 集成（best practice）
 
-业界通常不会把“给模型一大堆工具自由挑选”当成用户选择方案，而是用分层 allowlist + 作用域收敛来实现“用户选择哪些 MCP 工具可被调用”。
+业界通常不会把“给模型一大堆工具自由挑选”当成用户选择方案，而是优先用 server 级启用范围来实现“本次会话允许调用哪些 MCP 能力”。
 
 - 第 1 层（平台/管理员）：只有通过审核的 MCP Server 才能进入注册中心，默认拒绝。
-- 第 2 层（租户/用户）：用户启用集成（按 server 维度），通常默认只开只读工具子集。
-- 第 3 层（会话/请求）：本次运行只启用少量 server_ids，并用 pattern 进一步收敛工具范围。
+- 第 2 层（task）：任务模板或任务配置定义允许哪些 server，可选择默认启用哪些 server。
+- 第 3 层（会话）：本次运行只启用少量 `server_ids`，把模型可见范围收敛到明确的集成集合。
 
 推荐会话参数（通过现有 `cchat_ctl_set_param` 写入）：
 
 - `mcp.enabled`: boolean
 - `mcp.server_ids`: string[]（启用 MCP 时建议必填）
-- `mcp.task_tool_allowlist`: string[] patterns（task 级；host 注入；WASM 不可写）
-- `mcp.task_tool_denylist`: string[] patterns（task 级；host 注入；WASM 不可写）
-- `mcp.tool_allowlist`: string[] patterns（可选）
-- `mcp.tool_denylist`: string[] patterns（可选）
 
 推荐的 tool calling 策略（作为请求参数透传给上游模型）：
 
 - `tool_choice = "none"`：用户显式禁止本次请求调用任何工具。
-- `tool_choice = "auto"`：默认；模型只能在“已过滤后的工具集合”里选择。
-- `tool_choice = {"type":"function","function":{"name":"mcp__...__..."}}`：用户点选了具体工具，强制模型使用该工具（tool name 需与本次注入的名称一致）。
+- `tool_choice = "auto"`：默认；模型只能在“当前已启用 server 暴露出的工具集合”里选择。
+- `tool_choice = {"type":"function","function":{"name":"mcp_<server_slug>_<tool_slug>_<hash>"}}`：用户点选了具体工具，强制模型使用该工具（tool name 需与本次请求注入的名称一致）。
 
 产品交互建议：
 
@@ -171,10 +193,7 @@
 
 - `tools = wasm_tools + mcp_tools`
   - wasm_tools：通过 `cchat_write_fn` 注册的工具
-  - mcp_tools：通过 MCP `tools/list` 拉取并经过过滤：
-    - 注册中心 `allowed_tools`
-    - 会话级 allowlist
-    - 全局治理策略
+  - mcp_tools：通过 MCP `tools/list` 拉取，并仅针对当前启用的 server 注入
 
 补充（当前代码）：
 
@@ -188,7 +207,7 @@
 2. 若模型返回 `tool_calls`：
    - 逐个调用：
      - 命中 WASM 工具：根据 `fn_offset` 调用 WASM。
-     - 命中 `mcp__...__...`（或兼容形态 `mcp.<server_id>.<tool_name>`）：调用 MCP `tools/call`。
+    - 命中 MCP 注入别名（或兼容形态 `mcp__...__...` / `mcp.<server_id>.<tool_name>`）：先还原真实 `(server_id, tool_name)`，再调用 MCP `tools/call`。
    - 将结果以 `role=tool` 且携带正确 `tool_call_id` 的消息追加回会话。
 3. 循环直到模型不再请求工具或触发预算上限。
 
@@ -208,10 +227,9 @@
 推荐 best practice：
 
 - **默认拒绝**：未显式启用则不可用。
-- **工具 allowlist**：注册中心 `allowed_tools` 为第一道门，会话级可进一步收敛。
+- **按 task 与 session 收敛**：只启用当前 task 必需的 MCP server，并在需要时通过 session 再进一步收窄工具范围。
 - **命名空间**：避免冲突并便于审计。
 - **凭证间接引用**：敏感信息进 Spear secret store，通过 `auth_ref` 引用。
-- **审批机制**：敏感工具按策略触发审批（人工或程序化）。
 - **网络管控**：对 Streamable HTTP 的出网做限制。
 - **stdio 规范**：stdio 协议流不得混入日志；日志应走 stderr。
 
@@ -258,18 +276,20 @@
   - Web Admin MCP 接口：[`src/sms/web_admin.rs`](../src/sms/web_admin.rs)
 - Spearlet
   - Registry 同步（watch + 定期 refresh）：[`src/spearlet/mcp/registry_sync.rs`](../src/spearlet/mcp/registry_sync.rs)
-  - Stdio MCP client 封装（rmcp）：[`src/spearlet/mcp/client.rs`](../src/spearlet/mcp/client.rs)
+  - MCP client facade 与 transport dispatcher：[`src/spearlet/mcp/client/mod.rs`](../src/spearlet/mcp/client/mod.rs)
+  - Stdio transport adapter：[`src/spearlet/mcp/client/stdio.rs`](../src/spearlet/mcp/client/stdio.rs)
+  - Streamable HTTP transport adapter：[`src/spearlet/mcp/client/streamable_http.rs`](../src/spearlet/mcp/client/streamable_http.rs)
   - Tool 命名/过滤/路由解析：[`src/spearlet/mcp/policy.rs`](../src/spearlet/mcp/policy.rs)
   - Task 级子集策略解析：[`src/spearlet/mcp/task_subset.rs`](../src/spearlet/mcp/task_subset.rs)
   - cchat 注入与执行：[`src/spearlet/execution/host_api/cchat.rs`](../src/spearlet/execution/host_api/cchat.rs)
 
 ### 配置与注册中心存储
 
-#### 1) SMS 配置入口（registry file）
+#### 1) SMS 持久化 registry + 启动导入文件
 
 由于注册中心权威存储在 SMS，推荐由 SMS 负责加载 MCP server 注册文件并写入（upsert）注册中心。
 
-SMS 启动时加载 registry file，并将内容 upsert 到注册中心。
+SMS 会把 MCP registry 记录持久化到 admin KV，同时支持在启动时加载 bootstrap 文件，并把内容 upsert 到同一份持久化 registry。
 
 #### 1.1) 从可配置目录加载 MCP Server 配置（推荐）
 
@@ -278,7 +298,9 @@ SMS 启动时加载 registry file，并将内容 upsert 到注册中心。
 设计建议：
 
 - 仅在 SMS 的 config 中提供一个目录路径（或 CLI flag）。
-- SMS 启动时扫描该目录下的配置文件，并将每个文件解析出的 server record upsert 到注册中心（以 `server_id` 为主键）。
+- SMS 启动时先从 admin KV 恢复已持久化的 MCP server 记录。
+- 然后扫描该目录下的配置文件，并将每个文件解析出的 server record upsert 到注册中心（以 `server_id` 为主键）。
+- 这些 bootstrap upsert 也会同步写回持久化 registry，因此目录管理和 Web Admin 动态管理最终收敛到同一个事实源。
 - 可选 reload：SIGHUP、定时轮询、或 Web Admin/CLI 触发重新扫描。
 - Spearlet 不从磁盘加载注册信息，仅从 SMS 拉取。
 
@@ -304,8 +326,6 @@ SMS 启动时加载 registry file，并将内容 upsert 到注册中心。
 server_id = "fs"
 display_name = "Filesystem"
 transport = "stdio"
-tool_namespace = ""
-allowed_tools = ["read_*", "search_*"]
 
 [stdio]
 command = "npx"
@@ -358,7 +378,7 @@ Spearlet 应通过“带 revision 的 list API”从 SMS 拉取注册数据。
 {
   "revision": 123,
   "servers": [
-    {"server_id":"fs","transport":"stdio","allowed_tools":["read_*"]}
+    {"server_id":"fs","transport":"stdio"}
   ]
 }
 ```
@@ -418,9 +438,9 @@ Spearlet 缓存更新流程建议：
 - 优先方案：使用官方 Rust MCP SDK 的 `rmcp`：https://github.com/modelcontextprotocol/rust-sdk
   - 优点：协议类型更完整、stdio 子进程 transport 等基础能力更成熟，减少自研协议细节 bug。
   - 代价：新增依赖面；在 Streamable HTTP 等 transport 上可能仍需自定义 glue（视 SDK 支持情况）。
-- 备选方案：基于现有依赖（`tokio`、`serde_json`、`reqwest`）实现 Spear 自用的最小 MCP client 子集（仅 `tools/list` + `tools/call`），适用于：
-  - 功能范围受控、只需要 tools 能力。
-  - 需要更强的 IO/日志/资源上限控制。
+- 当前 Spear 的拆分方式：
+  - `stdio` 仍使用 `rmcp`，它与子进程型 MCP server 很匹配。
+  - `streamable_http` 现在使用 Spear 自己的精简 HTTP JSON-RPC client 来完成 `tools/list` 与 `tools/call`，这样可以更精确地控制鉴权/header 处理、握手阶段划分，以及托管 MCP endpoint 的错误可观测性。
 
 如果采用 `rmcp`，建议在 `Cargo.toml` 中 pin 版本与 features，并将所有 MCP 逻辑隔离在 `src/spearlet/mcp/` 边界内。
 
@@ -430,14 +450,13 @@ Spearlet 缓存更新流程建议：
 - SMS 服务实现：[service.rs](../src/sms/service.rs)
 - Spearlet registry 同步（watch+poll 缓存）：[registry_sync.rs](../src/spearlet/mcp/registry_sync.rs)
 - Chat Completion MCP tool 注入与执行：[cchat.rs](../src/spearlet/execution/host_api/cchat.rs)
-- MCP client 封装（当前仅支持 stdio）：[client.rs](../src/spearlet/mcp/client.rs)
+- MCP client facade 与 transport dispatcher：[client/mod.rs](../src/spearlet/mcp/client/mod.rs)
+- Stdio 与 Streamable HTTP transport adapter：[stdio.rs](../src/spearlet/mcp/client/stdio.rs) 与 [streamable_http.rs](../src/spearlet/mcp/client/streamable_http.rs)
 
 会话级参数（每个 chat session）：
 
 - `mcp.enabled`: bool
 - `mcp.server_ids`: string[]
-- `mcp.tool_allowlist`: string[] patterns
-- `mcp.tool_denylist`: string[] patterns
 
 #### 2.1) Web Admin 页面：注册与治理入口
 
@@ -446,10 +465,10 @@ Spearlet 缓存更新流程建议：
 页面能力建议：
 
 - 列表：server_id、transport、状态（Connected/Degraded/Down）、最近错误、工具数量、更新时间
-- 创建/编辑：表单编辑 stdio/http 配置、allowed_tools、budgets、审批策略
+- 创建/编辑：表单编辑 stdio/http 配置和 budgets
 - 删除：需要二次确认
 - 连接测试（可选）：触发一次 `tools/list` 并显示结果摘要
-- 工具预览（可选）：展示经过 allowlist 过滤后的 tools 列表（含命名空间后的名称）
+- 工具预览（可选）：展示当前 server 返回的 tools 列表（含命名空间后的名称）
 - 从文件导入（可选）：上传 registry 文件，服务端校验后 upsert
 
 当前实现中，后端接口沿用 `/admin/api` 体系（在 sms Web Admin gateway 内实现）：
@@ -542,9 +561,6 @@ impl McpRegistryCache {
 
 - `McpServerRecord`
   - `server_id`, `transport`, `stdio/http` 配置
-  - `tool_namespace`（默认 `mcp.<server_id>`）
-  - `allowed_tools`（pattern）
-  - `approval_policy`
   - `budgets`
 
 #### Client & Tool
@@ -590,11 +606,11 @@ best practice：不要每次 `cchat_send` 都去 list_tools。
 
 - `mcp.enabled`: bool
 - `mcp.server_ids`: string[]
-- `mcp.task_tool_allowlist`: string[] patterns（task 级；host 注入；WASM 不可写）
-- `mcp.task_tool_denylist`: string[] patterns（task 级；host 注入；WASM 不可写）
-- `mcp.tool_allowlist`: string[] patterns
-- `mcp.tool_denylist`: string[] patterns
 - `tool_choice`: `none | auto | {"type":"function",...}`（直接透传上游模型）
+
+通过 cchat 发现接口只读获取：
+
+- `cchat_ctl(GET_AVAILABLE_MCP_SERVERS)`：返回当前 task/session 在 registry 同步与 task policy 过滤之后真正可用的 MCP servers
 
 #### 注入算法（建议）
 
@@ -604,17 +620,17 @@ best practice：不要每次 `cchat_send` 都去 list_tools。
 2. 对每个 server_id：
    - 读取 registry record
    - list_tools（走缓存）
-   - 将工具名映射为注入后的 OpenAI tool name：`mcp__<base64(server_id)>__<base64(tool_name)>`
-   - 用 registry allowlist + session allowlist/denylist 过滤
-3. 将过滤后的 MCP tools 追加到 `tools`（与 WASM tools 合并）。
+   - 生成较短的 provider-facing alias，例如 `mcp_<server_slug>_<tool_slug>_<hash>`
+   - 同时记录单次请求内的 alias catalog，供执行阶段还原真实目标
+3. 将 MCP tools 追加到 `tools`（与 WASM tools 合并）。
 
 #### 路由与执行
 
 在现有 auto tool-call loop 中加入一个统一分发器：
 
 - `tool_name` 如果命中 WASM 工具：走 `fn_offset`
-- `tool_name` 如果匹配 `mcp__...__...`（或兼容形态 `mcp.<server_id>.<tool_name>`）：
-  - 解析出 `server_id/tool_name`
+- `tool_name` 如果匹配 MCP 注入别名（或兼容形态 `mcp__...__...` / `mcp.<server_id>.<tool_name>`）：
+  - 还原出 `server_id/tool_name`
   - 解析 `arguments` 为 JSON object（若解析失败返回结构化错误）
   - 调用 MCP `tools/call`
 
@@ -628,7 +644,7 @@ best practice：不要每次 `cchat_send` 都去 list_tools。
 
 - `server_id`
 - 可选：连接句柄引用（连接池 key）
-- 选配：会话级 policy（allowlist/denylist/预算覆盖）
+- 选配：会话级 policy（例如预算覆盖）
 
 #### ABI（建议与现有 cchat 保持一致）
 
@@ -654,7 +670,7 @@ best practice：不要每次 `cchat_send` 都去 list_tools。
 - `mcp_unavailable`：连接失败/服务不可用
 - `mcp_timeout`：单次调用超时
 - `mcp_invalid_arguments`：arguments JSON 无法解析或不符合 schema
-- `mcp_policy_denied`：被 allowlist/denylist/审批策略拒绝
+- `mcp_policy_denied`：被会话 server 选择约束拒绝
 - `mcp_output_too_large`：输出超过上限（可截断并标记）
 
 ### 并发、预算与资源控制
@@ -685,9 +701,9 @@ stdio 子进程建议加入：
 ### 测试计划（建议最小集）
 
 - 单元测试
-  - tool 名称路由解析（`mcp__...__...`，以及兼容形态 `mcp.<server_id>.<tool_name>`）
-  - allowlist/denylist pattern 匹配
-  - tool 注入过滤算法
+  - tool 名称路由解析（注入别名，以及兼容形态 `mcp__...__...` / `mcp.<server_id>.<tool_name>`）
+  - session 启用 server 的校验
+  - tool 注入时的短别名生成与请求内 catalog 还原
 - 集成测试（tokio）
   - stdio：用一个“假 MCP server”子进程模拟 `tools/list` 与 `tools/call`
   - Streamable HTTP：若后续实现该 transport，再补齐本地 mock

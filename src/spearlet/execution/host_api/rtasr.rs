@@ -98,6 +98,7 @@ fn build_ws_s2t_request(
                 .get(chat_keys::BACKEND)
                 .and_then(|x| x.as_str())
                 .map(|s| s.to_string()),
+            pinned_backend: None,
             allowlist: vec![],
             denylist: vec![],
         },

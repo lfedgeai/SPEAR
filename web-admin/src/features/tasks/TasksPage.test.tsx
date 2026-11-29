@@ -98,6 +98,7 @@ describe('TasksPage', () => {
     renderPage()
 
     fireEvent.click(await screen.findByTestId('tasks-open-create'))
+    fireEvent.click(await screen.findByTestId('task-template-wasm'))
     fireEvent.change(await screen.findByPlaceholderText('Name'), {
       target: { value: 'demo object task' },
     })
@@ -124,5 +125,53 @@ describe('TasksPage', () => {
         }),
       )
     })
+  })
+
+  it('keeps routing defaults hidden until advanced is expanded', async () => {
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('tasks-open-create'))
+    await screen.findByText('Choose a task template first, then fill in only the settings needed for that workload.')
+    fireEvent.click(screen.getByTestId('task-template-wasm'))
+    expect(screen.queryByTestId('task-advanced-content')).toBeNull()
+
+    fireEvent.change(await screen.findByPlaceholderText('Name'), {
+      target: { value: 'demo hidden routing task' },
+    })
+    fireEvent.click(screen.getByTestId('task-advanced-toggle'))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('task-advanced-content')).toBeTruthy()
+    })
+    expect(screen.getByDisplayValue('demo-hidden-routing-task')).toBeTruthy()
+  })
+
+  it('opens the task template picker before the create form', async () => {
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('tasks-open-create'))
+    expect(await screen.findByTestId('task-template-wasm')).toBeTruthy()
+    expect(screen.getByTestId('task-template-scroll-region')).toBeTruthy()
+    expect(screen.getByText('Advanced')).toBeTruthy()
+    expect(screen.getByTestId('task-template-metadata-only')).toBeTruthy()
+    expect(screen.queryByText('Create WASM Task')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('task-template-wasm'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Create WASM Task')).toBeTruthy()
+    })
+  })
+
+  it('treats custom task creation as an advanced path', async () => {
+    renderPage()
+
+    fireEvent.click(await screen.findByTestId('tasks-open-create'))
+    fireEvent.click(await screen.findByTestId('task-template-metadata-only'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Create Custom Task')).toBeTruthy()
+    })
+    expect(screen.getByTestId('task-advanced-content')).toBeTruthy()
   })
 })

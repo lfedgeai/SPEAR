@@ -200,6 +200,16 @@ impl InstanceExecutionIndex {
         Ok(Some(proto_instance_from_stored(rec)))
     }
 
+    pub async fn list_all_instances(&self) -> Result<Vec<Instance>, SmsError> {
+        let mut out = Vec::new();
+        for pair in self.kv.scan_prefix(INSTANCE_KEY_PREFIX).await? {
+            let rec: StoredInstanceRecord = serialization::deserialize(&pair.value)?;
+            out.push(proto_instance_from_stored(rec));
+        }
+        out.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
+        Ok(out)
+    }
+
     pub async fn get_execution(&self, execution_id: &str) -> Result<Option<Execution>, SmsError> {
         if execution_id.is_empty() {
             return Ok(None);

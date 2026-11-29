@@ -59,7 +59,7 @@ export default function CredentialsPage() {
         <div>
           <div className="text-lg font-semibold">Credentials</div>
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            Manage reusable secret references for AI backends.
+            Manage reusable secret references shared by AI backends and MCP servers.
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -152,7 +152,7 @@ export default function CredentialsPage() {
             <div className="rounded-[var(--radius)] border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--background))] px-4 py-8 text-center">
               <div className="text-sm font-medium">No credentials found</div>
               <div className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
-                Create a credential to reuse API keys across backend definitions.
+                Create a credential to reuse bearer tokens and API keys across shared control-plane integrations.
               </div>
             </div>
           ) : (

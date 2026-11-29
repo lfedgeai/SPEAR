@@ -8,6 +8,7 @@ import {
 } from '../models/conversation'
 import { decodeAsUtf8, formatFramePrefix } from '../utils/text'
 import { formatDisconnectError } from '../utils/connection'
+import { finalizeAssistantTurnText, normalizeAssistantChunkText } from '../utils/chat'
 import { SsfMsgType } from '../ssf'
 import type { AudioOpenMetaV1, TextCommitMetaV1, TextDataMetaV1, TextOpenMetaV1, VoiceConfig } from '../voice'
 
@@ -36,6 +37,7 @@ export function useSpearConnection(params: {
   const appendAssistantChunk = useCallback(
     (conversationId: string, msgType: number, meta: string, chunk: string) => {
       if (!chunk) return
+      const normalizedChunk = normalizeAssistantChunkText(chunk)
       params.updateConversation(conversationId, (conversation) => {
         const last = conversation.messages[conversation.messages.length - 1]
         if (last && last.role === 'assistant' && last.streaming) {
@@ -43,12 +45,12 @@ export function useSpearConnection(params: {
             ...conversation,
             messages: [
               ...conversation.messages.slice(0, -1),
-              { ...last, text: last.text + chunk },
+              { ...last, text: last.text + normalizedChunk },
             ],
           }
         }
         const prefix = msgType || meta ? formatFramePrefix(msgType, meta) : ''
-        const text = prefix ? `${prefix}${chunk}` : chunk
+        const text = prefix ? `${prefix}${normalizedChunk}` : normalizedChunk
         return {
           ...conversation,
           messages: [
@@ -161,7 +163,14 @@ export function useSpearConnection(params: {
               if (last && last.role === 'assistant' && last.streaming) {
                 return {
                   ...conversation,
-                  messages: [...conversation.messages.slice(0, -1), { ...last, streaming: false }],
+                  messages: [
+                    ...conversation.messages.slice(0, -1),
+                    {
+                      ...last,
+                      text: finalizeAssistantTurnText(last.text),
+                      streaming: false,
+                    },
+                  ],
                 }
               }
               return conversation

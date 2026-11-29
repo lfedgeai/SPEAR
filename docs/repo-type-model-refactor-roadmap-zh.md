@@ -58,8 +58,8 @@
 - `skip_download`
 - `download_timeout_s`
 - `mcp.enabled`
-- `mcp.default_server_ids`
-- `mcp.tool_allowlist`
+- `mcp.default_enabled_server_ids`
+- `mcp.allowed_server_ids`
 
 这会迫使 UI、SMS 和 runtime 手工维持同一套隐式 schema。
 

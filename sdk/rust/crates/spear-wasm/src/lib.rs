@@ -292,6 +292,34 @@ where
     })
 }
 
+/// Read one JSON payload from `cchat_ctl` with ENOSPC-capacity growth.
+/// 通过 `cchat_ctl` 读取一段 JSON 负载，并在 ENOSPC 时自动扩容重试。
+fn cchat_ctl_read_alloc(fd: Fd, cmd: i32, op: &'static str) -> Result<Vec<u8>, SpearError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        recv_alloc_with(
+            op,
+            |out_ptr, out_len| unsafe {
+                let out_ptr_i32 = out_ptr as usize as i32;
+                let out_len_ptr_i32 = (out_len as *mut u32) as usize as i32;
+                spear_wasm_sys::cchat_ctl(fd.0, cmd, out_ptr_i32, out_len_ptr_i32)
+            },
+            8 * 1024,
+            3,
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (fd, cmd);
+        Err(SpearError {
+            code: "unsupported_target",
+            errno: -libc::ENOSYS,
+            op,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Fd(i32);
 
@@ -890,6 +918,18 @@ pub fn rtasr_set_autoflush_json(fd: Fd, json: &str) -> Result<(), SpearError> {
 /// Chat request context wrapper / Chat 请求上下文封装
 pub struct ChatRequestContext {
     fd: Fd,
+    registered_tool_count: u32,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AvailableMcpServersSnapshot {
+    session_mcp_enabled: bool,
+    servers: Vec<AvailableMcpServerSnapshot>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct AvailableMcpServerSnapshot {
+    is_selected: bool,
 }
 
 impl ChatRequestContext {
@@ -899,7 +939,10 @@ impl ChatRequestContext {
         {
             let fd = unsafe { spear_wasm_sys::cchat_create() };
             let fd = rc_to_result(fd, "cchat_create")?;
-            return Ok(Self { fd: Fd(fd) });
+            return Ok(Self {
+                fd: Fd(fd),
+                registered_tool_count: 0,
+            });
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -914,6 +957,12 @@ impl ChatRequestContext {
 
     pub fn fd(&self) -> Fd {
         self.fd
+    }
+
+    /// Return how many tools have been registered on this request context
+    /// 返回当前请求上下文已注册的工具数量
+    pub fn registered_tool_count(&self) -> u32 {
+        self.registered_tool_count
     }
 
     /// Write one message into the request context / 向请求上下文写入一条消息
@@ -987,7 +1036,9 @@ impl ChatRequestContext {
             let (fn_ptr, fn_len) = cast_ptr_len(fn_b);
             let rc =
                 unsafe { spear_wasm_sys::cchat_write_fn(self.fd.0, fn_offset, fn_ptr, fn_len) };
-            return rc_to_unit(rc, "cchat_write_fn");
+            rc_to_unit(rc, "cchat_write_fn")?;
+            self.registered_tool_count = self.registered_tool_count.saturating_add(1);
+            return Ok(());
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -999,6 +1050,16 @@ impl ChatRequestContext {
                 op: "cchat_write_fn",
             })
         }
+    }
+
+    /// List MCP servers currently usable by this chat session after task-policy filtering.
+    /// 列出当前 chat session 在 task 策略过滤后可用的 MCP servers。
+    pub fn list_available_mcp_servers_json(&self) -> Result<Vec<u8>, SpearError> {
+        cchat_ctl_read_alloc(
+            self.fd,
+            constants::SPEAR_CCHAT_CTL_GET_AVAILABLE_MCP_SERVERS,
+            "cchat_ctl",
+        )
     }
 
     /// Send the chat request and return a response FD
@@ -1022,11 +1083,69 @@ impl ChatRequestContext {
         }
     }
 
+    /// Apply high-level default send flags while keeping raw `send(flags)` explicit
+    /// 应用高层默认发送标记，同时保持底层 `send(flags)` 显式可控
+    pub fn apply_default_send_flags(&self, flags: i32) -> i32 {
+        if self.registered_tool_count > 0 {
+            flags | constants::SPEAR_CCHAT_SEND_FLAG_AUTO_TOOL_CALL
+        } else {
+            flags
+        }
+    }
+
+    /// Return whether host-side MCP defaults make tools effectively available
+    /// 返回宿主侧 MCP 默认配置是否会让 tools 实际可用
+    pub fn has_effective_mcp_tools(&self) -> Result<bool, SpearError> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let payload = self.list_available_mcp_servers_json()?;
+            return Ok(parse_effective_mcp_tools(&payload));
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Ok(false)
+        }
+    }
+
+    /// Resolve high-level default send flags, including host-injected MCP tools
+    /// 解析高层默认发送标记，覆盖宿主侧注入的 MCP tools 场景
+    pub fn resolve_default_send_flags(&self, flags: i32) -> Result<i32, SpearError> {
+        let mut resolved = self.apply_default_send_flags(flags);
+        if (resolved & constants::SPEAR_CCHAT_SEND_FLAG_AUTO_TOOL_CALL) != 0 {
+            return Ok(resolved);
+        }
+        if self.has_effective_mcp_tools()? {
+            resolved |= constants::SPEAR_CCHAT_SEND_FLAG_AUTO_TOOL_CALL;
+        }
+        Ok(resolved)
+    }
+
+    /// Send with high-level defaults: enable AUTO_TOOL_CALL when tools were registered
+    /// 使用高层默认策略发送：如果已注册 tools，则自动启用 AUTO_TOOL_CALL
+    pub fn send_with_defaults(&mut self, flags: i32) -> Result<Fd, SpearError> {
+        self.send(self.resolve_default_send_flags(flags)?)
+    }
+
+    /// Send with only default high-level flags
+    /// 仅使用高层默认发送标记发送
+    pub fn send_default(&mut self) -> Result<Fd, SpearError> {
+        self.send_with_defaults(0)
+    }
+
     /// Close the request-context FD
     /// 关闭请求上下文 FD
     pub fn close(self) -> Result<(), SpearError> {
         cchat_close(self.fd)
     }
+}
+
+fn parse_effective_mcp_tools(payload: &[u8]) -> bool {
+    serde_json::from_slice::<AvailableMcpServersSnapshot>(payload)
+        .map(|snapshot| {
+            snapshot.session_mcp_enabled && snapshot.servers.iter().any(|server| server.is_selected)
+        })
+        .unwrap_or(false)
 }
 
 /// Read response bytes with ENOSPC-capacity growth
@@ -1055,6 +1174,16 @@ pub fn cchat_recv_alloc(response_fd: Fd) -> Result<Vec<u8>, SpearError> {
             op: "cchat_recv",
         })
     }
+}
+
+/// List MCP servers currently usable by the provided chat-session FD.
+/// 列出指定 chat-session FD 当前可用的 MCP servers。
+pub fn cchat_list_available_mcp_servers(fd: Fd) -> Result<Vec<u8>, SpearError> {
+    cchat_ctl_read_alloc(
+        fd,
+        constants::SPEAR_CCHAT_CTL_GET_AVAILABLE_MCP_SERVERS,
+        "cchat_ctl",
+    )
 }
 
 #[cfg(test)]
@@ -1178,5 +1307,58 @@ mod tests {
         }
 
         macro_scope::emit();
+    }
+
+    #[test]
+    fn test_apply_default_send_flags_keeps_plain_requests_unchanged() {
+        let ctx = ChatRequestContext {
+            fd: Fd(7),
+            registered_tool_count: 0,
+        };
+
+        assert_eq!(ctx.apply_default_send_flags(0x20), 0x20);
+    }
+
+    #[test]
+    fn test_apply_default_send_flags_enables_auto_tool_call_when_tools_exist() {
+        let ctx = ChatRequestContext {
+            fd: Fd(9),
+            registered_tool_count: 2,
+        };
+
+        assert_eq!(
+            ctx.apply_default_send_flags(0x20),
+            0x20 | constants::SPEAR_CCHAT_SEND_FLAG_AUTO_TOOL_CALL
+        );
+        assert_eq!(ctx.registered_tool_count(), 2);
+    }
+
+    #[test]
+    fn test_parse_effective_mcp_tools_accepts_selected_servers() {
+        let payload = br#"{
+            "session_mcp_enabled": true,
+            "servers": [
+                {"is_selected": false},
+                {"is_selected": true}
+            ]
+        }"#;
+
+        assert!(parse_effective_mcp_tools(payload));
+    }
+
+    #[test]
+    fn test_parse_effective_mcp_tools_rejects_disabled_or_unselected_servers() {
+        let disabled = br#"{
+            "session_mcp_enabled": false,
+            "servers": [{"is_selected": true}]
+        }"#;
+        let unselected = br#"{
+            "session_mcp_enabled": true,
+            "servers": [{"is_selected": false}]
+        }"#;
+
+        assert!(!parse_effective_mcp_tools(disabled));
+        assert!(!parse_effective_mcp_tools(unselected));
+        assert!(!parse_effective_mcp_tools(br#"{"invalid":true}"#));
     }
 }

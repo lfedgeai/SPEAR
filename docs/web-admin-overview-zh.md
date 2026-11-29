@@ -6,19 +6,33 @@
 
 - 独立端口（默认 `127.0.0.1:8081`），Axum 路由提供接口
 - 节点列表（搜索、排序、分页）
-- AI Backends 控制页（backend 定义、placement 与 credentials）
+- AI Backends 控制页（backend 定义与 placement）
+- 共享 Credentials 控制页（供 AI Backends 与 MCP servers 复用的鉴权引用）
 - AI Models 列表（只读聚合视图；区分 Local/Remote，并支持详情页）
 - AI Backends 页面内置 `Backends` / `Model Views` 双视图切换
-- 独立的 backend 创建入口：
-  - `Create Remote Backend`
-  - `Create Local Backend`
+- 统一的 task 创建入口：`Create`
+  - 先进入 task template picker
+  - 选中模板后进入带默认值的精简 task 创建表单
+  - 偏专家向的 `Custom` 放在 picker 的 `Advanced` 分组下，并且进入后默认展开高级字段
+- 统一的 backend 创建入口：`Add Backend`
+  - 先进入 template picker
+  - template picker 按 `Chat` / `ASR` / `Realtime ASR` / `Advanced` 分组
+  - `Chat` 分组现在按 `OpenAI API`、`DeepSeek API`、`TokenRhythm API`、`Qwen API`、`Other OpenAI Compatible`、`Ollama Endpoint` 的顺序展示
+  - 常用模板打开精简向导
+  - `Custom Backend` 才打开完整编辑器
+  - 完整编辑器中的 `provider` 只表示 canonical family；`DeepSeek/TokenRhythm/Other OpenAI Compatible` 这类名称只停留在模板层
 - backend 详情页面板：
   - placements
   - node status
   - read model views
 - MCP server 管理
+  - 通过同一个 transport-aware 弹窗创建 `Local Command`（`stdio`）与 `Remote HTTP`（`streamable_http`）两类 server
+  - 新建 MCP 草稿默认选中 `Remote HTTP`，让更常见的托管 server 路径开箱即用，无需先切 transport
+- `TokenRhythm API` 精简模板
+  - 根据公开的 `/v1/chat/completions` endpoint 形态，默认预填 `base_url = https://tokenrhythm.studio/v1`
+  - 继续通过 `credential_ref` 复用标准 OpenAI-compatible Bearer Token 鉴权流
 - Execution History 页面
-- 统计卡片（总数、在线、离线、最近 60s 心跳）
+- Dashboard 概览页统计卡片（总数、在线、离线、最近 60s 心跳）
 - SSE 流 `GET /admin/api/nodes/stream`
   - 测试友好：`?once=true` 返回单次快照事件后结束
 - 主题切换（暗/亮）
@@ -36,6 +50,21 @@
 - 前端源码位于 `web-admin/`，构建后覆盖输出到 `assets/admin/*`
 - UI 采用 Radix primitives + Tailwind（shadcn/ui 风格），以企业控制台风为主
 - SSE 通过 `CancellationToken` 支持优雅关闭
+- `Add Backend` 的 guided templates 现在由集中式模板注册表驱动：
+  - 场景分组
+  - 最小字段 schema（字段类型、必填性、默认值来源）
+  - placement 策略
+  - payload 构造策略注册表
+- 为了避免 `backendTemplates.ts` 继续膨胀，guided 能力已经拆为相邻工具模块：
+  - `guidedTemplateSchema.ts`
+  - `guidedTemplateStrategies.ts`
+- task 创建现在也沿着相同方向模块化：
+  - `taskTemplates.ts` 负责 executable 模板元信息与来源选项
+  - `taskTemplateStrategies.ts` 负责默认表单状态与创建 payload 组装
+- MCP server 管理也沿用同样的模块化方向：
+  - `src/api/mcp.ts` 负责把后端 transport 枚举归一化为前端易用的字符串
+  - `features/mcp/mcpTransport.ts` 负责 transport 标签与 target 展示格式
+- Dashboard 当前保持为轻量概览页，不提供可插拔 widget 系统
 - 需要在重新打开时恢复干净草稿状态的对话框，会通过重建表单主体来重置状态，而不是依赖同步 `useEffect` 回填 state
 - 不是 React 组件的页面级共享辅助函数会拆到相邻的 `*.ts` 工具模块中，以保持 Fast Refresh lint 规则兼容
 
@@ -51,7 +80,7 @@
 - `GET /admin/api/ai-backend-statuses` → 返回节点侧 runtime 状态列表
 - `GET /admin/api/ai-backend-statuses/{backend_id}` → 返回指定 backend 的节点侧 runtime 状态
 - `GET /admin/api/ai-backend-assignments/{node_uuid}` → 返回某个节点上已物化的 assignment
-- `GET /admin/api/ai/credentials` → 返回 AI backends 复用的 credential 注册表
+- `GET /admin/api/credentials` → 返回由 AI backends 与 MCP servers 共享复用的 credential 注册表
 
 ### 历史接口（已下线）
 
@@ -111,7 +140,7 @@ Web Admin 将“创建任务（注册 Task）”与“执行任务（调度 + �
   - sticky header
   - 可滚动 body
   - 固定 footer 操作区
-- `Create Task`、`Create Local Backend` 这类长表单已按区块分组，便于扫描与填写。
+- `Create Task`、`Add Backend` 这类长表单已按区块分组，便于扫描与填写。
 
 ## 相关当前文档
 

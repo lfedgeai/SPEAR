@@ -10,6 +10,7 @@ Use this crate when you want:
 
 - reusable `user stream` state handling
 - reusable `SSF v1` / stream-protocol parsing
+- reusable chat-completion response views and text extraction
 - reusable RTASR transcript event parsing
 - a base RTASR session skeleton for app-level orchestration
 
@@ -28,6 +29,7 @@ Do **not** use this crate as a place for sample-specific state machines or produ
 - `ctl_pump`: draining helpers for `user_stream_ctl_*` events
 - `event_loop`: a lightweight `EpollDriver` and ready-event wrapper
 - `app_event`: classify low-level ready events into logical `AppEvent`s
+- `chat_response`: typed chat-completion response views plus `display_text()` extraction helpers
 - `stream`: `ManagedStream`, `StreamEndpoint`, `BufferedTextOutput`
 - `user_stream_protocol`: `SSF v1` / `CTRL(open)` / `utterance_begin` parsing helpers
 - `rtasr_protocol`: transcript event parsing helpers

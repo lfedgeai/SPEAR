@@ -4,6 +4,7 @@ test('scheme selection prefills URI input', async ({ page }) => {
   await page.goto('/admin');
   await page.getByTestId('nav-tasks').click();
   await page.getByTestId('tasks-open-create').click();
+  await page.getByTestId('task-template-wasm').click();
 
   await page.getByTestId('task-executable-type').selectOption('wasm');
 

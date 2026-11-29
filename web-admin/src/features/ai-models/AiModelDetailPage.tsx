@@ -11,6 +11,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { getAiBackendProviderLabel } from '@/features/ai-backends/backendFamilyRegistry'
 
 function StatusBadge({ status }: { status: 'available' | 'unavailable' }) {
   if (status === 'available') return <Badge variant="success">{status}</Badge>
@@ -78,7 +79,7 @@ export default function AiModelDetailPage() {
   const view = viewsQuery.data?.view || null
   const backendsById = new Map((viewsQuery.data?.backends || []).map((backend) => [backend.backend_id, backend]))
   const placements = viewsQuery.data?.placements || []
-  const title = view ? `${view.provider} / ${view.model}` : 'AI Model'
+  const title = view ? `${getAiBackendProviderLabel(view.provider)} / ${view.model}` : 'AI Model'
 
   return (
     <div className="space-y-4">
@@ -92,7 +93,7 @@ export default function AiModelDetailPage() {
             <span className="mx-2">/</span>
             <span className="font-mono text-xs">{h || '-'}</span>
             <span className="mx-2">/</span>
-            <span className="font-mono text-xs">{p}</span>
+            <span className="text-xs">{getAiBackendProviderLabel(p)}</span>
             <span className="mx-2">/</span>
             <span className="font-mono text-xs">{m}</span>
           </div>
@@ -143,7 +144,7 @@ export default function AiModelDetailPage() {
                 </div>
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-[hsl(var(--muted-foreground))]">Provider</span>
-                  <span className="font-mono text-xs">{view.provider}</span>
+                  <span className="text-xs">{getAiBackendProviderLabel(view.provider)}</span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-[hsl(var(--muted-foreground))]">Model</span>

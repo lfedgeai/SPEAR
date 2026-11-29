@@ -20,8 +20,9 @@ Spearlet injects MCP tools before sending Chat Completions:
 - Injection: [`src/spearlet/execution/host_api/cchat.rs`](../src/spearlet/execution/host_api/cchat.rs)
   - `cchat_inject_mcp_tools`: reads `snapshot.mcp` (the in-memory `McpSessionParams`), calls `tools/list` for selected servers, and injects tools
 - Policy helpers: [`src/spearlet/mcp/policy.rs`](../src/spearlet/mcp/policy.rs)
-  - `filter_and_namespace_openai_tools`: applies allow/deny filters and generates namespaced OpenAI tool defs
-  - `parse_namespaced_mcp_tool_name`: routes tool calls back to `(server_id, tool_name)` (accepts both `mcp__...__...` and `mcp.<server_id>.<tool_name>`)
+  - `present_openai_mcp_tools`: converts server-returned tools into short provider-facing OpenAI tool defs
+  - `resolve_mcp_tool_target`: resolves request-local aliases back to `(server_id, tool_name)`
+  - `parse_namespaced_mcp_tool_name`: keeps accepting legacy `mcp__...__...` and `mcp.<server_id>.<tool_name>` forms for compatibility
 
 This means subset selection is already supported at runtime; what’s missing is a clean way to populate the chat session’s `McpSessionParams` from task intent.
 
@@ -41,9 +42,7 @@ SMS owns the registry and can bootstrap it from a directory:
 
 Each `McpServerRecord` includes:
 
-- `allowed_tools`: server-level allowlist patterns
 - `budgets`: timeout/concurrency/output limits
-- `approval_policy`: approval policy (extensible)
 
 This is the basis for platform governance.
 
@@ -59,14 +58,13 @@ This is the basis for platform governance.
 ### Non-goals (not required in the first iteration)
 
 - No mandatory new DB schema or complex UI
-- No requirement to fully implement per-tool approval flows end-to-end (can extend `approval_policy` later)
 - No requirement to fully standardize secret/auth resolution for HTTP transports (can be added later)
 
 ## Design principles (industry best practices)
 
 1. Default deny, explicit opt-in
 2. Layered narrowing: each layer can only reduce permissions, never expand them
-3. Stable namespacing for tools to avoid collisions and improve auditability (you already use `mcp__...__...`)
+3. Stable external naming for tools to avoid collisions and improve auditability, while keeping provider-facing names within upstream limits
 4. Observability-first: injection/execution should emit structured logs/metrics
 5. Minimize changes: reuse the existing `cchat_ctl_set_param` + `cchat_create` control path
 
@@ -76,7 +74,7 @@ This is the basis for platform governance.
 
 1. **Platform layer (SMS registry)**
    - Which MCP servers are eligible
-   - Per-server `allowed_tools`, `budgets`, `approval_policy`
+   - Per-server `budgets`
 2. **Task layer (task default + upper bound)**
    - Task default enabled servers (default subset)
    - Task maximum allowed servers (allowed subset / upper bound)
@@ -96,24 +94,19 @@ Inputs:
 Outputs:
 
 - `effective_server_ids`: servers effectively injected in this chat session
-- `effective_tool_allow/deny`: merged tool filters
-- `decision_log`: exclusion reasons (missing env, not allowed, unknown server, deny-all server policy, etc.)
+- `decision_log`: exclusion reasons (missing env, not allowed, unknown server, etc.)
 
 Rules:
 
 1. `platform_allowed_server_ids = registry_servers.keys()`
 2. `task_allowed_server_ids`:
-   - if not explicitly provided, default to `task_default_server_ids` (least privilege)
+   - if not explicitly provided, default to `task_default_enabled_server_ids` (least privilege)
 3. `requested_server_ids`:
    - if session params provide it: use it
-   - else: use `task_default_server_ids`
+   - else: use `task_default_enabled_server_ids`
 4. `effective_server_ids = requested ∩ task_allowed ∩ platform_allowed`
 5. Per-server:
-   - if `record.allowed_tools` is empty: skip (deny-all)
    - if `tools/list` fails: inject none for this server (do not affect other servers)
-6. Tool filtering:
-   - `effective_allowed = record.allowed_tools ∩ task.tool_allowlist ∩ session.tool_allowlist`
-   - denylist is a final veto at any layer
 
 ## Configuration and data model (phased rollout)
 
@@ -127,16 +120,14 @@ We recommend two phases:
 `Task` already has `config: map<string,string>` (see [`proto/sms/task.proto`](../proto/sms/task.proto)). Define these keys (values as JSON strings):
 
 - `mcp.enabled`: `"true" | "false"`
-- `mcp.default_server_ids`: JSON array string, e.g. `["gitlab","fs"]`
+- `mcp.default_enabled_server_ids`: JSON array string, e.g. `["gitlab","fs"]`
 - `mcp.allowed_server_ids`: JSON array string (optional; if absent, equals default)
-- `mcp.tool_allowlist`: JSON array string (optional)
-- `mcp.tool_denylist`: JSON array string (optional)
 
 #### Relationship between allow and default (key semantics)
 
 Treat these as two different sets with a strict relationship:
 
-- `default_server_ids` (Default):
+- `default_enabled_server_ids` (Enabled by Default):
   - the servers enabled by default when the session does not explicitly override
   - meant to be the smallest “works out of the box” set
 - `allowed_server_ids` (Allow / upper bound):
@@ -145,18 +136,18 @@ Treat these as two different sets with a strict relationship:
 
 Invariants:
 
-- `default_server_ids ⊆ allowed_server_ids`
-- Recommended: if `mcp.enabled=true`, `default_server_ids` should be non-empty (otherwise “enabled but no default”)
+- `default_enabled_server_ids ⊆ allowed_server_ids`
+- Recommended: if `mcp.enabled=true`, `default_enabled_server_ids` should be non-empty (otherwise “enabled but no default”)
 
 Two common patterns:
 
-1. **Least privilege (recommended default)**: `allowed_server_ids = default_server_ids`
-2. **Larger allow, smaller default**: `allowed_server_ids ⊃ default_server_ids` (reserve room for session-level narrowing)
+1. **Least privilege (recommended default)**: `allowed_server_ids = default_enabled_server_ids`
+2. **Larger allow, smaller default**: `allowed_server_ids ⊃ default_enabled_server_ids` (reserve room for session-level narrowing)
 
 Recommended semantics:
 
 - MCP is disabled unless `mcp.enabled=true`
-- If `allowed_server_ids` is not set, treat it as `default_server_ids` (least privilege)
+- If `allowed_server_ids` is not set, treat it as `default_enabled_server_ids` (least privilege)
 - If session params request servers outside `allowed_server_ids`, reject the request (and optionally record a reason)
 
 #### Phase A integration points (aligned with the existing code)
@@ -175,7 +166,7 @@ Implementation detail: task config parsing and enforcement is implemented in [`s
 
 As MCP server counts grow, hardcoding server_id lists in each task becomes hard to maintain. Common production patterns:
 
-- **Profile/Bundle**: `profile_name -> server_ids[] (+ allow/deny)`
+- **Profile/Bundle**: `profile_name -> server_ids[]`
 - **Tags/Labels**: servers have tags; tasks request by tags (e.g. `["scm","search"]`) which maps to server_ids
 
 Phase B options:
@@ -196,7 +187,7 @@ Why Phase B is worth it:
 
 ### Missing environment variables / server unavailable
 
-If env references can’t be resolved, `tools/list` fails and injection for that server becomes empty. Recommended as an explicit contract:
+If env references can’t be resolved, `tools/list` fails and injection for that server becomes empty. This matches the current MCP client facade resolution path in `client/mod.rs` plus the error-swallowing behavior in `cchat_inject_mcp_tools`. Recommended as an explicit contract:
 
 - A single server injection failure only affects that server
 - If the final injected set is empty, the chat still proceeds (the model just sees no MCP tools)
@@ -209,7 +200,6 @@ If env references can’t be resolved, `tools/list` fails and injection for that
 
 - All MCP servers must be registered and governed via SMS registry (platform allowlist)
 - Task layer can only narrow, never expand
-- Tool exposure is always constrained by `record.allowed_tools`
 - Audit logs should include server_id, tool_name, and denial reasons
 
 ## Observability (recommended)
@@ -224,7 +214,7 @@ Suggested logs/metrics (to implement during rollout):
 ## Migration plan
 
 - Phase A: enable for a small set of tasks using `Task.config`, validate latency/cost improvements
-- Phase B: introduce profiles and gradually replace `default_server_ids` with `profile` references
+- Phase B: introduce profiles and gradually replace `default_enabled_server_ids` with `profile` references
 - Final: standardize subset selection as a platform capability with optional UI and governance workflows
 
 ## Appendix: examples
@@ -234,10 +224,8 @@ Suggested logs/metrics (to implement during rollout):
 ```json
 {
   "mcp.enabled": "true",
-  "mcp.default_server_ids": "[\"gitlab\",\"fs\"]",
-  "mcp.allowed_server_ids": "[\"gitlab\",\"fs\",\"duckduckgo-search\"]",
-  "mcp.tool_allowlist": "[\"*\"]",
-  "mcp.tool_denylist": "[\"delete_*\"]"
+  "mcp.default_enabled_server_ids": "[\"gitlab\",\"fs\"]",
+  "mcp.allowed_server_ids": "[\"gitlab\",\"fs\",\"duckduckgo-search\"]"
 }
 ```
 

@@ -1,0 +1,13 @@
+[package]
+name = "user_stream_chat_completion"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "user_stream_chat_completion"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1.0"
+spear-wasm = { path = "../../../sdk/rust/crates/spear-wasm" }
+spear-wasm-helper = { path = "../../../sdk/rust/crates/spear-wasm-helper" }

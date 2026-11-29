@@ -2,9 +2,9 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 use crate::spearlet::execution::ai::backends::http_json::{
-    build_json_payload_response, ensure_chat_operation, filtered_chat_params, insert_tools_if_any,
-    join_url, parse_json_response_body, post_json_blocking, require_non_empty_field,
-    upstream_status_error,
+    build_backend_response_metadata, build_json_payload_response, ensure_chat_operation,
+    filtered_chat_params, insert_tools_if_any, join_url, parse_json_response_body,
+    post_json_blocking, require_non_empty_field, upstream_status_error,
 };
 use crate::spearlet::execution::ai::backends::BackendAdapter;
 use crate::spearlet::execution::ai::ir::{
@@ -13,6 +13,8 @@ use crate::spearlet::execution::ai::ir::{
 
 pub struct OllamaChatBackendAdapter {
     name: String,
+    provider: Option<String>,
+    adapter_kind: Option<String>,
     base_url: String,
     fixed_model: Option<String>,
 }
@@ -25,9 +27,21 @@ impl OllamaChatBackendAdapter {
     ) -> Self {
         Self {
             name: name.into(),
+            provider: Some("ollama".to_string()),
+            adapter_kind: Some("ollama_chat".to_string()),
             base_url: base_url.into(),
             fixed_model,
         }
+    }
+
+    pub fn with_backend_identity(
+        mut self,
+        provider: Option<String>,
+        adapter_kind: Option<String>,
+    ) -> Self {
+        self.provider = normalize_optional_string(provider);
+        self.adapter_kind = normalize_optional_string(adapter_kind);
+        self
     }
 
     fn build_chat_body(&self, req: &CanonicalRequestEnvelope) -> Result<Value, CanonicalError> {
@@ -159,15 +173,30 @@ impl BackendAdapter for OllamaChatBackendAdapter {
             .and_then(|c| c.as_str())
             .unwrap_or("")
             .to_string();
-        let openai_like = self.to_openai_chat_completion(req, model, assistant_content);
+        let openai_like = self.to_openai_chat_completion(req, model.clone(), assistant_content);
+        let backend_meta = build_backend_response_metadata(
+            &self.name,
+            self.provider.as_deref(),
+            self.adapter_kind.as_deref(),
+            openai_like.get("model").and_then(|value| value.as_str()),
+            Some(&self.base_url),
+            None,
+        );
 
         Ok(build_json_payload_response(
             req,
             &self.name,
             openai_like,
             resp.body,
+            Some(backend_meta),
         ))
     }
+}
+
+fn normalize_optional_string(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]

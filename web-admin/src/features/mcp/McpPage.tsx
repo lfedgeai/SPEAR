@@ -8,6 +8,10 @@ import { deleteMcpServer, listMcpServers, type McpServer } from '@/api/mcp'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import McpEditDialog from '@/features/mcp/McpEditDialog'
+import {
+  formatMcpServerTarget,
+  formatMcpTransportLabel,
+} from '@/features/mcp/mcpTransport'
 
 function errMsg(e: unknown) {
   if (e && typeof e === 'object' && 'message' in e) {
@@ -74,8 +78,7 @@ export default function McpPage() {
                   <th className="px-3 py-2">server_id</th>
                   <th className="px-3 py-2">display</th>
                   <th className="px-3 py-2">transport</th>
-                  <th className="px-3 py-2">command</th>
-                  <th className="px-3 py-2">allowed_tools</th>
+                  <th className="px-3 py-2">target</th>
                   <th className="px-3 py-2">actions</th>
                 </tr>
               </thead>
@@ -88,11 +91,8 @@ export default function McpPage() {
                   >
                     <td className="px-3 py-2 font-mono text-xs">{s.server_id}</td>
                     <td className="px-3 py-2">{s.display_name || '-'}</td>
-                    <td className="px-3 py-2">{s.transport}</td>
-                    <td className="px-3 py-2 font-mono text-xs">{s.stdio?.command || '-'}</td>
-                    <td className="px-3 py-2 font-mono text-xs">
-                      {(s.allowed_tools ?? []).join(',') || '-'}
-                    </td>
+                    <td className="px-3 py-2">{formatMcpTransportLabel(s.transport)}</td>
+                    <td className="px-3 py-2 font-mono text-xs">{formatMcpServerTarget(s)}</td>
                     <td className="px-3 py-2">
                       <div className="flex items-center gap-2">
                         <Button
@@ -126,7 +126,7 @@ export default function McpPage() {
                 {servers.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={6}
+                      colSpan={5}
                       className="px-3 py-6 text-center text-sm text-[hsl(var(--muted-foreground))]"
                     >
                       No servers

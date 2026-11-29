@@ -2,8 +2,8 @@ use serde_json::json;
 
 use crate::spearlet::execution::ai::backends::BackendAdapter;
 use crate::spearlet::execution::ai::ir::{
-    CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope, Operation, Payload,
-    ResultPayload,
+    BackendResponseMetadata, CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope,
+    Operation, Payload, ResultPayload,
 };
 
 pub struct StubBackendAdapter {
@@ -115,6 +115,7 @@ impl BackendAdapter for StubBackendAdapter {
                         request_id: req.request_id.clone(),
                         operation: Operation::ChatCompletions,
                         backend: self.name.clone(),
+                        backend_meta: Some(stub_backend_meta(&self.name, &p.model)),
                         result: ResultPayload::Payload(response_json),
                         raw: None,
                     });
@@ -148,6 +149,7 @@ impl BackendAdapter for StubBackendAdapter {
                     request_id: req.request_id.clone(),
                     operation: Operation::ChatCompletions,
                     backend: self.name.clone(),
+                    backend_meta: Some(stub_backend_meta(&self.name, &p.model)),
                     result: ResultPayload::Payload(response_json),
                     raw: None,
                 })
@@ -159,5 +161,16 @@ impl BackendAdapter for StubBackendAdapter {
                 operation: Some(req.operation.clone()),
             }),
         }
+    }
+}
+
+fn stub_backend_meta(name: &str, model: &str) -> BackendResponseMetadata {
+    BackendResponseMetadata {
+        backend_name: name.to_string(),
+        provider: Some("stub".to_string()),
+        adapter_kind: Some("stub".to_string()),
+        model: Some(model.to_string()),
+        endpoint: None,
+        extra: None,
     }
 }

@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use crate::spearlet::ai::credential_resolver::{CredentialResolution, CredentialResolver};
 use crate::spearlet::execution::ai::backends::http_json::{
-    build_json_payload_response, ensure_chat_operation, filtered_chat_params, insert_tools_if_any,
-    join_url, parse_json_response_body, post_json_blocking, require_non_empty_field,
-    upstream_status_error,
+    build_backend_response_metadata, build_json_payload_response, ensure_chat_operation,
+    extract_response_model, filtered_chat_params, insert_tools_if_any, join_url,
+    parse_json_response_body, post_json_blocking, require_non_empty_field, upstream_status_error,
 };
 use crate::spearlet::execution::ai::backends::BackendAdapter;
 use crate::spearlet::execution::ai::ir::{
@@ -14,6 +14,8 @@ use crate::spearlet::execution::ai::ir::{
 
 pub struct OpenAIChatCompletionBackendAdapter {
     name: String,
+    provider: Option<String>,
+    adapter_kind: Option<String>,
     base_url: String,
     static_api_key: Option<String>,
     credential_ref: Option<String>,
@@ -30,6 +32,8 @@ impl OpenAIChatCompletionBackendAdapter {
     ) -> Self {
         Self {
             name: name.into(),
+            provider: None,
+            adapter_kind: None,
             base_url: base_url.into(),
             static_api_key: None,
             credential_ref: credential_ref.and_then(|s| {
@@ -43,6 +47,16 @@ impl OpenAIChatCompletionBackendAdapter {
             credential_resolver,
             fixed_model: None,
         }
+    }
+
+    pub fn with_backend_identity(
+        mut self,
+        provider: Option<String>,
+        adapter_kind: Option<String>,
+    ) -> Self {
+        self.provider = normalize_optional_string(provider);
+        self.adapter_kind = normalize_optional_string(adapter_kind);
+        self
     }
 
     pub fn with_static_api_key(mut self, api_key: impl Into<String>) -> Self {
@@ -218,10 +232,36 @@ impl BackendAdapter for OpenAIChatCompletionBackendAdapter {
             ));
         }
 
+        let request_model = body_json
+            .get("model")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let effective_model =
+            extract_response_model(&parsed).or_else(|| request_model.map(ToOwned::to_owned));
+        let backend_meta = build_backend_response_metadata(
+            &self.name,
+            self.provider.as_deref(),
+            self.adapter_kind.as_deref(),
+            effective_model.as_deref(),
+            Some(&self.base_url),
+            None,
+        );
+
         Ok(build_json_payload_response(
-            req, &self.name, parsed, resp.body,
+            req,
+            &self.name,
+            parsed,
+            resp.body,
+            Some(backend_meta),
         ))
     }
+}
+
+fn normalize_optional_string(value: Option<String>) -> Option<String> {
+    value
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]
@@ -229,9 +269,13 @@ mod tests {
     use super::*;
     use crate::proto::sms::CredentialMaterial;
     use crate::spearlet::config::SpearletConfig;
-    use crate::spearlet::execution::ai::ir::{ChatCompletionsPayload, ChatMessage, RoutingHints};
+    use crate::spearlet::execution::ai::ir::{
+        ChatCompletionsPayload, ChatMessage, ResultPayload, RoutingHints,
+    };
     use crate::spearlet::param_keys::{chat as chat_keys, mcp as mcp_keys};
+    use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
     use std::collections::HashMap;
+    use tokio::net::TcpListener;
 
     #[test]
     fn test_build_body_does_not_require_api_key() {
@@ -305,10 +349,6 @@ mod tests {
         params.insert(chat_keys::MAX_TOTAL_TOOL_CALLS.to_string(), json!(99));
         params.insert(mcp_keys::param::ENABLED.to_string(), json!(true));
         params.insert(mcp_keys::param::SERVER_IDS.to_string(), json!(["fs"]));
-        params.insert(
-            mcp_keys::param::TOOL_ALLOWLIST.to_string(),
-            json!(["read_*"]),
-        );
 
         let req = CanonicalRequestEnvelope {
             version: 1,
@@ -345,7 +385,6 @@ mod tests {
         assert!(body.get(chat_keys::MAX_TOTAL_TOOL_CALLS).is_none());
         assert!(body.get(mcp_keys::param::ENABLED).is_none());
         assert!(body.get(mcp_keys::param::SERVER_IDS).is_none());
-        assert!(body.get(mcp_keys::param::TOOL_ALLOWLIST).is_none());
     }
 
     #[test]
@@ -397,5 +436,79 @@ mod tests {
         let err = adapter.invoke(&req).expect_err("should fail");
         assert_eq!(err.code, "credential_disabled");
         store.clear();
+    }
+
+    async fn start_mock_chat_completion() -> String {
+        let app = Router::new().route(
+            "/v1/chat/completions",
+            post(|| async move {
+                let response = (
+                    StatusCode::OK,
+                    Json(json!({
+                        "id": "chatcmpl_mock",
+                        "object": "chat.completion",
+                        "model": "gpt-response",
+                        "choices": [{
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": "mock response"
+                            },
+                            "finish_reason": "stop"
+                        }]
+                    })),
+                )
+                    .into_response();
+                response
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
+        let addr = listener.local_addr().expect("mock addr");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("serve mock");
+        });
+        format!("http://{}", addr)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_invoke_populates_backend_meta_from_real_backend_response() {
+        let base = start_mock_chat_completion().await;
+        let adapter =
+            OpenAIChatCompletionBackendAdapter::new("openai-prod", base.clone(), None, None)
+                .with_backend_identity(Some("openai".to_string()), Some("chat_http".to_string()));
+        let req = CanonicalRequestEnvelope {
+            version: 1,
+            request_id: "r1".to_string(),
+            operation: Operation::ChatCompletions,
+            meta: HashMap::new(),
+            routing: RoutingHints::default(),
+            requirements: Default::default(),
+            timeout_ms: None,
+            payload: Payload::ChatCompletions(ChatCompletionsPayload {
+                model: "gpt-request".to_string(),
+                messages: vec![ChatMessage {
+                    role: "user".to_string(),
+                    content: Value::String("hi".to_string()),
+                    tool_call_id: None,
+                    tool_calls: None,
+                    name: None,
+                }],
+                tools: vec![],
+                params: HashMap::new(),
+            }),
+            extra: HashMap::new(),
+        };
+        let resp = tokio::task::spawn_blocking(move || adapter.invoke(&req))
+            .await
+            .expect("join")
+            .expect("invoke");
+
+        assert!(matches!(resp.result, ResultPayload::Payload(_)));
+        let backend_meta = resp.backend_meta.expect("backend metadata");
+        assert_eq!(backend_meta.backend_name.as_str(), "openai-prod");
+        assert_eq!(backend_meta.provider.as_deref(), Some("openai"));
+        assert_eq!(backend_meta.adapter_kind.as_deref(), Some("chat_http"));
+        assert_eq!(backend_meta.model.as_deref(), Some("gpt-response"));
+        assert_eq!(backend_meta.endpoint.as_deref(), Some(base.as_str()));
     }
 }

@@ -83,6 +83,18 @@
    }
    ```
 
+5. **生命周期握手与致命退出上报**
+   - 运行时启动不再以“worker 线程已经拉起”作为成功标准。
+   - runtime 必须上报 `Starting`、`Ready`、`Stopping`、`Stopped`、`FatalExit` 等实例生命周期事件。
+   - `WasmRuntime::create_instance()` 现在会先执行一次 host ABI 预检。对于导入了当前 `spear.*` 不支持 hostcall 的 artifact，会在实例创建阶段直接失败，而不是等到 worker 真正启动后才发现不兼容。
+   - 对 `WasmRuntime` 而言，`start_instance()` 现在会等待 worker 的启动握手；如果模块实例化失败，会同步返回错误，而不是稍后以模糊的 channel 错误暴露出来。
+   - 当实例已经运行后，如果 worker panic 或发生致命运行时错误，会通过 `InstanceLifecycleEvent::FatalExit` 上报给 `TaskExecutionManager`，从而使 manager 可以：
+     - 将实例标记为失败，
+     - 在需要时补发失败的异步 execution 完成事件，
+     - drain 并注销实例，
+     - 推进删除中的 task，避免其长期卡在 `deleting`。
+   - 如果 `create_instance()` 已经分配了 runtime 本地资源，但 `start_instance()` 随后仍然失败，`TaskExecutionManager` 现在会在返回启动错误前尽力调用 `stop_instance()` 与 `cleanup_instance()`，避免半启动实例游离在 manager 状态之外。
+
 ### 阶段 3：Runtime 实例创建
 
 5. **Runtime 创建 Instance**

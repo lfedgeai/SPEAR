@@ -300,7 +300,7 @@ rpc WatchCredentials(WatchCredentialsRequest) returns (stream WatchCredentialsRe
 
 当前实现状态：
 
-- 已提供独立 Web Admin 路由：`/ai-backends/credentials`
+- 已提供独立 Web Admin 路由：`/credentials`（同时保留 `/ai-backends/credentials` 兼容入口）
 - Remote AI Models 页面已改为跳转到共享 credentials 页面
 
 ### 6.2 页面功能

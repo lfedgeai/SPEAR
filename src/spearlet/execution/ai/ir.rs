@@ -25,7 +25,13 @@ pub struct CanonicalError {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub struct RoutingHints {
+    /// Explicit backend chosen by the caller.
+    /// 调用方显式指定的 backend。
     pub backend: Option<String>,
+    /// Continuation-scoped backend affinity injected by the runtime.
+    /// 运行时注入的续写链路 backend 亲和性。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_backend: Option<String>,
     #[serde(default)]
     pub allowlist: Vec<String>,
     #[serde(default)]
@@ -179,12 +185,33 @@ pub enum ResultPayload {
     Error(CanonicalError),
 }
 
+/// Structured backend metadata exported alongside one canonical response.
+/// 随单次 canonical 响应一起导出的结构化 backend 元数据。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BackendResponseMetadata {
+    pub backend_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adapter_kind: Option<String>,
+    /// Effective backend model for this response when the adapter can determine it.
+    /// adapter 能确定时，本次响应实际生效的 backend 模型。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CanonicalResponseEnvelope {
     pub version: u32,
     pub request_id: String,
     pub operation: Operation,
     pub backend: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_meta: Option<BackendResponseMetadata>,
     pub result: ResultPayload,
     pub raw: Option<Vec<u8>>,
 }

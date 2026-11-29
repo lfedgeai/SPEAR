@@ -1,3 +1,8 @@
+/**
+ * Reuses the shared credential registry for any feature that needs a credential ref.
+ * 复用共享 credential 注册表，供任何需要 credential ref 的功能使用。
+ */
+
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
@@ -6,7 +11,9 @@ import { listCredentials } from '@/api/credentials'
 export default function CredentialRefPicker(props: {
   value: string
   onChange: (value: string) => void
-  providerKind?: string
+  emptyLabel?: string
+  helperText?: string
+  testId?: string
 }) {
   const query = useQuery({
     queryKey: ['ai-credentials'],
@@ -25,8 +32,9 @@ export default function CredentialRefPicker(props: {
         className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
+        data-testid={props.testId}
       >
-        <option value="">No credential</option>
+        <option value="">{props.emptyLabel || 'No credential'}</option>
         {credentials.map((credential) => (
           <option key={credential.name} value={credential.name}>
             {credential.name}
@@ -42,12 +50,10 @@ export default function CredentialRefPicker(props: {
         </div>
       ) : credentials.length === 0 ? (
         <div className="text-xs text-[hsl(var(--muted-foreground))]">
-          No credentials found.
+          No shared credentials found yet.
         </div>
-      ) : props.providerKind?.trim() ? (
-        <div className="text-xs text-[hsl(var(--muted-foreground))]">
-          Credentials are shared refs and may be reused across backend providers.
-        </div>
+      ) : props.helperText ? (
+        <div className="text-xs text-[hsl(var(--muted-foreground))]">{props.helperText}</div>
       ) : null}
     </div>
   )

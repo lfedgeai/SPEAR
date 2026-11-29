@@ -8,6 +8,7 @@ import { deleteMcpServer, getMcpServer, type McpServer } from '@/api/mcp'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import McpEditDialog from '@/features/mcp/McpEditDialog'
+import { formatMcpTransportLabel } from '@/features/mcp/mcpTransport'
 
 export default function McpServerDetailPage() {
   const { serverId } = useParams()
@@ -100,11 +101,7 @@ export default function McpServerDetailPage() {
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-[hsl(var(--muted-foreground))]">transport</span>
-                  <span>{server.transport}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[hsl(var(--muted-foreground))]">tool_namespace</span>
-                  <span className="font-mono text-xs">{server.tool_namespace || '-'}</span>
+                  <span>{formatMcpTransportLabel(server.transport)}</span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-[hsl(var(--muted-foreground))]">updated_at_ms</span>
@@ -115,23 +112,44 @@ export default function McpServerDetailPage() {
 
             <Card>
               <CardHeader>
-                <CardTitle>Stdio</CardTitle>
+                <CardTitle>{server.transport === 'streamable_http' ? 'HTTP' : 'Stdio'}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
-                <div className="flex items-center justify-between">
-                  <span className="text-[hsl(var(--muted-foreground))]">command</span>
-                  <span className="font-mono text-xs">{server.stdio?.command || '-'}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[hsl(var(--muted-foreground))]">cwd</span>
-                  <span className="font-mono text-xs">{server.stdio?.cwd || '-'}</span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-[hsl(var(--muted-foreground))]">args</span>
-                  <span className="font-mono text-xs">
-                    {(server.stdio?.args || []).join(',') || '-'}
-                  </span>
-                </div>
+                {server.transport === 'streamable_http' ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[hsl(var(--muted-foreground))]">url</span>
+                      <span className="font-mono text-xs">{server.http?.url || '-'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[hsl(var(--muted-foreground))]">credential_ref</span>
+                      <span className="font-mono text-xs">{server.http?.auth_ref || '-'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[hsl(var(--muted-foreground))]">headers</span>
+                      <span className="font-mono text-xs">
+                        {Object.keys(server.http?.headers ?? {}).length || '-'}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[hsl(var(--muted-foreground))]">command</span>
+                      <span className="font-mono text-xs">{server.stdio?.command || '-'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[hsl(var(--muted-foreground))]">cwd</span>
+                      <span className="font-mono text-xs">{server.stdio?.cwd || '-'}</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[hsl(var(--muted-foreground))]">args</span>
+                      <span className="font-mono text-xs">
+                        {(server.stdio?.args || []).join(',') || '-'}
+                      </span>
+                    </div>
+                  </>
+                )}
               </CardContent>
             </Card>
           </div>

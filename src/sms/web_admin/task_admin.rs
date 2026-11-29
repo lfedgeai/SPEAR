@@ -4,7 +4,9 @@ use axum::{
 };
 
 use crate::sms::gateway::GatewayState;
-use crate::sms::query_support::{collect_task_instances_bounded, instance_is_active_and_fresh};
+use crate::sms::query_support::{
+    collect_existing_task_instances_bounded, instance_is_active_and_fresh,
+};
 use crate::sms::task_api::{
     build_register_task_request, task_to_admin_detail_response, task_to_admin_summary_response,
     task_to_deleted_snapshot, AdminDeletedTaskSnapshot, AdminTaskDetailResponse,
@@ -55,12 +57,20 @@ async fn task_replica_counts(
     state: &GatewayState,
     task_id: &str,
 ) -> Result<(usize, usize), tonic::Status> {
-    let mut client = state.execution_index_client.clone();
+    let mut task_client = state.task_client.clone();
+    let mut instance_client = state.execution_index_client.clone();
     let mut active_instances = 0usize;
     let mut ready_instances = 0usize;
     let now_ms = chrono::Utc::now().timestamp_millis();
 
-    for instance in collect_task_instances_bounded(&mut client, task_id, 100).await? {
+    for instance in collect_existing_task_instances_bounded(
+        &mut task_client,
+        &mut instance_client,
+        task_id,
+        100,
+    )
+    .await?
+    {
         if !instance_is_active_and_fresh(
             &state.config,
             instance.status,

@@ -31,22 +31,14 @@ message McpBudgets {
   uint64 max_tool_output_bytes = 3; // Max tool output / 最大输出字节数
 }
 
-// MCP approval policy / MCP 审批策略
-message McpApprovalPolicy {
-  string default_policy = 1;            // e.g. never/always/policy / 默认策略
-  map<string, string> per_tool = 2;     // tool_name -> policy / 工具级策略
-}
-
 // MCP server record / MCP server 注册记录
 message McpServerRecord {
+  reserved 6, 7, 8;
   string server_id = 1;           // Unique stable id / 唯一稳定 id
   string display_name = 2;        // Display name / 展示名称
   McpTransport transport = 3;     // Transport / 传输类型
   McpStdioConfig stdio = 4;       // Stdio config / stdio 配置
   McpHttpConfig http = 5;         // HTTP config / HTTP 配置
-  string tool_namespace = 6;      // Tool namespace / 工具命名空间
-  repeated string allowed_tools = 7; // Allowlist patterns / 工具白名单 pattern
-  McpApprovalPolicy approval_policy = 8; // Approval policy / 审批策略
   McpBudgets budgets = 9;         // Budgets / 预算
   uint64 updated_at_ms = 10;      // Updated timestamp / 更新时间戳
 }
@@ -113,4 +105,3 @@ service McpRegistryService {
   // Delete a server record / 删除 server
   rpc DeleteMcpServer(DeleteMcpServerRequest) returns (DeleteMcpServerResponse);
 }
-

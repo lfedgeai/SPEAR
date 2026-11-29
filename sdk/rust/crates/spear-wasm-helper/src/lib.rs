@@ -2,6 +2,7 @@
 //! 构建在 `spear-wasm` 之上的 Rust 高层辅助模块。
 
 pub mod app_event;
+pub mod chat_response;
 pub mod ctl_pump;
 pub mod event_loop;
 pub mod rtasr_protocol;

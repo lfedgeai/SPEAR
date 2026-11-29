@@ -141,6 +141,29 @@ pub struct ExecutionCompletionEvent {
     pub runtime_metadata: HashMap<String, serde_json::Value>,
 }
 
+/// Instance lifecycle state transitions emitted by runtimes.
+/// 由运行时发出的实例生命周期状态变化。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstanceLifecycleState {
+    Starting,
+    Ready,
+    Stopping,
+    Stopped,
+    FatalExit,
+}
+
+/// Runtime-reported lifecycle event for one concrete instance.
+/// 运行时为单个具体实例上报的生命周期事件。
+#[derive(Debug, Clone)]
+pub struct InstanceLifecycleEvent {
+    pub instance: Arc<TaskInstance>,
+    pub state: InstanceLifecycleState,
+    pub occurred_at_ms: i64,
+    pub reason: Option<String>,
+    pub phase: Option<String>,
+    pub runtime_metadata: HashMap<String, serde_json::Value>,
+}
+
 /// Runtime listening configuration / 运行时监听配置
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RuntimeListeningConfig {
@@ -433,6 +456,14 @@ pub trait Runtime: Send + Sync {
         Ok(None)
     }
 
+    /// Bind the manager-owned instance lifecycle sender.
+    /// 绑定由 manager 持有的实例生命周期事件发送端。
+    fn bind_instance_lifecycle_sender(
+        &mut self,
+        _sender: mpsc::UnboundedSender<InstanceLifecycleEvent>,
+    ) {
+    }
+
     // 监听模式相关方法 / Listening mode related methods
 
     /// Check if runtime supports listening mode / 检查运行时是否支持监听模式
@@ -678,6 +709,17 @@ impl RuntimeManager {
     /// List all registered runtime types / 列出所有已注册的运行时类型
     pub fn list_runtime_types(&self) -> Vec<RuntimeType> {
         self.runtimes.keys().cloned().collect()
+    }
+
+    /// Bind one shared instance lifecycle sender into all registered runtimes.
+    /// 为所有已注册运行时绑定共享的实例生命周期事件发送端。
+    pub fn bind_instance_lifecycle_sender(
+        &mut self,
+        sender: mpsc::UnboundedSender<InstanceLifecycleEvent>,
+    ) {
+        for runtime in self.runtimes.values_mut() {
+            runtime.bind_instance_lifecycle_sender(sender.clone());
+        }
     }
 
     /// Initialize all runtimes with their configurations / 使用配置初始化所有运行时

@@ -1,7 +1,5 @@
 use super::*;
-use crate::spearlet::execution::ai::backends::{
-    KIND_CHAT_HTTP, KIND_RT_ASR_OPENAI_WS, KIND_STUB,
-};
+use crate::spearlet::execution::ai::backends::{KIND_CHAT_HTTP, KIND_RT_ASR_OPENAI_WS, KIND_STUB};
 use crate::spearlet::execution::ai::ir::{
     CanonicalRequestEnvelope, ChatCompletionsPayload, ChatMessage, Operation, Payload,
     RoutingHints, SpeechToTextPayload,
@@ -10,7 +8,10 @@ use crate::spearlet::execution::ai::streaming::StreamingPlan;
 use crate::spearlet::execution::hostcall::fd_table::EP_CTL_ADD;
 use crate::spearlet::execution::hostcall::types::{FdInner, PollEvents};
 use crate::spearlet::execution::runtime::{ResourcePoolConfig, RuntimeConfig, RuntimeType};
+use axum::{response::IntoResponse, routing::post, Json, Router};
+use serde_json::json;
 use std::collections::HashMap;
+use tokio::net::TcpListener;
 
 fn chat_req() -> CanonicalRequestEnvelope {
     CanonicalRequestEnvelope {
@@ -95,11 +96,115 @@ fn test_cchat_send_pipeline_stub_backend() {
         api.cchat_write_msg(fd, "user".to_string(), "sum 7 35".to_string()),
         0
     );
+    assert_eq!(
+        api.cchat_ctl_set_param(
+            fd,
+            "model".to_string(),
+            serde_json::Value::String("gpt-test".to_string()),
+        ),
+        0
+    );
     let resp_fd = api.cchat_send(fd, 0).unwrap();
     let bytes = api.cchat_recv(resp_fd).unwrap();
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let content = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
     assert!(content.contains("sum 7 35"));
+    assert_eq!(v["_spear"]["backend"], "stub");
+    assert_eq!(v["_spear"]["model"], "gpt-test");
+    assert_eq!(v["_backend"]["backend_name"], "stub");
+    assert_eq!(v["_backend"]["provider"], "stub");
+    assert_eq!(v["_backend"]["adapter_kind"], "stub");
+}
+
+async fn start_mock_openai_chat_completion() -> String {
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async move {
+            let response = (
+                axum::http::StatusCode::OK,
+                Json(json!({
+                    "id": "chatcmpl_mock",
+                    "object": "chat.completion",
+                    "model": "gpt-response",
+                    "choices": [{
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": "mock response"
+                        },
+                        "finish_reason": "stop"
+                    }]
+                })),
+            )
+                .into_response();
+            response
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
+    let addr = listener.local_addr().expect("mock addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve mock");
+    });
+    format!("http://{}", addr)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_cchat_send_attaches_backend_metadata_from_real_backend_response() {
+    let base_url = start_mock_openai_chat_completion().await;
+    let mut cfg = crate::spearlet::config::SpearletConfig::default();
+    cfg.ai
+        .backends
+        .push(crate::spearlet::config::AiBackendConfig {
+            name: "openai-prod".to_string(),
+            kind: KIND_CHAT_HTTP.to_string(),
+            base_url: base_url.clone(),
+            hosting: Some("remote".to_string()),
+            model: None,
+            credential_ref: None,
+            provider: Some("openai".to_string()),
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["chat_completions".to_string()],
+            features: vec![],
+            transports: vec!["http".to_string()],
+        });
+
+    let api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: HashMap::new(),
+        spearlet_config: Some(cfg),
+        resource_pool: ResourcePoolConfig::default(),
+    });
+
+    let fd = api.cchat_create();
+    assert!(fd > 0);
+    assert_eq!(
+        api.cchat_write_msg(fd, "user".to_string(), "hello".to_string()),
+        0
+    );
+    assert_eq!(
+        api.cchat_ctl_set_param(
+            fd,
+            "model".to_string(),
+            serde_json::Value::String("gpt-request".to_string()),
+        ),
+        0
+    );
+
+    let resp_fd = api.cchat_send(fd, 0).expect("send response fd");
+    let bytes = api.cchat_recv(resp_fd).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).expect("parse cchat response");
+
+    assert_eq!(value["_spear"]["backend"], "openai-prod");
+    assert_eq!(value["_spear"]["model"], "gpt-response");
+    assert_eq!(value["_backend"]["backend_name"], "openai-prod");
+    assert_eq!(value["_backend"]["provider"], "openai");
+    assert_eq!(value["_backend"]["adapter_kind"], KIND_CHAT_HTTP);
+    assert_eq!(value["_backend"]["model"], "gpt-response");
+    assert_eq!(value["_backend"]["endpoint"], base_url);
 }
 
 #[test]

@@ -14,6 +14,7 @@
 - 源码：`samples/wasm-js/user_stream_chat_completion/src/main.rs`（Boa JS runner 编译为 WASM；内部执行 `entry.mjs` → user stream 用户输入 → Chat Completion）
 - 源码：`samples/wasm-js/user_stream_live_caption/src/main.rs`（Boa JS runner 编译为 WASM；内部执行 `entry.mjs` → 语音上行 → RTASR 实时字幕）
 - 源码：`samples/wasm-js/user_stream_voice_chat/src/main.rs`（Boa JS runner 编译为 WASM；内部执行 `entry.mjs` → 语音上行 → RTASR 转写 → Chat Completion）
+- 源码：`samples/wasm-rust/user_stream_chat_completion/src/main.rs`（Rust guest SDK 编译为 WASM；运行模块化、epoll 驱动且带有界多轮 transcript 重放的交互式文本对话状态机）
 - 源码：`samples/wasm-rust/user_stream_live_caption/src/main.rs`（Rust guest SDK 编译为 WASM；运行模块化、epoll 驱动的实时字幕状态机）
 - 源码：`samples/wasm-rust/user_stream_voice_chat/src/main.rs`（Rust guest SDK 编译为 WASM；运行模块化、epoll 驱动的语音对话状态机）
 - 共享 SDK helper crate：`sdk/rust/crates/spear-wasm-helper/src/lib.rs`（承载 Rust-first 示例共享的 user stream 状态、SSF 解析、RTASR 事件解析，以及 RTASR 基础会话骨架）
@@ -57,9 +58,10 @@ WASM-JS 示例：
 
 WASM-Rust 示例：
 - 通过 `cargo build --release --target wasm32-wasip1` 构建
+- Rust chat 类 sample 现统一复用 `spear-wasm-helper::chat_response`，保证用户可见回复提取与未来 `tool_calls` 读取在各 sample 间保持一致
 - 可通过 Makefile 变量控制：
   - `BUILD_RUST_SAMPLES=0` 跳过 WASM-Rust 示例构建
-  - `RUST_SAMPLES="user_stream_live_caption user_stream_voice_chat"` 指定要构建的 Rust-first 示例列表
+  - `RUST_SAMPLES="user_stream_chat_completion user_stream_live_caption user_stream_voice_chat"` 指定要构建的 Rust-first 示例列表
   - `SAMPLES_RUST_DIR="samples/wasm-rust"` 指向 Rust-first 示例根目录
 
 ## clang 使用说明

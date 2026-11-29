@@ -122,8 +122,9 @@ services:
       - --node-name
       - ${SPEARLET_NODE_NAME:-spearlet-local}
     environment:
-      SPEARLET_LOG_LEVEL: ${SPEARLET_LOG_LEVEL:-info}
+      SPEARLET_LOG_LEVEL: ${SPEARLET_LOG_LEVEL:-debug}
       SPEARLET_LOG_FORMAT: ${SPEARLET_LOG_FORMAT:-json}
+      SPEARLET_AI_INSECURE_SKIP_VERIFY: ${SPEARLET_AI_INSECURE_SKIP_VERIFY:-true}
       SPEARLET_ADVERTISE_IP: ${SPEARLET_ADVERTISE_IP:-spearlet}
       SPEARLET_LOCAL_MODELS_DIR: ${SPEARLET_LOCAL_MODELS_DIR:-/var/lib/spearlet/local_models}
       SPEARLET_STORAGE_DATA_DIR: ${SPEARLET_STORAGE_DATA_DIR:-/var/lib/spearlet/storage}

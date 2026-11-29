@@ -78,12 +78,6 @@ pub(crate) struct AdminMcpHttpResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct AdminMcpApprovalPolicyResponse {
-    pub(crate) default_policy: String,
-    pub(crate) per_tool: HashMap<String, String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminMcpBudgetsResponse {
     pub(crate) tool_timeout_ms: u64,
     pub(crate) max_concurrency: u64,
@@ -97,9 +91,6 @@ pub(crate) struct AdminMcpServerResponse {
     pub(crate) transport: i32,
     pub(crate) stdio: Option<AdminMcpStdioResponse>,
     pub(crate) http: Option<AdminMcpHttpResponse>,
-    pub(crate) tool_namespace: String,
-    pub(crate) allowed_tools: Vec<String>,
-    pub(crate) approval_policy: Option<AdminMcpApprovalPolicyResponse>,
     pub(crate) budgets: Option<AdminMcpBudgetsResponse>,
     pub(crate) updated_at_ms: u64,
 }
@@ -120,14 +111,6 @@ pub(crate) fn mcp_server_to_response(record: McpServerRecord) -> AdminMcpServerR
             headers: http.headers,
             auth_ref: http.auth_ref,
         }),
-        tool_namespace: record.tool_namespace,
-        allowed_tools: record.allowed_tools,
-        approval_policy: record
-            .approval_policy
-            .map(|policy| AdminMcpApprovalPolicyResponse {
-                default_policy: policy.default_policy,
-                per_tool: policy.per_tool,
-            }),
         budgets: record.budgets.map(|budget| AdminMcpBudgetsResponse {
             tool_timeout_ms: budget.tool_timeout_ms,
             max_concurrency: budget.max_concurrency,
@@ -160,12 +143,50 @@ pub(crate) struct AdminRevisionMutationResponse {
     pub(crate) message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AdminMcpPreviewToolResponse {
+    pub(crate) name: String,
+    pub(crate) title: Option<String>,
+    pub(crate) description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct AdminMcpPreviewResponse {
+    pub(crate) success: bool,
+    pub(crate) transport: Option<String>,
+    pub(crate) tool_count: usize,
+    pub(crate) tools: Vec<AdminMcpPreviewToolResponse>,
+    pub(crate) message: Option<String>,
+}
+
+pub(crate) fn mcp_preview_tool_to_response(
+    value: serde_json::Value,
+) -> AdminMcpPreviewToolResponse {
+    let object = value.as_object();
+    let name = object
+        .and_then(|map| map.get("name"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("<unnamed>")
+        .to_string();
+    let title = object
+        .and_then(|map| map.get("title"))
+        .and_then(|value| value.as_str())
+        .map(ToString::to_string);
+    let description = object
+        .and_then(|map| map.get("description"))
+        .and_then(|value| value.as_str())
+        .map(ToString::to_string);
+    AdminMcpPreviewToolResponse {
+        name,
+        title,
+        description,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::sms::{
-        McpApprovalPolicy, McpBudgets, McpHttpConfig, McpStdioConfig, McpTransport,
-    };
+    use crate::proto::sms::{McpBudgets, McpHttpConfig, McpStdioConfig, McpTransport};
 
     #[test]
     fn credential_mapping_keeps_reference_count() {
@@ -204,12 +225,6 @@ mod tests {
                 headers: HashMap::from([("Authorization".to_string(), "Bearer token".to_string())]),
                 auth_ref: "auth-a".to_string(),
             }),
-            tool_namespace: "tools".to_string(),
-            allowed_tools: vec!["tool-a".to_string()],
-            approval_policy: Some(McpApprovalPolicy {
-                default_policy: "auto".to_string(),
-                per_tool: HashMap::from([("tool-a".to_string(), "manual".to_string())]),
-            }),
             budgets: Some(McpBudgets {
                 tool_timeout_ms: 1000,
                 max_concurrency: 2,
@@ -226,14 +241,6 @@ mod tests {
                 .and_then(|stdio| stdio.env.get("ENV"))
                 .map(String::as_str),
             Some("prod")
-        );
-        assert_eq!(
-            response
-                .approval_policy
-                .as_ref()
-                .and_then(|policy| policy.per_tool.get("tool-a"))
-                .map(String::as_str),
-            Some("manual")
         );
     }
 }

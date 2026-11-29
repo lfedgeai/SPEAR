@@ -9,7 +9,9 @@ API 支持自动工具调用：当响应包含 tool_calls 时，host 可以根�
 ## 返回内容
 
 - `cchat_recv` 返回模型响应 JSON（建议返回 OpenAI 原始响应结构，包含 `choices`、`usage` 等字段）。
-- 为便于排障，宿主可能会在响应 JSON 顶层附带 `_spear` 字段（例如 `_spear.backend` / `_spear.model`），用于标识本次请求最终路由到的 backend 与请求模型。
+- 为便于排障与 backend 侧信息观测，宿主可能会在响应 JSON 顶层附带两个元数据对象：
+  - `_spear`：由 Spear 注入的 runtime / routing truth，表示本次请求最终实际路由到的 backend；`_spear.model` 会优先使用真实 response model，其次才回退到请求模型。
+  - `_backend`：由选中的 backend adapter 提供、再由 `cchat` 统一注入的结构化 backend/provider 元数据，典型字段包括 `backend_name`、`provider`、`adapter_kind`、`model`、`endpoint`。其中 `model` 表示 adapter 能确定时，本次最终响应实际生效的 backend 模型。
 - `cchat_ctl(..., CTL_GET_METRICS, ...)` 用于在启用 metrics 时读取使用量等指标（建议返回 `usage` 子对象 JSON）。
 
 ## 函数签名
@@ -109,6 +111,9 @@ int tool_call(int args_ptr, int args_len, int out_ptr, int out_len_ptr);
   - flags: 位标志 (bit 0: enable metrics, bit 1: enable auto tool call)。
 - **返回**：response_fd (>0) 或错误码。
 - **注意**：如果启用 auto tool call，host 自动处理 tool_calls，回调 guest 函数，并可能循环发送。
+- **契约**：如果请求本身没有声明任何 tools，但 backend 仍返回 `tool_calls`，Spear 现在会返回 `error.code = "unexpected_tool_calls"`，而不是静默把响应当成一个未完成的 assistant turn。
+- **界面兜底**：console 风格聊天在遇到只返回 tool_calls 且没有 assistant 文本的 turn 时，会展示明确提示，避免用户只看到空白气泡。
+- **响应元数据**：成功的 JSON 响应可能同时包含 `_spear` 与 `_backend`。前者表达 Spear 的稳定 runtime 元信息，后者表达 backend/provider 真实返回相关的结构化元数据，并统一收敛到一个可扩展的顶层对象。
 
 ### 6. cchat_recv(response_fd: i32, out_buf: *mut u8, buf_len: *mut usize) -> i32
 - **描述**：从 response_fd 接收响应结果 (JSON)。

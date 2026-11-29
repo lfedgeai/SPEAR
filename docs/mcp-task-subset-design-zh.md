@@ -20,8 +20,9 @@
 - 注入：[`src/spearlet/execution/host_api/cchat.rs`](../src/spearlet/execution/host_api/cchat.rs)
   - `cchat_inject_mcp_tools`：读取 `snapshot.mcp`（内存中的 `McpSessionParams`），对指定 server 执行 `tools/list` 并注入工具
 - 策略与路由辅助：[`src/spearlet/mcp/policy.rs`](../src/spearlet/mcp/policy.rs)
-  - `filter_and_namespace_openai_tools`：按 allow/deny 过滤并生成带命名空间的 OpenAI tool 定义
-  - `parse_namespaced_mcp_tool_name`：将 tool call 反解析为 `(server_id, tool_name)`（兼容 `mcp__...__...` 与 `mcp.<server_id>.<tool_name>`）
+  - `present_openai_mcp_tools`：把 server 返回的工具转换成更短的、面向 provider 的 OpenAI tool 定义
+  - `resolve_mcp_tool_target`：用单次请求内的 catalog 将短别名还原为 `(server_id, tool_name)`
+  - `parse_namespaced_mcp_tool_name`：继续兼容 `mcp__...__...` 与 `mcp.<server_id>.<tool_name>` 历史形态
 
 这意味着：**subset 选择已经天然支持**，只缺一个“把 task 意图写入 chat session 的 `McpSessionParams`”的控制面到数据面的衔接。
 
@@ -30,7 +31,7 @@
 截至当前代码实现：
 
 - 支持：Task 级策略（来自 `Task.config`）自动注入到 chat session params，并在 hostcall 层做越权约束。
-- 不支持：per-invocation（通过 invocation metadata/context_data）覆盖 MCP 子集与 allow/deny。（该能力留作后续再决定是否引入）
+- 不支持：per-invocation（通过 invocation metadata/context_data）覆盖 MCP 子集。（该能力留作后续再决定是否引入）
 
 ### MCP server 注册中心（控制面）
 
@@ -41,9 +42,7 @@
 
 每个 `McpServerRecord` 自带：
 
-- `allowed_tools`：server 级白名单 pattern
 - `budgets`：超时、并发、输出大小
-- `approval_policy`：审批策略（如未来扩展）
 
 这为“平台治理层”提供了基础能力。
 
@@ -59,14 +58,13 @@
 ### 非目标（本方案不强制实现）
 
 - 不强制引入全新 DB schema 或复杂 UI（可作为后续增强）
-- 不在第一期要求实现 per-tool 审批流闭环（可沿用 `approval_policy` 扩展）
 - 不在第一期要求支持 HTTP transport 的引用解析/鉴权体系（可后续补齐）
 
 ## 设计原则（业界 best practice）
 
 1. **默认拒绝，显式启用**：没有配置就不注入 MCP tools。
 2. **分层收敛**：每一层只能进一步缩小权限集合，不能放大。
-3. **稳定命名空间**：对外暴露的 tool 名带命名空间，便于审计与避免冲突（你们已有 `mcp__...__...` 方案）。
+3. **稳定外部命名**：对外暴露的 tool 名需要可审计、可避免冲突，同时满足上游 provider 的长度限制。
 4. **可观测**：注入/执行需要暴露指标与日志，包含 server 维度的失败原因。
 5. **最小改动落地**：优先复用现有 `cchat_create` + `cchat_ctl_set_param` 的路径。
 
@@ -76,7 +74,7 @@
 
 1. **平台层（SMS registry）**
    - 允许哪些 MCP server 被使用
-   - 每个 server 的 `allowed_tools` / `budgets` / `approval_policy`
+   - 每个 server 的 `budgets`
 2. **Task 层（Task 默认与上限）**
    - task 默认启用哪些 server（default subset）
    - task 最多允许哪些 server（allowed subset / upper bound）
@@ -96,8 +94,7 @@
 输出：
 
 - `effective_server_ids`: 本次 chat session 实际注入的 server_id 列表
-- `effective_tool_allow/deny`: 合并后的工具过滤策略（pattern 列表）
-- `decision_log`: 剔除原因（缺 env、无权限、未知 server、server 无 allowed_tools 等）
+- `decision_log`: 剔除原因（缺 env、无权限、未知 server 等）
 
 规则：
 
@@ -109,11 +106,7 @@
    - 否则：使用 task_default
 4. `effective_server_ids = requested ∩ task_allowed ∩ platform_allowed`
 5. 对每个 server：
-   - 若 `record.allowed_tools` 为空：跳过（server policy deny-all）
    - 执行 `tools/list` 时若失败：本次不注入该 server tools（不影响其他 server）
-6. 工具过滤：
-   - `effective_allowed = record.allowed_tools ∩ task.tool_allowlist ∩ session.tool_allowlist`
-   - `effective_deny` 叠加：任意层 deny 命中则拒绝
 
 ## 配置与数据模型（分阶段落地）
 
@@ -127,16 +120,14 @@
 `Task` proto 已存在 `config: map<string,string>`（见 [`proto/sms/task.proto`](../proto/sms/task.proto)），建议约定以下 key（value 使用 JSON 字符串）：
 
 - `mcp.enabled`: `"true" | "false"`
-- `mcp.default_server_ids`: JSON 数组字符串，例如：`["gitlab","fs"]`
-- `mcp.allowed_server_ids`: JSON 数组字符串（可选；未给则等同 default）
-- `mcp.tool_allowlist`: JSON 数组字符串（可选）
-- `mcp.tool_denylist`: JSON 数组字符串（可选）
+- `mcp.default_enabled_server_ids`: JSON 数组字符串，例如 `["gitlab","fs"]`
+- `mcp.allowed_server_ids`: JSON 数组字符串（可选；未设置则等于 default）
 
 #### allowed 与 default 的关系（关键语义）
 
-为避免配置含义混乱，这里将 `allowed_server_ids` 与 `default_server_ids` 明确为两个不同集合：
+为避免配置含义混乱，这里将 `allowed_server_ids` 与 `default_enabled_server_ids` 明确为两个不同集合：
 
-- `default_server_ids`（Default）：
+- `default_enabled_server_ids`（Enabled by Default / 默认启用）：
   - “会话侧未显式覆盖时，本次执行默认启用哪些 MCP servers”
   - 体现“开箱即用的最小集合”
 - `allowed_server_ids`（Allow/Upper bound）：
@@ -145,20 +136,20 @@
 
 不变量：
 
-- `default_server_ids ⊆ allowed_server_ids`
-- 推荐：若 `mcp.enabled=true`，则 `default_server_ids` 至少包含 1 个 server（否则等价于“开启但默认不可用”，除非你们显式要这种灰度形态）
+- `default_enabled_server_ids ⊆ allowed_server_ids`
+- 推荐：若 `mcp.enabled=true`，则 `default_enabled_server_ids` 至少包含 1 个 server（否则等价于“开启但默认不可用”，除非你们显式要这种灰度形态）
 
 两种推荐配置形态（业界常见）：
 
-1. **最小授权（默认推荐）**：`allowed_server_ids = default_server_ids`
+1. **最小授权（默认推荐）**：`allowed_server_ids = default_enabled_server_ids`
    - 表示 task 只能用这些 server，也默认就用这些 server
-2. **允许更大、默认更小（为会话侧收窄预留空间）**：`allowed_server_ids ⊃ default_server_ids`
+2. **允许更大、默认更小（为会话侧收窄预留空间）**：`allowed_server_ids ⊃ default_enabled_server_ids`
    - 表示平时默认只注入少量 server；需要时会话侧可以在 allowed 范围内选择更小/不同组合
 
 UI 建议映射（便于治理）：
 
 - “Allowed（上限）”多选框：编辑 `mcp.allowed_server_ids`
-- “Default（默认启用）”多选框：编辑 `mcp.default_server_ids`
+- “默认启用”多选框：编辑 `mcp.default_enabled_server_ids`
 - UI 交互强制 `Default ⊆ Allowed`：
   - 勾选 Default 会自动勾选 Allowed
   - 取消 Allowed 会同时取消 Default
@@ -166,7 +157,7 @@ UI 建议映射（便于治理）：
 推荐规则：
 
 - 未配置 `mcp.enabled=true` 时默认禁用 MCP
-- `allowed_server_ids` 未配置时，默认为 `default_server_ids`（最小授权）
+- `allowed_server_ids` 未配置时，默认为 `default_enabled_server_ids`（最小授权）
 - 会话侧若请求的 server 不在 `allowed_server_ids` 中，需要被拒绝（并可记录原因）
 
 #### Phase A 的关键改造点（与现有代码对齐）
@@ -179,7 +170,7 @@ UI 建议映射（便于治理）：
 落地点（示例）：
 
 - 在创建 WASM import/host API 时，将 task.config 解析为结构化 `McpTaskPolicy` 并绑定到 host API（task 级上下文）。
-- 在 `cchat_create` 时通过 `cchat_apply_task_mcp_defaults` 自动写入缺省值（包括 task tool allow/deny）。
+- 在 `cchat_create` 时通过 `cchat_apply_task_mcp_defaults` 自动写入缺省值。
 - 在 `cchat_ctl_set_param` 时对 `mcp.enabled` / `mcp.server_ids` 做越权校验（不可超出 task allowed），并禁止写入 `mcp.task_*` key。
 
 注：task config 的解析逻辑在 [`src/spearlet/mcp/task_subset.rs`](../src/spearlet/mcp/task_subset.rs)，越权校验与默认应用在 [`src/spearlet/execution/host_api/cchat.rs`](../src/spearlet/execution/host_api/cchat.rs)。
@@ -188,7 +179,7 @@ UI 建议映射（便于治理）：
 
 当 MCP server 数量增多时，“直接写 server_id 列表”会导致 task 配置冗长且难治理。业界通常引入复用单元：
 
-- **Profile/Bundle**：`profile_name -> server_ids[] (+ tool allow/deny)`
+- **Profile/Bundle**：`profile_name -> server_ids[]`
 - **Tags/Labels**：server record 带 `tags`，task 通过 tags 表达意图（如 `["scm","search"]`），系统映射到 server_id
 
 Phase B 可选实现：
@@ -209,7 +200,7 @@ Phase B 可选实现：
 
 ### 缺失环境变量 / server 不可用
 
-你们当前实现里，环境变量引用解析失败会导致 `tools/list` 失败，注入为空（见 `client.rs` 解析逻辑与 `cchat_inject_mcp_tools` 的错误吞掉策略）。建议明确为官方语义：
+你们当前实现里，环境变量引用解析失败会导致 `tools/list` 失败，注入为空（见 `client/mod.rs` 中的 MCP client facade 解析逻辑，以及 `cchat_inject_mcp_tools` 的错误吞掉策略）。建议明确为官方语义：
 
 - 单个 server 注入失败：只影响该 server，不影响其他 server
 - 最终注入为空：ChatCompletion 仍可继续（模型看不到 MCP tools）
@@ -222,7 +213,6 @@ Phase B 可选实现：
 
 - 所有 MCP server 必须通过 SMS registry 治理登记（平台层 allowlist）
 - task 层只能收窄 subset，不得扩大
-- tools 的暴露永远受 `record.allowed_tools` 约束（server policy）
 - 需要对注入结果与执行结果做审计日志（至少包含 server_id、tool_name、拒绝原因）
 
 ## 可观测性（推荐）
@@ -237,7 +227,7 @@ Phase B 可选实现：
 ## 迁移计划
 
 - Phase A：先在少数 task 上配置 `Task.config`，验证 subset 能显著降低注入成本
-- Phase B：引入 profile 后逐步替换 `default_server_ids` 为 profile 引用
+- Phase B：引入 profile 后逐步替换 `default_enabled_server_ids` 为 profile 引用
 - 最终：将 “subset 选择”作为平台标准能力，在 Web Admin 与 API 层提供可视化与治理入口
 
 ## 附：示例配置
@@ -247,10 +237,8 @@ Phase B 可选实现：
 ```json
 {
   "mcp.enabled": "true",
-  "mcp.default_server_ids": "[\"gitlab\",\"fs\"]",
-  "mcp.allowed_server_ids": "[\"gitlab\",\"fs\",\"duckduckgo-search\"]",
-  "mcp.tool_allowlist": "[\"*\"]",
-  "mcp.tool_denylist": "[\"delete_*\"]"
+  "mcp.default_enabled_server_ids": "[\"gitlab\",\"fs\"]",
+  "mcp.allowed_server_ids": "[\"gitlab\",\"fs\",\"duckduckgo-search\"]"
 }
 ```
 

@@ -31,6 +31,7 @@ pub mod constants {
 
     pub const SPEAR_CCHAT_CTL_SET_PARAM: i32 = 1;
     pub const SPEAR_CCHAT_CTL_GET_METRICS: i32 = 2;
+    pub const SPEAR_CCHAT_CTL_GET_AVAILABLE_MCP_SERVERS: i32 = 3;
 
     pub const SPEAR_CCHAT_SEND_FLAG_ENABLE_METRICS: i32 = 1 << 0;
     pub const SPEAR_CCHAT_SEND_FLAG_AUTO_TOOL_CALL: i32 = 1 << 1;

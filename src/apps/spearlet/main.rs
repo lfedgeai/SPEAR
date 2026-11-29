@@ -68,6 +68,7 @@ async fn run(
     let config = Arc::new(spearlet_cfg.clone());
 
     let _ = spear_next::spearlet::ai::credential_resolver::init_global(&config);
+    let ai_tls_skip_verify = spear_next::spearlet::ai::tls_settings::init_global(&config);
 
     tracing::info!("Starting SPEARlet with args: {}", log_args);
 
@@ -78,6 +79,7 @@ async fn run(
     tracing::info!("  - Node Name: {}", config.node_name);
     tracing::info!("  - Storage backend: {:?}", config.storage.backend);
     tracing::info!("  - Auto register: {}", config.auto_register);
+    tracing::info!("  - AI insecure TLS skip verify: {}", ai_tls_skip_verify);
 
     let connect_requested = config.auto_register
         || args.sms_grpc_addr.is_some()

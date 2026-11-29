@@ -1,5 +1,7 @@
 use axum_test::TestServer;
 use spear_next::proto::sms::{
+    admin_credential_service_server::AdminCredentialServiceServer,
+    ai_backend_control_plane_service_server::AiBackendControlPlaneServiceServer,
     mcp_registry_service_server::McpRegistryServiceServer, node_service_server::NodeServiceServer,
     placement_service_server::PlacementServiceServer, task_service_server::TaskServiceServer, Node,
     NodeResource, RegisterNodeRequest, UpdateNodeResourceRequest,
@@ -30,6 +32,8 @@ async fn start_test_grpc() -> (tokio::task::JoinHandle<()>, String) {
             .add_service(NodeServiceServer::new(service.clone()))
             .add_service(TaskServiceServer::new(service.clone()))
             .add_service(McpRegistryServiceServer::new(service.clone()))
+            .add_service(AiBackendControlPlaneServiceServer::new(service.clone()))
+            .add_service(AdminCredentialServiceServer::new(service.clone()))
             .add_service(PlacementServiceServer::new(service))
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
             .await
@@ -754,6 +758,140 @@ async fn test_admin_node_credential_sync_proxy() {
 }
 
 #[tokio::test]
+async fn test_admin_credentials_shared_routes() {
+    std::env::set_var("SMS_CREDENTIAL_MASTER_KEY", "test-master-key");
+    let (_h, grpc_url) = start_test_grpc().await;
+    let node_client =
+        spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
+            .await
+            .unwrap();
+    let task_client =
+        spear_next::proto::sms::task_service_client::TaskServiceClient::connect(grpc_url.clone())
+            .await
+            .unwrap();
+    let placement_client =
+        spear_next::proto::sms::placement_service_client::PlacementServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+    let mcp_registry_client =
+        spear_next::proto::sms::mcp_registry_service_client::McpRegistryServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+    let backend_registry_client =
+        spear_next::proto::sms::backend_registry_service_client::BackendRegistryServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+    let ai_backend_control_plane_client =
+        spear_next::proto::sms::ai_backend_control_plane_service_client::AiBackendControlPlaneServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+    let instance_registry_client =
+        spear_next::proto::sms::instance_registry_service_client::InstanceRegistryServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+    let execution_registry_client =
+        spear_next::proto::sms::execution_registry_service_client::ExecutionRegistryServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+    let execution_index_client =
+        spear_next::proto::sms::execution_index_service_client::ExecutionIndexServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+    let admin_credential_client =
+        spear_next::proto::sms::admin_credential_service_client::AdminCredentialServiceClient::connect(
+            grpc_url.clone(),
+        )
+        .await
+        .unwrap();
+
+    let objects_dir = std::env::temp_dir()
+        .join(format!("spear-sms-objects-{}", Uuid::new_v4()))
+        .to_string_lossy()
+        .to_string();
+    let state = GatewayState {
+        config: Arc::new(SmsConfig::default()),
+        node_client,
+        task_client,
+        task_assignment_client: spear_next::proto::sms::task_placement_assignment_service_client::TaskPlacementAssignmentServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        placement_client,
+        instance_registry_client,
+        execution_registry_client,
+        execution_index_client,
+        mcp_registry_client,
+        backend_registry_client,
+        ai_backend_control_plane_client,
+        admin_credential_client,
+        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
+        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        cancel_token: CancellationToken::new(),
+        max_upload_bytes: 64 * 1024 * 1024,
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+    };
+    let app = create_admin_router(state);
+    let server = TestServer::new(app.into_make_service()).unwrap();
+
+    let list0: serde_json::Value = server.get("/admin/api/credentials").await.json();
+    assert!(list0["success"].as_bool().unwrap());
+    assert_eq!(list0["credentials"].as_array().unwrap().len(), 0);
+
+    let create_body = serde_json::json!({
+        "name": "shared-mcp-auth",
+        "secret": "secret-token",
+        "description": "Shared credential for MCP and AI backends",
+        "disabled": false
+    });
+    let upsert: serde_json::Value = server
+        .post("/admin/api/credentials")
+        .json(&create_body)
+        .await
+        .json();
+    assert!(upsert["success"].as_bool().unwrap());
+
+    let list1: serde_json::Value = server.get("/admin/api/credentials").await.json();
+    assert!(list1["success"].as_bool().unwrap());
+    let credentials = list1["credentials"].as_array().unwrap();
+    assert!(credentials
+        .iter()
+        .any(|item| item["name"] == "shared-mcp-auth"));
+
+    let legacy_list: serde_json::Value = server.get("/admin/api/ai/credentials").await.json();
+    assert!(legacy_list["success"].as_bool().unwrap());
+    let legacy_credentials = legacy_list["credentials"].as_array().unwrap();
+    assert!(legacy_credentials
+        .iter()
+        .any(|item| item["name"] == "shared-mcp-auth"));
+
+    let delete: serde_json::Value = server
+        .delete("/admin/api/credentials/shared-mcp-auth")
+        .await
+        .json();
+    assert!(delete["success"].as_bool().unwrap());
+
+    let list2: serde_json::Value = server.get("/admin/api/credentials").await.json();
+    assert!(list2["success"].as_bool().unwrap());
+    assert!(!list2["credentials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|item| item["name"] == "shared-mcp-auth"));
+    std::env::remove_var("SMS_CREDENTIAL_MASTER_KEY");
+}
+
+#[tokio::test]
 async fn test_admin_mcp_servers_crud() {
     let (_h, grpc_url) = start_test_grpc().await;
     let node_client =
@@ -853,8 +991,6 @@ async fn test_admin_mcp_servers_crud() {
             "env": {"K":"V"},
             "cwd": ""
         },
-        "allowed_tools": ["read_*"],
-        "tool_namespace": "",
         "budgets": {"tool_timeout_ms": 1000}
     });
     let upsert: serde_json::Value = server
@@ -868,6 +1004,34 @@ async fn test_admin_mcp_servers_crud() {
     assert!(list1["success"].as_bool().unwrap());
     let servers = list1["servers"].as_array().unwrap();
     assert!(servers.iter().any(|s| s["server_id"] == "fs"));
+
+    let http_body = serde_json::json!({
+        "server_id": "remote-docs",
+        "display_name": "Remote Docs",
+        "transport": "streamable_http",
+        "http": {
+            "url": "https://example.com/mcp",
+            "headers": {"x-team":"ai-platform"},
+            "auth_ref": "mcp-prod"
+        }
+    });
+    let http_upsert: serde_json::Value = server
+        .post("/admin/api/mcp/servers")
+        .json(&http_body)
+        .await
+        .json();
+    assert!(http_upsert["success"].as_bool().unwrap());
+
+    let http_detail: serde_json::Value = server
+        .get("/admin/api/mcp/servers/remote-docs")
+        .await
+        .json();
+    assert!(http_detail["success"].as_bool().unwrap());
+    assert_eq!(http_detail["server"]["transport"], 2);
+    assert_eq!(
+        http_detail["server"]["http"]["url"],
+        serde_json::Value::String("https://example.com/mcp".to_string())
+    );
 
     let del: serde_json::Value = server.delete("/admin/api/mcp/servers/fs").await.json();
     assert!(del["success"].as_bool().unwrap());
@@ -967,8 +1131,7 @@ async fn test_admin_mcp_servers_validation() {
 
     let bad_transport = serde_json::json!({
         "server_id": "x",
-        "transport": "bad",
-        "allowed_tools": ["*"]
+        "transport": "bad"
     });
     let resp: serde_json::Value = server
         .post("/admin/api/mcp/servers")
@@ -976,6 +1139,30 @@ async fn test_admin_mcp_servers_validation() {
         .await
         .json();
     assert!(!resp["success"].as_bool().unwrap());
+
+    let missing_http_url = serde_json::json!({
+        "server_id": "remote",
+        "transport": "streamable_http",
+        "http": {
+            "url": "",
+            "headers": {"x-team":"ai-platform"}
+        }
+    });
+    let http_resp: serde_json::Value = server
+        .post("/admin/api/mcp/servers")
+        .json(&missing_http_url)
+        .await
+        .json();
+    assert!(!http_resp["success"].as_bool().unwrap());
+
+    let preview_resp: serde_json::Value = server
+        .post("/admin/api/mcp/servers/preview")
+        .json(&serde_json::json!({
+            "transport": "bad"
+        }))
+        .await
+        .json();
+    assert!(!preview_resp["success"].as_bool().unwrap());
 }
 
 #[tokio::test(start_paused = true)]

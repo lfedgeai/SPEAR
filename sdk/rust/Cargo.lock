@@ -847,6 +847,7 @@ dependencies = [
 name = "spear-wasm-helper"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "serde_json",
  "spear-ssf",
  "spear-wasm",

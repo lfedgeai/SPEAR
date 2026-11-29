@@ -1,11 +1,14 @@
 use axum::{extract::Path, Json};
 use serde::Deserialize;
 
-use crate::proto::sms::{DeleteCredentialRequest, ListCredentialsRequest, UpsertCredentialRequest};
+use crate::proto::sms::{
+    DeleteCredentialRequest, ListCredentialMaterialsRequest, ListCredentialsRequest,
+    UpsertCredentialRequest,
+};
 use crate::sms::admin_api::{
-    credential_info_to_response, mcp_server_to_response, AdminCredentialListResponse,
-    AdminCredentialMutationResponse, AdminMcpServerDetailResponse, AdminMcpServerListResponse,
-    AdminRevisionMutationResponse,
+    credential_info_to_response, mcp_preview_tool_to_response, mcp_server_to_response,
+    AdminCredentialListResponse, AdminCredentialMutationResponse, AdminMcpPreviewResponse,
+    AdminMcpServerDetailResponse, AdminMcpServerListResponse, AdminRevisionMutationResponse,
 };
 use crate::sms::gateway::GatewayState;
 
@@ -16,10 +19,17 @@ pub(crate) struct McpServerUpsertBody {
     pub(crate) transport: String,
     pub(crate) stdio: Option<McpStdioBody>,
     pub(crate) http: Option<McpHttpBody>,
-    pub(crate) tool_namespace: Option<String>,
-    pub(crate) allowed_tools: Option<Vec<String>>,
     pub(crate) budgets: Option<McpBudgetsBody>,
-    pub(crate) approval_policy: Option<McpApprovalPolicyBody>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct McpServerPreviewBody {
+    pub(crate) server_id: Option<String>,
+    pub(crate) display_name: Option<String>,
+    pub(crate) transport: String,
+    pub(crate) stdio: Option<McpStdioBody>,
+    pub(crate) http: Option<McpHttpBody>,
+    pub(crate) budgets: Option<McpBudgetsBody>,
 }
 
 #[derive(Deserialize)]
@@ -50,12 +60,6 @@ pub(crate) struct McpBudgetsBody {
     tool_timeout_ms: Option<u64>,
     max_concurrency: Option<u64>,
     max_tool_output_bytes: Option<u64>,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct McpApprovalPolicyBody {
-    default_policy: Option<String>,
-    per_tool: Option<std::collections::HashMap<String, String>>,
 }
 
 pub(crate) async fn list_credentials_admin(
@@ -277,63 +281,24 @@ pub(crate) async fn upsert_mcp_server(
     state: GatewayState,
     body: Json<McpServerUpsertBody>,
 ) -> Json<AdminRevisionMutationResponse> {
-    use crate::proto::sms::{
-        McpApprovalPolicy, McpBudgets, McpHttpConfig, McpServerRecord, McpStdioConfig, McpTransport,
-    };
-
     let body = body.0;
-    if body.server_id.trim().is_empty() {
-        return Json(AdminRevisionMutationResponse {
-            success: false,
-            revision: 0,
-            message: Some("server_id is required".to_string()),
-        });
-    }
-
-    let transport = match body.transport.as_str() {
-        "stdio" => McpTransport::Stdio as i32,
-        "streamable_http" => McpTransport::StreamableHttp as i32,
-        _ => {
+    let record = match build_mcp_record(
+        Some(body.server_id),
+        body.display_name,
+        body.transport,
+        body.stdio,
+        body.http,
+        body.budgets,
+        true,
+    ) {
+        Ok(record) => record,
+        Err(message) => {
             return Json(AdminRevisionMutationResponse {
                 success: false,
                 revision: 0,
-                message: Some("invalid transport".to_string()),
+                message: Some(message),
             });
         }
-    };
-
-    let stdio = body.stdio.map(|stdio| McpStdioConfig {
-        command: stdio.command,
-        args: stdio.args.unwrap_or_default(),
-        env: stdio.env.unwrap_or_default(),
-        cwd: stdio.cwd.unwrap_or_default(),
-    });
-    let http = body.http.map(|http| McpHttpConfig {
-        url: http.url,
-        headers: http.headers.unwrap_or_default(),
-        auth_ref: http.auth_ref.unwrap_or_default(),
-    });
-    let budgets = body.budgets.map(|budgets| McpBudgets {
-        tool_timeout_ms: budgets.tool_timeout_ms.unwrap_or(0),
-        max_concurrency: budgets.max_concurrency.unwrap_or(0),
-        max_tool_output_bytes: budgets.max_tool_output_bytes.unwrap_or(0),
-    });
-    let approval_policy = body.approval_policy.map(|policy| McpApprovalPolicy {
-        default_policy: policy.default_policy.unwrap_or_default(),
-        per_tool: policy.per_tool.unwrap_or_default(),
-    });
-
-    let record = McpServerRecord {
-        server_id: body.server_id.trim().to_string(),
-        display_name: body.display_name.unwrap_or_default(),
-        transport,
-        stdio,
-        http,
-        tool_namespace: body.tool_namespace.unwrap_or_default(),
-        allowed_tools: body.allowed_tools.unwrap_or_default(),
-        approval_policy,
-        budgets,
-        updated_at_ms: 0,
     };
 
     let mut client = state.mcp_registry_client.clone();
@@ -352,6 +317,71 @@ pub(crate) async fn upsert_mcp_server(
             success: false,
             revision: 0,
             message: Some(error.to_string()),
+        }),
+    }
+}
+
+pub(crate) async fn preview_mcp_server(
+    state: GatewayState,
+    body: Json<McpServerPreviewBody>,
+) -> Json<AdminMcpPreviewResponse> {
+    let body = body.0;
+    let transport_name = body.transport.clone();
+    let record = match build_mcp_record(
+        body.server_id,
+        body.display_name,
+        body.transport,
+        body.stdio,
+        body.http,
+        body.budgets,
+        false,
+    ) {
+        Ok(record) => record,
+        Err(message) => {
+            return Json(AdminMcpPreviewResponse {
+                success: false,
+                transport: None,
+                tool_count: 0,
+                tools: Vec::new(),
+                message: Some(message),
+            });
+        }
+    };
+
+    let credentials = match list_credential_materials(&state).await {
+        Ok(credentials) => credentials,
+        Err(message) => {
+            return Json(AdminMcpPreviewResponse {
+                success: false,
+                transport: Some(transport_name),
+                tool_count: 0,
+                tools: Vec::new(),
+                message: Some(message),
+            });
+        }
+    };
+
+    // Preview reuses the same transport resolution path as runtime, but injects credential
+    // materials fetched from SMS so Web Admin can validate auth_ref before saving.
+    // 预览复用与运行时相同的 transport 解析链路，同时注入从 SMS 拉取的 credential materials，
+    // 这样 Web Admin 在保存前也能校验 auth_ref。
+    match crate::spearlet::mcp::client::preview_list_tools(&record, &credentials).await {
+        Ok(tools) => Json(AdminMcpPreviewResponse {
+            success: true,
+            transport: Some(transport_name.clone()),
+            tool_count: tools.len(),
+            tools: tools
+                .into_iter()
+                .map(mcp_preview_tool_to_response)
+                .collect::<Vec<_>>(),
+            message: None,
+        }),
+        Err(message) => Json(AdminMcpPreviewResponse {
+            success: false,
+            transport: Some(transport_name),
+            tool_count: 0,
+            tools: Vec::new(),
+            message: Some(message),
         }),
     }
 }
@@ -386,4 +416,70 @@ pub(crate) async fn delete_mcp_server(
             message: Some(error.to_string()),
         }),
     }
+}
+
+fn build_mcp_record(
+    server_id: Option<String>,
+    display_name: Option<String>,
+    transport: String,
+    stdio: Option<McpStdioBody>,
+    http: Option<McpHttpBody>,
+    budgets: Option<McpBudgetsBody>,
+    require_server_id: bool,
+) -> Result<crate::proto::sms::McpServerRecord, String> {
+    use crate::proto::sms::{McpBudgets, McpHttpConfig, McpServerRecord, McpStdioConfig, McpTransport};
+
+    let server_id = server_id.unwrap_or_default();
+    let server_id = server_id.trim().to_string();
+    if require_server_id && server_id.is_empty() {
+        return Err("server_id is required".to_string());
+    }
+
+    let transport = match transport.as_str() {
+        "stdio" => McpTransport::Stdio as i32,
+        "streamable_http" => McpTransport::StreamableHttp as i32,
+        _ => return Err("invalid transport".to_string()),
+    };
+
+    let stdio = stdio.map(|stdio| McpStdioConfig {
+        command: stdio.command,
+        args: stdio.args.unwrap_or_default(),
+        env: stdio.env.unwrap_or_default(),
+        cwd: stdio.cwd.unwrap_or_default(),
+    });
+    let http = http.map(|http| McpHttpConfig {
+        url: http.url,
+        headers: http.headers.unwrap_or_default(),
+        auth_ref: http.auth_ref.unwrap_or_default(),
+    });
+    let budgets = budgets.map(|budgets| McpBudgets {
+        tool_timeout_ms: budgets.tool_timeout_ms.unwrap_or(0),
+        max_concurrency: budgets.max_concurrency.unwrap_or(0),
+        max_tool_output_bytes: budgets.max_tool_output_bytes.unwrap_or(0),
+    });
+
+    Ok(McpServerRecord {
+        server_id: if server_id.is_empty() {
+            "__preview__".to_string()
+        } else {
+            server_id
+        },
+        display_name: display_name.unwrap_or_default(),
+        transport,
+        stdio,
+        http,
+        budgets,
+        updated_at_ms: 0,
+    })
+}
+
+async fn list_credential_materials(
+    state: &GatewayState,
+) -> Result<Vec<crate::proto::sms::CredentialMaterial>, String> {
+    let mut client = state.admin_credential_client.clone();
+    client
+        .list_credential_materials(ListCredentialMaterialsRequest {})
+        .await
+        .map(|response| response.into_inner().credentials)
+        .map_err(|error| error.to_string())
 }

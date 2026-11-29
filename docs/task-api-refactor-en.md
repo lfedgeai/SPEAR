@@ -79,6 +79,8 @@ Execution history is intentionally retained outside the task record cleanup path
 - Added `DELETE /admin/api/tasks/{task_id}` in SMS Web Admin.
 - Added task delete actions in the task list and task detail pages.
 - Web Admin now submits `reason` and `force` to the coordinated delete API.
+- Task-centric admin instance views now guard on task existence before reading the instance index, so orphaned instance rows are no longer shown as active replicas after the task metadata has already been removed.
+- SMS now also reconciles orphaned instance records at the control-plane boundary: startup performs a one-shot orphan sweep, and `ReportInstance` rejects/tombstones instance updates whose `task_id` no longer exists in task storage.
 
 ### 4.2 Code Organization Cleanup
 

@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 
+use crate::spearlet::ai::tls_settings;
 use crate::spearlet::execution::ai::ir::{
-    CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope, Operation, ResultPayload,
+    BackendResponseMetadata, CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope,
+    Operation, ResultPayload,
 };
 use crate::spearlet::param_keys::{chat as chat_keys, mcp as mcp_keys};
 
@@ -122,20 +124,58 @@ pub fn upstream_status_error(
 
 /// Build the standard canonical payload envelope for one parsed JSON response.
 /// 为已解析的 JSON 响应构建标准 canonical payload envelope。
+pub fn build_backend_response_metadata(
+    backend_name: &str,
+    provider: Option<&str>,
+    adapter_kind: Option<&str>,
+    model: Option<&str>,
+    endpoint: Option<&str>,
+    extra: Option<Value>,
+) -> BackendResponseMetadata {
+    BackendResponseMetadata {
+        backend_name: backend_name.trim().to_string(),
+        provider: normalized_optional_str(provider),
+        adapter_kind: normalized_optional_str(adapter_kind),
+        model: normalized_optional_str(model),
+        endpoint: normalized_optional_str(endpoint),
+        extra,
+    }
+}
+
+/// Extract the top-level response model when the upstream payload exposes one.
+/// 当上游 payload 暴露顶层 model 字段时，提取该响应模型。
+pub fn extract_response_model(payload: &Value) -> Option<String> {
+    payload
+        .get("model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
+}
+
 pub fn build_json_payload_response(
     req: &CanonicalRequestEnvelope,
     backend: &str,
     payload: Value,
     raw: Vec<u8>,
+    backend_meta: Option<BackendResponseMetadata>,
 ) -> CanonicalResponseEnvelope {
     CanonicalResponseEnvelope {
         version: 1,
         request_id: req.request_id.clone(),
         operation: req.operation.clone(),
         backend: backend.to_string(),
+        backend_meta,
         result: ResultPayload::Payload(payload),
         raw: Some(raw),
     }
+}
+
+fn normalized_optional_str(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 /// Execute one async future from a sync adapter context.
@@ -195,7 +235,15 @@ pub fn post_json_blocking(
         .filter(|s| !s.is_empty());
 
     run_blocking_async(operation.clone(), async move {
-        let client = reqwest::Client::new();
+        let client = reqwest::Client::builder()
+            .danger_accept_invalid_certs(tls_settings::insecure_skip_verify())
+            .build()
+            .map_err(|e| CanonicalError {
+                code: "network_error".to_string(),
+                message: e.to_string(),
+                retryable: false,
+                operation: Some(operation.clone()),
+            })?;
         let mut r = client
             .post(url)
             .header("content-type", "application/json")
@@ -230,4 +278,83 @@ pub fn post_json_blocking(
             headers,
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_json_response_body, post_json_blocking};
+    use std::io::Write;
+
+    use axum::{routing::post, Router};
+    use flate2::{write::GzEncoder, Compression};
+    use serde_json::json;
+    use tokio::net::TcpListener;
+
+    use crate::spearlet::execution::ai::ir::Operation;
+
+    fn gzip_json_bytes(value: serde_json::Value) -> Vec<u8> {
+        // Encode a realistic upstream gzip payload so the runtime test covers automatic decoding.
+        // 构造真实的上游 gzip 响应体，确保运行时测试覆盖自动解压行为。
+        let json_bytes = serde_json::to_vec(&value).expect("serialize gzip json");
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(&json_bytes)
+            .expect("write gzip response body");
+        encoder.finish().expect("finish gzip response body")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn post_json_blocking_decodes_gzip_json_response() {
+        async fn gzip_chat_response() -> impl axum::response::IntoResponse {
+            let body = gzip_json_bytes(json!({
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "hello from gzip"
+                        }
+                    }
+                ]
+            }));
+            (
+                [
+                    ("content-type", "application/json"),
+                    ("content-encoding", "gzip"),
+                ],
+                body,
+            )
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind gzip test listener");
+        let addr = listener.local_addr().expect("gzip test listener addr");
+        let app = Router::new().route("/v1/chat/completions", post(gzip_chat_response));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app)
+                .await
+                .expect("serve gzip test app");
+        });
+
+        let response = post_json_blocking(
+            Operation::ChatCompletions,
+            format!("http://{}/v1/chat/completions", addr),
+            br#"{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hi"}]}"#.to_vec(),
+            None,
+            None,
+        )
+        .expect("post json blocking");
+
+        let parsed =
+            parse_json_response_body(Operation::ChatCompletions, response.status, &response.body)
+                .expect("parse decoded gzip response");
+
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            parsed["choices"][0]["message"]["content"].as_str(),
+            Some("hello from gzip")
+        );
+
+        server.abort();
+    }
 }

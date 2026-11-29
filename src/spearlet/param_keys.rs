@@ -36,18 +36,12 @@ pub mod mcp {
         pub const TASK_PREFIX: &str = "mcp.task_";
         pub const ENABLED: &str = "mcp.enabled";
         pub const SERVER_IDS: &str = "mcp.server_ids";
-        pub const TOOL_ALLOWLIST: &str = "mcp.tool_allowlist";
-        pub const TOOL_DENYLIST: &str = "mcp.tool_denylist";
-        pub const TASK_TOOL_ALLOWLIST: &str = "mcp.task_tool_allowlist";
-        pub const TASK_TOOL_DENYLIST: &str = "mcp.task_tool_denylist";
     }
 
     pub mod task_config {
         pub const ENABLED: &str = "mcp.enabled";
-        pub const DEFAULT_SERVER_IDS: &str = "mcp.default_server_ids";
+        pub const DEFAULT_ENABLED_SERVER_IDS: &str = "mcp.default_enabled_server_ids";
         pub const ALLOWED_SERVER_IDS: &str = "mcp.allowed_server_ids";
-        pub const TOOL_ALLOWLIST: &str = "mcp.tool_allowlist";
-        pub const TOOL_DENYLIST: &str = "mcp.tool_denylist";
     }
 
     pub mod tool {

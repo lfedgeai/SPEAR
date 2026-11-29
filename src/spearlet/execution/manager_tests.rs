@@ -4,6 +4,8 @@ use crate::spearlet::execution::runtime;
 use crate::spearlet::execution::runtime::{Runtime, RuntimeCapabilities, RuntimeType};
 use async_trait::async_trait;
 use std::collections::HashMap as StdHashMap;
+use std::sync::Mutex as StdMutex;
+use std::time::Duration;
 use tokio::time::sleep;
 
 struct DummyRuntime {
@@ -1216,4 +1218,339 @@ async fn test_health_check_failure_triggers_cascade_removal() {
 
     assert!(manager.get_instance(&instance.id().to_string()).is_none());
     assert!(task.get_instance(instance.id()).is_none());
+}
+
+struct LifecycleFailRuntime {
+    lifecycle_sender:
+        Arc<StdMutex<Option<tokio::sync::mpsc::UnboundedSender<runtime::InstanceLifecycleEvent>>>>,
+}
+
+#[async_trait]
+impl Runtime for LifecycleFailRuntime {
+    fn runtime_type(&self) -> RuntimeType {
+        RuntimeType::Process
+    }
+
+    fn bind_instance_lifecycle_sender(
+        &mut self,
+        sender: tokio::sync::mpsc::UnboundedSender<runtime::InstanceLifecycleEvent>,
+    ) {
+        *self.lifecycle_sender.lock().expect("lock lifecycle sender") = Some(sender);
+    }
+
+    async fn create_instance(
+        &self,
+        config: &instance::InstanceConfig,
+    ) -> super::ExecutionResult<Arc<instance::TaskInstance>> {
+        Ok(Arc::new(instance::TaskInstance::new(
+            config.task_id.clone(),
+            config.clone(),
+        )))
+    }
+
+    async fn start_instance(
+        &self,
+        instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<()> {
+        let sender = self
+            .lifecycle_sender
+            .lock()
+            .expect("lock lifecycle sender")
+            .clone()
+            .expect("lifecycle sender bound");
+        let instance = instance.clone();
+        tokio::spawn(async move {
+            sleep(Duration::from_millis(50)).await;
+            let _ = sender.send(runtime::InstanceLifecycleEvent {
+                instance,
+                state: runtime::InstanceLifecycleState::FatalExit,
+                occurred_at_ms: chrono::Utc::now().timestamp_millis(),
+                reason: Some("simulated runtime crash".to_string()),
+                phase: Some("test".to_string()),
+                runtime_metadata: StdHashMap::new(),
+            });
+        });
+        Ok(())
+    }
+
+    async fn stop_instance(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<()> {
+        Ok(())
+    }
+
+    async fn execute(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+        _context: runtime::ExecutionContext,
+    ) -> super::ExecutionResult<runtime::RuntimeExecutionResponse> {
+        Ok(runtime::RuntimeExecutionResponse::default())
+    }
+
+    async fn health_check(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<bool> {
+        Ok(true)
+    }
+
+    async fn get_metrics(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<StdHashMap<String, serde_json::Value>> {
+        Ok(StdHashMap::new())
+    }
+
+    async fn scale_instance(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+        _new_limits: &instance::InstanceResourceLimits,
+    ) -> super::ExecutionResult<()> {
+        Ok(())
+    }
+
+    async fn cleanup_instance(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<()> {
+        Ok(())
+    }
+
+    fn validate_config(&self, _config: &instance::InstanceConfig) -> super::ExecutionResult<()> {
+        Ok(())
+    }
+
+    fn get_capabilities(&self) -> RuntimeCapabilities {
+        RuntimeCapabilities::default()
+    }
+}
+
+struct StartFailureCleanupRuntime {
+    cleanup_calls: Arc<std::sync::atomic::AtomicUsize>,
+    stop_calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[async_trait]
+impl Runtime for StartFailureCleanupRuntime {
+    fn runtime_type(&self) -> RuntimeType {
+        RuntimeType::Process
+    }
+
+    async fn create_instance(
+        &self,
+        config: &instance::InstanceConfig,
+    ) -> super::ExecutionResult<Arc<instance::TaskInstance>> {
+        Ok(Arc::new(instance::TaskInstance::new(
+            config.task_id.clone(),
+            config.clone(),
+        )))
+    }
+
+    async fn start_instance(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<()> {
+        Err(ExecutionError::RuntimeError {
+            message: "simulated startup failure".to_string(),
+        })
+    }
+
+    async fn stop_instance(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<()> {
+        self.stop_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn execute(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+        _context: runtime::ExecutionContext,
+    ) -> super::ExecutionResult<runtime::RuntimeExecutionResponse> {
+        Ok(runtime::RuntimeExecutionResponse::default())
+    }
+
+    async fn health_check(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<bool> {
+        Ok(true)
+    }
+
+    async fn get_metrics(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<StdHashMap<String, serde_json::Value>> {
+        Ok(StdHashMap::new())
+    }
+
+    async fn scale_instance(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+        _new_limits: &instance::InstanceResourceLimits,
+    ) -> super::ExecutionResult<()> {
+        Ok(())
+    }
+
+    async fn cleanup_instance(
+        &self,
+        _instance: &Arc<instance::TaskInstance>,
+    ) -> super::ExecutionResult<()> {
+        self.cleanup_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn validate_config(&self, _config: &instance::InstanceConfig) -> super::ExecutionResult<()> {
+        Ok(())
+    }
+
+    fn get_capabilities(&self) -> RuntimeCapabilities {
+        RuntimeCapabilities::default()
+    }
+}
+
+#[tokio::test]
+async fn runtime_fatal_exit_event_removes_registered_instance() {
+    let mut rm = RuntimeManager::new();
+    rm.register_runtime(
+        RuntimeType::Process,
+        Box::new(LifecycleFailRuntime {
+            lifecycle_sender: Arc::new(StdMutex::new(None)),
+        }),
+    )
+    .unwrap();
+    let manager = TaskExecutionManager::new(
+        TaskExecutionManagerConfig::default(),
+        Arc::new(rm),
+        Arc::new(crate::spearlet::config::SpearletConfig::default()),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let spec_local = crate::spearlet::execution::artifact::ArtifactSpec {
+        name: "artifact-lifecycle".to_string(),
+        version: "1.0.0".to_string(),
+        description: None,
+        runtime_type: RuntimeType::Process,
+        runtime_config: StdHashMap::new(),
+        location: None,
+        checksum_sha256: None,
+        environment: StdHashMap::new(),
+        resource_limits: Default::default(),
+        invocation_type: crate::spearlet::execution::artifact::InvocationType::ExistingTask,
+        max_execution_timeout_ms: 30000,
+        labels: StdHashMap::new(),
+    };
+    let artifact = manager
+        .ensure_artifact_with_id("artifact-lifecycle".to_string(), spec_local)
+        .unwrap();
+    use crate::spearlet::execution::task::{
+        HealthCheckConfig, ScalingConfig, TaskSpec, TaskType, TimeoutConfig,
+    };
+    let task_spec = TaskSpec {
+        name: "task-lifecycle".to_string(),
+        task_type: TaskType::HttpHandler,
+        runtime_type: artifact.spec.runtime_type,
+        entry_point: "main".to_string(),
+        handler_config: StdHashMap::new(),
+        task_config: StdHashMap::new(),
+        environment: artifact.spec.environment.clone(),
+        invocation_type: artifact.spec.invocation_type.clone(),
+        min_instances: 1,
+        max_instances: 10,
+        target_concurrency: 100,
+        scaling_config: ScalingConfig::default(),
+        health_check: HealthCheckConfig::default(),
+        timeout_config: TimeoutConfig::default(),
+    };
+    let task = manager
+        .ensure_task_with_id("task-lifecycle".to_string(), &artifact, task_spec)
+        .unwrap();
+    let instance = manager.create_instance_for_task(&task).await.unwrap();
+
+    sleep(Duration::from_millis(250)).await;
+
+    assert!(manager.get_instance(&instance.id().to_string()).is_none());
+    assert!(task.get_instance(instance.id()).is_none());
+}
+
+#[tokio::test]
+async fn start_failure_triggers_runtime_cleanup_before_registration() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let cleanup_calls = Arc::new(AtomicUsize::new(0));
+    let stop_calls = Arc::new(AtomicUsize::new(0));
+    let mut rm = RuntimeManager::new();
+    rm.register_runtime(
+        RuntimeType::Process,
+        Box::new(StartFailureCleanupRuntime {
+            cleanup_calls: cleanup_calls.clone(),
+            stop_calls: stop_calls.clone(),
+        }),
+    )
+    .unwrap();
+    let manager = TaskExecutionManager::new(
+        TaskExecutionManagerConfig::default(),
+        Arc::new(rm),
+        Arc::new(crate::spearlet::config::SpearletConfig::default()),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let spec_local = crate::spearlet::execution::artifact::ArtifactSpec {
+        name: "artifact-start-failure".to_string(),
+        version: "1.0.0".to_string(),
+        description: None,
+        runtime_type: RuntimeType::Process,
+        runtime_config: StdHashMap::new(),
+        location: None,
+        checksum_sha256: None,
+        environment: StdHashMap::new(),
+        resource_limits: Default::default(),
+        invocation_type: crate::spearlet::execution::artifact::InvocationType::ExistingTask,
+        max_execution_timeout_ms: 30000,
+        labels: StdHashMap::new(),
+    };
+    let artifact = manager
+        .ensure_artifact_with_id("artifact-start-failure".to_string(), spec_local)
+        .unwrap();
+    use crate::spearlet::execution::task::{
+        HealthCheckConfig, ScalingConfig, TaskSpec, TaskType, TimeoutConfig,
+    };
+    let task_spec = TaskSpec {
+        name: "task-start-failure".to_string(),
+        task_type: TaskType::HttpHandler,
+        runtime_type: artifact.spec.runtime_type,
+        entry_point: "main".to_string(),
+        handler_config: StdHashMap::new(),
+        task_config: StdHashMap::new(),
+        environment: artifact.spec.environment.clone(),
+        invocation_type: artifact.spec.invocation_type.clone(),
+        min_instances: 1,
+        max_instances: 10,
+        target_concurrency: 100,
+        scaling_config: ScalingConfig::default(),
+        health_check: HealthCheckConfig::default(),
+        timeout_config: TimeoutConfig::default(),
+    };
+    let task = manager
+        .ensure_task_with_id("task-start-failure".to_string(), &artifact, task_spec)
+        .unwrap();
+
+    let error = manager.create_instance_for_task(&task).await.unwrap_err();
+    match error {
+        ExecutionError::RuntimeError { message } => {
+            assert!(message.contains("simulated startup failure"));
+        }
+        other => panic!("expected RuntimeError, got {:?}", other),
+    }
+    assert_eq!(cleanup_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(stop_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(task.instance_count(), 0);
 }

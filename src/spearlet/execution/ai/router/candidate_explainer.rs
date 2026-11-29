@@ -16,11 +16,12 @@ pub fn build_no_candidate_error(
     }
 
     let msg = format!(
-        "no candidate backend: op={:?} required_features={:?} required_transports={:?} routing_backend={:?} allowlist={:?} denylist={:?} backends={:?}",
+        "no candidate backend: op={:?} required_features={:?} required_transports={:?} routing_backend={:?} routing_pinned_backend={:?} allowlist={:?} denylist={:?} backends={:?}",
         req.operation,
         req.requirements.required_features,
         req.requirements.required_transports,
         req.routing.backend,
+        req.routing.pinned_backend,
         req.routing.allowlist,
         req.routing.denylist,
         supporting,
@@ -68,8 +69,8 @@ mod tests {
 
     use crate::ai_backend_types::BACKEND_PROVIDER_INTERNAL;
     use crate::proto::sms::BackendSpec;
-    use crate::spearlet::execution::ai::backends::KIND_STUB;
     use crate::spearlet::execution::ai::backends::stub::StubBackendAdapter;
+    use crate::spearlet::execution::ai::backends::KIND_STUB;
     use crate::spearlet::execution::ai::ir::{
         CanonicalRequestEnvelope, ChatCompletionsPayload, ChatMessage, Operation, Payload,
         Requirements, RoutingHints,

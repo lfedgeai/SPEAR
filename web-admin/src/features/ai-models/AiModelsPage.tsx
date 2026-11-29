@@ -229,7 +229,7 @@ export default function AiModelsPage({ hosting }: { hosting: 'local' | 'remote' 
               Open AI Backends
             </Button>
             {hosting === 'remote' ? (
-              <Button variant="secondary" onClick={() => navigate('/ai-backends/credentials')}>
+              <Button variant="secondary" onClick={() => navigate('/credentials')}>
                 Open Credentials
               </Button>
             ) : null}

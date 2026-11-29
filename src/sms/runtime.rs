@@ -9,6 +9,7 @@ use crate::sms::admin_credentials::AdminCredentialsState;
 use crate::sms::ai_backends::KvAiBackendRepository;
 use crate::sms::config::SmsConfig;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
+use crate::sms::registry::repository_kv::KvMcpRegistryRepository;
 use crate::sms::service::SmsServiceImpl;
 use crate::sms::services::{node_service::NodeService, resource_service::ResourceService};
 use crate::sms::unified_events::UnifiedEventBus;
@@ -21,6 +22,7 @@ pub(crate) struct SmsRuntimeStores {
     pub(crate) instance_execution_index: Arc<InstanceExecutionIndex>,
     pub(crate) admin_credentials: Arc<AdminCredentialsState>,
     pub(crate) ai_backend_repository: Arc<KvAiBackendRepository>,
+    pub(crate) mcp_registry_repository: Arc<KvMcpRegistryRepository>,
 }
 
 fn select_event_kv_config(config: &SmsConfig) -> KvStoreConfig {
@@ -96,12 +98,14 @@ pub(crate) async fn build_runtime_stores(config: Arc<SmsConfig>) -> SmsRuntimeSt
             .expect("Failed to create admin credential state"),
     );
     let ai_backend_repository = Arc::new(KvAiBackendRepository::new(admin_kv.clone()));
+    let mcp_registry_repository = Arc::new(KvMcpRegistryRepository::new(admin_kv.clone()));
 
     SmsRuntimeStores {
         unified_events,
         instance_execution_index,
         admin_credentials,
         ai_backend_repository,
+        mcp_registry_repository,
     }
 }
 

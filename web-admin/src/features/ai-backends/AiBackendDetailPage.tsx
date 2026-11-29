@@ -31,6 +31,7 @@ import {
 import AiBackendEditorDialog from './AiBackendEditorDialog'
 import NodeStatusPanel from './NodeStatusPanel'
 import PlacementPanel from './PlacementPanel'
+import { getAiBackendProviderLabel } from './backendFamilyRegistry'
 
 function StateBadge(props: { state: string }) {
   if (props.state === 'enabled') return <Badge variant="success">enabled</Badge>
@@ -77,7 +78,7 @@ function RelatedModelViewsPanel(props: {
               >
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium">
-                    {view.provider} / {view.model}
+                    {getAiBackendProviderLabel(view.provider)} / {view.model}
                   </span>
                   <span className="font-mono text-xs">{view.hosting}</span>
                 </div>
@@ -270,7 +271,10 @@ export default function AiBackendDetailPage() {
                 <SummaryRow label="Display name" value={backend.display_name} />
                 <SummaryRow label="Desired state" value={<StateBadge state={backend.desired_state} />} />
                 <SummaryRow label="Hosting" value={<span className="font-mono text-xs">{backend.hosting}</span>} />
-                <SummaryRow label="Provider" value={<span className="font-mono text-xs">{backend.provider}</span>} />
+                <SummaryRow
+                  label="Provider"
+                  value={<span className="text-xs">{getAiBackendProviderLabel(backend.provider)}</span>}
+                />
                 <SummaryRow label="Model" value={<span className="font-mono text-xs">{backend.model}</span>} />
                 <SummaryRow label="Backend family" value={<span className="font-mono text-xs">{backend.backend_kind}</span>} />
                 <SummaryRow label="Generation" value={backend.generation} />

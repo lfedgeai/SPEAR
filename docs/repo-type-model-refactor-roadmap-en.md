@@ -58,8 +58,8 @@ Representative examples:
 - `skip_download`
 - `download_timeout_s`
 - `mcp.enabled`
-- `mcp.default_server_ids`
-- `mcp.tool_allowlist`
+- `mcp.default_enabled_server_ids`
+- `mcp.allowed_server_ids`
 
 This forces UI, SMS, and runtime code to manually keep the same implicit schema in sync.
 

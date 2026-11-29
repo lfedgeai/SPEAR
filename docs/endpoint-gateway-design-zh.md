@@ -188,11 +188,16 @@ WS 建连成功后（WebSocket Close 或协议内 error frame）：
 
 - 上游 execution WS 断开：
   - 将该 execution 标记为 unhealthy 并移出候选池
-  - 对已绑定到该 execution 的 active streams：向客户端发送 error frame 或 close
-  - 新的 streams 分配到其它 execution
+  - 对已绑定到该 execution 的 active streams：先尝试重绑定到其它健康 execution；如果没有可用 execution，则新拉起一个 execution 并重试一次，只有恢复失败后才向客户端返回错误
+  - 新的 streams 分配到其它 execution；如果已知 execution 全都 stale，则由 SMS 自动拉起 replacement execution
 - execution 启动失败：
   - 若候选池为空则返回握手失败（503/504）
   - 否则继续在现有 execution 上服务并记录告警
+
+当前实现说明：
+
+- Endpoint gateway 现在会把 `register_client` / 上游转发失败视为“恢复信号”，而不只是终态错误。
+- 恢复逻辑保持在 gateway 层本地完成：先把失败 execution 标记为 unhealthy，优先切到其它健康 execution，不够时再新建 execution；只有恢复链路耗尽后才返回 `UPSTREAM_WS_FAILED`。
 
 ## 5. 数据面协议（WS/SSF）
 

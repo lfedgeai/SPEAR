@@ -12,13 +12,16 @@ import type {
 } from '@/api/ai-backends'
 import type { NodeSummary } from '@/api/types'
 import {
-  AI_BACKEND_PROVIDERS,
+  AI_BACKEND_PROVIDER_FAMILIES,
   BACKEND_FAMILY_BASE_DEFAULTS,
   BACKEND_FAMILY_OPTIONS,
   BACKEND_FAMILY_PROVIDER_DEFAULTS,
-  LOCAL_PROVIDER_OPTIONS,
-  REMOTE_PROVIDER_OPTIONS,
-  STRUCTURED_REMOTE_PROVIDER_OPTIONS,
+  canonicalizeProviderFamily,
+  LOCAL_PROVIDER_FAMILY_OPTIONS,
+  OPENAI_COMPATIBLE_REMOTE_PROVIDER_FAMILIES,
+  REMOTE_PROVIDER_FAMILY_OPTIONS,
+  resolveCanonicalProviderFamily,
+  STRUCTURED_REMOTE_PROVIDER_FAMILIES,
   type BackendKindDefaults,
 } from './backendFamilyRegistry'
 
@@ -73,8 +76,9 @@ export const OPERATION_OPTIONS: string[] = [
 ]
 
 export function providerOptionsForHosting(hosting: AiBackendHosting, currentProvider?: string) {
-  const base = hosting === 'local' ? [...LOCAL_PROVIDER_OPTIONS] : [...REMOTE_PROVIDER_OPTIONS]
-  const normalizedCurrent = (currentProvider || '').trim()
+  const base =
+    hosting === 'local' ? [...LOCAL_PROVIDER_FAMILY_OPTIONS] : [...REMOTE_PROVIDER_FAMILY_OPTIONS]
+  const normalizedCurrent = canonicalizeProviderFamily(currentProvider || '', hosting)
   if (normalizedCurrent && !base.includes(normalizedCurrent)) {
     return [normalizedCurrent, ...base]
   }
@@ -82,7 +86,9 @@ export function providerOptionsForHosting(hosting: AiBackendHosting, currentProv
 }
 
 export function defaultProviderForHosting(hosting: AiBackendHosting): string {
-  return hosting === 'local' ? AI_BACKEND_PROVIDERS.LLAMACPP : AI_BACKEND_PROVIDERS.OPENAI
+  return hosting === 'local'
+    ? AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
+    : AI_BACKEND_PROVIDER_FAMILIES.OPENAI
 }
 
 export function backendKindOptionsFor(
@@ -90,7 +96,8 @@ export function backendKindOptionsFor(
   provider: string,
   currentKind?: string,
 ) {
-  const options: string[] = [...(BACKEND_FAMILY_OPTIONS[hosting][provider] || [])]
+  const canonicalProvider = canonicalizeProviderFamily(provider, hosting)
+  const options: string[] = [...(BACKEND_FAMILY_OPTIONS[hosting][canonicalProvider] || [])]
   const normalizedCurrent = (currentKind || '').trim()
   if (normalizedCurrent && !options.includes(normalizedCurrent)) {
     return [normalizedCurrent, ...options]
@@ -107,9 +114,10 @@ export function defaultsForKind(
   provider: string,
   kind: string,
 ): BackendKindDefaults {
+  const canonicalProvider = canonicalizeProviderFamily(provider, hosting)
   const base = BACKEND_FAMILY_BASE_DEFAULTS[kind as keyof typeof BACKEND_FAMILY_BASE_DEFAULTS]
   const providerDefaults =
-    BACKEND_FAMILY_PROVIDER_DEFAULTS[hosting]?.[provider]?.[
+    BACKEND_FAMILY_PROVIDER_DEFAULTS[hosting]?.[canonicalProvider]?.[
       kind as keyof (typeof BACKEND_FAMILY_PROVIDER_DEFAULTS)[AiBackendHosting][string]
     ]
   if (base && providerDefaults) {
@@ -160,28 +168,34 @@ function isOpenAiRemoteInput(
   value?: AiBackendRemoteInput,
 ): value is Extract<
   AiBackendRemoteInput,
-  { provider_family: typeof AI_BACKEND_PROVIDERS.OPENAI }
+  { provider_family: typeof AI_BACKEND_PROVIDER_FAMILIES.OPENAI }
 > {
-  return value?.provider_family === AI_BACKEND_PROVIDERS.OPENAI
+  return value?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.OPENAI
 }
 
 function isOllamaRemoteInput(
   value?: AiBackendRemoteInput,
 ): value is Extract<
   AiBackendRemoteInput,
-  { provider_family: typeof AI_BACKEND_PROVIDERS.OLLAMA }
+  { provider_family: typeof AI_BACKEND_PROVIDER_FAMILIES.OLLAMA }
 > {
-  return value?.provider_family === AI_BACKEND_PROVIDERS.OLLAMA
+  return value?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.OLLAMA
 }
 
 function usesStructuredRemoteProviderInput(provider: string): boolean {
-  return STRUCTURED_REMOTE_PROVIDER_OPTIONS.has(provider)
+  return STRUCTURED_REMOTE_PROVIDER_FAMILIES.has(canonicalizeProviderFamily(provider, 'remote'))
+}
+
+function usesOpenAiCompatibleRemoteProviderInput(provider: string): boolean {
+  return OPENAI_COMPATIBLE_REMOTE_PROVIDER_FAMILIES.has(
+    canonicalizeProviderFamily(provider, 'remote'),
+  )
 }
 
 function isSupportedProviderForHosting(hosting: AiBackendHosting, provider: string): boolean {
-  const normalizedProvider = provider.trim().toLowerCase()
+  const normalizedProvider = canonicalizeProviderFamily(provider, hosting)
   const supportedProviders =
-    hosting === 'local' ? LOCAL_PROVIDER_OPTIONS : REMOTE_PROVIDER_OPTIONS
+    hosting === 'local' ? LOCAL_PROVIDER_FAMILY_OPTIONS : REMOTE_PROVIDER_FAMILY_OPTIONS
   return supportedProviders.includes(normalizedProvider)
 }
 
@@ -190,7 +204,7 @@ function isSupportedKindForProvider(
   provider: string,
   backendKind: string,
 ): boolean {
-  const normalizedProvider = provider.trim().toLowerCase()
+  const normalizedProvider = canonicalizeProviderFamily(provider, hosting)
   const normalizedKind = backendKind.trim()
   return backendKindOptionsFor(hosting, normalizedProvider).includes(normalizedKind)
 }
@@ -233,10 +247,15 @@ export function emptyForm(hosting: AiBackendHosting = 'remote'): AiBackendEditor
 export function formFromBackend(backend?: AiBackendSummary | null): AiBackendEditorFormState {
   if (!backend) return emptyForm()
   const metadata = JSON.stringify(backend.metadata || {}, null, 2)
-  const normalizedProvider = backend.provider.trim().toLowerCase()
   const resolvedHosting = backend.hosting === 'local' ? 'local' : 'remote'
+  const normalizedProvider = resolveCanonicalProviderFamily({
+    hosting: resolvedHosting,
+    provider: backend.provider,
+    remote_provider_family: backend.remote?.provider_family,
+    local_provider_family: backend.local?.provider_family,
+  })
   const localProvider =
-    backend.local && backend.local.provider_family === AI_BACKEND_PROVIDERS.LLAMACPP
+    backend.local && backend.local.provider_family === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       ? backend.local
       : undefined
   const remoteOpenAi = isOpenAiRemoteInput(backend.remote) ? backend.remote : undefined
@@ -257,32 +276,32 @@ export function formFromBackend(backend?: AiBackendSummary | null): AiBackendEdi
     ? remoteOpenAi?.config.transports || remoteOllama?.config.transports
     : backend.spec?.transports
   const resolvedModelUrl =
-    normalizedProvider === AI_BACKEND_PROVIDERS.LLAMACPP
+    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       ? optionalString(localProvider?.config.model_url)
       : ''
   const resolvedModelPath =
-    normalizedProvider === AI_BACKEND_PROVIDERS.LLAMACPP
+    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       ? optionalString(localProvider?.config.model_path)
       : ''
   const resolvedSkipDownload =
-    normalizedProvider === AI_BACKEND_PROVIDERS.LLAMACPP
+    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       ? (localProvider?.config.skip_download ?? false)
       : false
   const resolvedDownloadTimeout =
-    normalizedProvider === AI_BACKEND_PROVIDERS.LLAMACPP
+    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       ? optionalNumberString(localProvider?.config.download_timeout_s)
       : ''
   const resolvedThreads =
-    normalizedProvider === AI_BACKEND_PROVIDERS.LLAMACPP
+    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       ? optionalNumberString(localProvider?.config.threads)
       : ''
   const resolvedCtxSize =
-    normalizedProvider === AI_BACKEND_PROVIDERS.LLAMACPP
+    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
       ? optionalNumberString(localProvider?.config.ctx_size)
       : ''
   return {
     display_name: backend.display_name || '',
-    provider: backend.provider || '',
+    provider: normalizedProvider,
     model: backend.model || '',
     hosting: resolvedHosting,
     backend_kind:
@@ -370,7 +389,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
   }
   const basePayload: WriteAiBackendInput = {
     display_name: form.display_name.trim(),
-    provider: form.provider.trim(),
+    provider: canonicalizeProviderFamily(form.provider.trim(), form.hosting),
     model: form.model.trim(),
     hosting: form.hosting,
     backend_kind: form.backend_kind.trim(),
@@ -388,7 +407,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
     metadata,
   }
 
-  if (form.hosting === 'local' && form.provider === AI_BACKEND_PROVIDERS.LLAMACPP) {
+  if (form.hosting === 'local' && form.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP) {
     deleteMetadataKeys([
       'model_url',
       'model_path',
@@ -405,7 +424,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
     return {
       ...basePayload,
       local: {
-        provider_family: AI_BACKEND_PROVIDERS.LLAMACPP,
+        provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
         config: {
           model_url: form.model_url.trim() || undefined,
           model_path: form.model_path.trim() || undefined,
@@ -420,18 +439,18 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
     }
   }
 
-  if (form.hosting === 'local' && form.provider === AI_BACKEND_PROVIDERS.VLLM) {
+  if (form.hosting === 'local' && form.provider === AI_BACKEND_PROVIDER_FAMILIES.VLLM) {
     deleteMetadataKeys(['mode', 'managed_externally'])
     return {
       ...basePayload,
       local: {
-        provider_family: AI_BACKEND_PROVIDERS.VLLM,
+        provider_family: AI_BACKEND_PROVIDER_FAMILIES.VLLM,
         config: {},
       },
     }
   }
 
-  if (form.hosting === 'remote' && form.provider === AI_BACKEND_PROVIDERS.OPENAI) {
+  if (form.hosting === 'remote' && usesOpenAiCompatibleRemoteProviderInput(form.provider)) {
     return {
       ...basePayload,
       credential_ref: undefined,
@@ -443,7 +462,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
         transports: [],
       },
       remote: {
-        provider_family: AI_BACKEND_PROVIDERS.OPENAI,
+        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: {
           base_url: form.base_url.trim() || undefined,
           credential_ref: form.credential_ref.trim() || undefined,
@@ -455,7 +474,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
     }
   }
 
-  if (form.hosting === 'remote' && form.provider === AI_BACKEND_PROVIDERS.OLLAMA) {
+  if (form.hosting === 'remote' && form.provider === AI_BACKEND_PROVIDER_FAMILIES.OLLAMA) {
     return {
       ...basePayload,
       credential_ref: undefined,
@@ -467,7 +486,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
         transports: [],
       },
       remote: {
-        provider_family: AI_BACKEND_PROVIDERS.OLLAMA,
+        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OLLAMA,
         config: {
           base_url: form.base_url.trim() || undefined,
           operations: splitCsv(form.operations),
@@ -514,9 +533,8 @@ export function validateForm(
       `Backend family ${form.backend_kind.trim()} is not supported for provider ${form.provider.trim()}`,
     )
   }
-  if (
-    form.hosting === 'local' &&
-    form.provider === AI_BACKEND_PROVIDERS.LLAMACPP &&
+if (form.hosting === 'local' &&
+    form.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP &&
     !form.model_url.trim() &&
     !form.model_path.trim()
   ) {

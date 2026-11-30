@@ -349,16 +349,6 @@ impl DefaultHostApi {
             );
         }
 
-        crate::spearlet::debug_reporter::report_log(
-            "wasm_log_write",
-            "wasm",
-            level,
-            message,
-            task_id.as_deref(),
-            execution_id_for_entry.as_deref(),
-            instance_id_for_entry.as_deref(),
-        );
-
         match level {
             "trace" => tracing::trace!(
                 task_id = task_id,

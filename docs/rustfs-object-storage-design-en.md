@@ -608,7 +608,7 @@ At the current code state, SMS already includes:
 - object handlers routed through `BlobStore` instead of embedding filesystem details directly
 - runtime wiring that injects a shared `BlobStore` into gateway and web admin state
 - a structured `object_storage` config with `local_fs` and `rustfs` sections
-- an `sms-rustfs` Cargo feature so RustFS/AWS dependencies are compiled only into SMS-oriented builds; it is intentionally not a default feature while `sms`, `spearlet`, and `debug-server` still share one crate
+- an `sms-rustfs` Cargo feature so RustFS/AWS dependencies are compiled only into SMS-oriented builds; it is intentionally not a default feature while `sms` and `spearlet` still share one crate
 - a local Docker Compose path that uses debug-profile container builds to keep RustFS-enabled local startup practical
 
 That means the remaining RustFS work should focus on deployment hardening, credential management conventions, and end-to-end validation against a real RustFS cluster, rather than rewriting the object API handlers again.

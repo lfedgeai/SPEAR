@@ -31,7 +31,6 @@ pub mod ai;
 pub mod backend_reporter;
 pub mod config;
 pub mod controller;
-pub(crate) mod debug_reporter;
 pub mod execution;
 pub mod function_service;
 pub mod grpc_server;

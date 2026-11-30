@@ -97,9 +97,9 @@ COPY src/ src/
 COPY sdk/rust/crates/spear-ssf/ sdk/rust/crates/spear-ssf/
 
 RUN if [ "${CARGO_BUILD_PROFILE}" = "release" ]; then \
-    cargo build --release --locked --bin spearlet --features debug-reporter; \
+    cargo build --release --locked --bin spearlet; \
   else \
-    cargo build --profile "${CARGO_BUILD_PROFILE}" --locked --bin spearlet --features debug-reporter; \
+    cargo build --profile "${CARGO_BUILD_PROFILE}" --locked --bin spearlet; \
   fi
 
 FROM ${DEBIAN_IMAGE} AS runtime

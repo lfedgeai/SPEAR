@@ -6,7 +6,10 @@ This document describes the Chat Completion API design for Spear WASM hostcalls.
 
 The API supports automatic tool invocation: when the model response contains `tool_calls`, the host can call back into the WASM guest using the registered `fn_offset`, execute the corresponding function, and merge results into the conversation.
 
-For troubleshooting, the host may attach a top-level `_spear` object to the returned JSON (e.g. `_spear.backend` / `_spear.model`) to indicate the selected backend and the requested model.
+For troubleshooting and backend introspection, the host may attach two top-level metadata objects to the returned JSON:
+
+- `_spear`: runtime/routing truth exported by Spear. It reflects the backend actually selected by the router, and `_spear.model` prefers the real response model when the upstream payload or adapter metadata provides one.
+- `_backend`: structured backend/provider metadata filled by the selected backend adapter and attached uniformly by `cchat`. Typical fields include `backend_name`, `provider`, `adapter_kind`, `model`, and `endpoint`. Here `model` means the effective backend model for the final response when the adapter can determine it.
 
 ## Function Signatures
 
@@ -93,6 +96,9 @@ Breaking-change update requirements (must):
   - `flags`: Bit flags (`bit 0`: enable metrics, `bit 1`: enable auto tool call).
 - **Returns**: `response_fd` (>0) or an error code.
 - **Note**: With auto tool call enabled, the host processes `tool_calls`, calls into the guest, and may loop send/recv until the final assistant message is produced.
+- **Contract**: If the request does not advertise any tools, but the backend still returns `tool_calls`, Spear now returns `error.code = "unexpected_tool_calls"` instead of silently treating the response as a partial assistant turn.
+- **UI fallback**: Console-style chat surfaces a readable fallback message when a turn ends without assistant text after a tool-call-only response, so users do not see a blank bubble.
+- **Response metadata**: Successful JSON responses may include both `_spear` and `_backend`. `_spear` is stable runtime metadata from Spear, while `_backend` is backend-specific structured metadata normalized into one extensible top-level object.
 
 ### 6. `cchat_recv(response_fd: i32, out_buf: *mut u8, buf_len: *mut usize) -> i32`
 - **Description**: Receive the response JSON from `response_fd`.

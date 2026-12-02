@@ -54,6 +54,7 @@ pub mod handlers;
 pub mod http_gateway;
 pub mod instance_execution_index;
 pub(crate) mod node_api;
+pub(crate) mod orphan_instance_cleanup;
 pub mod placement;
 pub mod projectors;
 pub(crate) mod query_support;

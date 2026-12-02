@@ -188,11 +188,16 @@ Allocation:
 
 - Upstream execution WS disconnects:
   - mark the execution unhealthy and remove it from the pool
-  - for streams already bound to that execution: send an error frame or close to clients
-  - new streams route to other executions
+  - for streams already bound to that execution: first try rebinding them to another healthy execution; if none exists, start a fresh execution and retry once before surfacing an error
+  - new streams route to other executions; if every known execution is stale, SMS should start a replacement execution automatically
 - Execution start failure:
   - if the pool is empty, fail the WS handshake (503/504)
   - otherwise keep serving on remaining executions and emit alerts/metrics
+
+Current implementation note:
+
+- Endpoint gateway now treats `register_client` / upstream forward failures as a recovery signal, not only as a terminal error.
+- Recovery stays local to the gateway: mark the failed execution unhealthy for the current connection, retry another healthy execution, and only emit `UPSTREAM_WS_FAILED` after the recovery path is exhausted.
 
 ## 5. Data Plane Protocol (WS/SSF)
 

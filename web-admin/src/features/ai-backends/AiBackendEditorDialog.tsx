@@ -32,18 +32,42 @@ import {
   emptyForm,
   validateForm,
 } from './AiBackendEditorForm'
+import type { GuidedAiBackendTemplatePreset } from './backendTemplates'
 import LocalLlamaCppFields from './LocalLlamaCppFields'
 import PlacementSection from './PlacementSection'
 import RemoteBackendFields from './RemoteBackendFields'
-import { AI_BACKEND_PROVIDERS } from './backendFamilyRegistry'
+import {
+  AI_BACKEND_PROVIDER_FAMILIES,
+  defaultsSupportsTools,
+  getAiBackendProviderLabel,
+  getSupportsToolsDefaultHelperText,
+} from './backendFamilyRegistry'
 
 function deriveInitialFormState(props: {
   backend?: AiBackendSummary | null
   initialHosting?: AiBackendHosting
+  initialTemplate?: GuidedAiBackendTemplatePreset
 }): FormState {
-  return props.backend
-    ? formFromBackend(props.backend)
-    : emptyForm(props.initialHosting ?? 'remote')
+  if (props.backend) {
+    return formFromBackend(props.backend)
+  }
+  if (props.initialTemplate) {
+    const template = props.initialTemplate
+    const form = emptyForm(template.hosting)
+    const defaults = defaultsForKind(template.hosting, template.provider, template.backend_kind)
+    return {
+      ...form,
+      provider: template.provider,
+      backend_kind: template.backend_kind,
+      model: defaults.model,
+      base_url: defaults.base_url,
+      operations: defaults.operations.join(', '),
+      features: defaults.features,
+      transports: defaults.transports,
+      placement_scope: defaultPlacementScopeForHosting(template.hosting),
+    }
+  }
+  return emptyForm(props.initialHosting ?? 'remote')
 }
 
 function applySingleNodePlacementDefault(
@@ -74,6 +98,7 @@ export default function AiBackendEditorDialog(props: {
   open: boolean
   backend?: AiBackendSummary | null
   initialHosting?: AiBackendHosting
+  initialTemplate?: GuidedAiBackendTemplatePreset
   title?: string
   description?: string
   submitLabel?: string
@@ -83,7 +108,7 @@ export default function AiBackendEditorDialog(props: {
   // Remount the dialog body on open/input identity changes so form state resets
   // from props without a sync effect. / 当打开状态或输入对象变化时重建对话框主体，
   // 让表单直接从 props 重新初始化，而不是依赖同步 effect。
-  const dialogKey = `${props.open ? 'open' : 'closed'}:${props.backend?.backend_id || 'create'}:${props.initialHosting || 'auto'}`
+  const dialogKey = `${props.open ? 'open' : 'closed'}:${props.backend?.backend_id || 'create'}:${props.initialHosting || 'auto'}:${props.initialTemplate?.id || 'default'}`
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
@@ -96,6 +121,7 @@ function AiBackendEditorDialogBody(props: {
   open: boolean
   backend?: AiBackendSummary | null
   initialHosting?: AiBackendHosting
+  initialTemplate?: GuidedAiBackendTemplatePreset
   title?: string
   description?: string
   submitLabel?: string
@@ -137,6 +163,17 @@ function AiBackendEditorDialogBody(props: {
   const selectedPlacementNodes = useMemo(
     () => splitCsv(effectiveForm.placement_node_uuids),
     [effectiveForm.placement_node_uuids],
+  )
+  const supportsToolsHelperText = useMemo(
+    () => getSupportsToolsDefaultHelperText(effectiveForm.provider, effectiveForm.backend_kind),
+    [effectiveForm.backend_kind, effectiveForm.provider],
+  )
+  const missingRecommendedSupportsTools = useMemo(
+    () =>
+      isEditing &&
+      defaultsSupportsTools(effectiveForm.provider, effectiveForm.backend_kind) &&
+      !selectedFeatures.includes('supports_tools'),
+    [effectiveForm.backend_kind, effectiveForm.provider, isEditing, selectedFeatures],
   )
   const providerOptions = useMemo(
     () => providerOptionsForHosting(effectiveForm.hosting, effectiveForm.provider),
@@ -275,7 +312,7 @@ function AiBackendEditorDialogBody(props: {
               >
                 {providerOptions.map((provider) => (
                   <option key={provider} value={provider}>
-                    {provider}
+                    {getAiBackendProviderLabel(provider)}
                   </option>
                 ))}
               </select>
@@ -359,7 +396,7 @@ function AiBackendEditorDialogBody(props: {
           ) : null}
 
           {effectiveForm.hosting === 'local' &&
-          effectiveForm.provider === AI_BACKEND_PROVIDERS.LLAMACPP ? (
+          effectiveForm.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP ? (
             <LocalLlamaCppFields form={effectiveForm} setForm={setForm} />
           ) : null}
 
@@ -412,6 +449,35 @@ function AiBackendEditorDialogBody(props: {
                   </label>
                 ))}
               </div>
+              {supportsToolsHelperText ? (
+                <div className="text-xs text-[hsl(var(--muted-foreground))]">
+                  {supportsToolsHelperText}
+                </div>
+              ) : null}
+              {missingRecommendedSupportsTools ? (
+                <div className="rounded-[var(--radius)] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
+                  <div>
+                    This existing chat backend is missing `supports_tools`, so cchat sessions with
+                    tools may be filtered out before model routing. Add the recommended feature if
+                    this endpoint supports tool calling.
+                  </div>
+                  <div className="mt-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        setForm((current) => ({
+                          ...current,
+                          features: toggleCsvValue(current.features, 'supports_tools', true),
+                        }))
+                      }
+                    >
+                      Add Recommended Feature
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
             <div className="space-y-1">
               <div className="text-sm font-medium">Transports</div>

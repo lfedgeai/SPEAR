@@ -1,20 +1,30 @@
 use super::errno::{EACCES, EBADF, EINVAL, EIO};
-use crate::spearlet::execution::ai::ir::{CanonicalRequestEnvelope, Payload, ResultPayload};
+use crate::proto::sms::{McpServerRecord, McpTransport};
+use crate::spearlet::execution::ai::ir::{
+    BackendResponseMetadata, CanonicalRequestEnvelope, Payload, ResultPayload,
+};
 use crate::spearlet::execution::ai::ir::{ChatMessage, ToolCall};
 use crate::spearlet::execution::ai::normalize::chat::normalize_cchat_session;
 use crate::spearlet::execution::host_api::DefaultHostApi;
 use crate::spearlet::execution::hostcall::types::{
     ChatResponseState, ChatSessionState, FdEntry, FdFlags, FdInner, FdKind, PollEvents,
 };
+use crate::spearlet::mcp::budgets::clamp_mcp_list_tools_timeout_ms;
+use crate::spearlet::mcp::client::RequestScopedClient;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use crate::spearlet::mcp::policy::{
-    decide_mcp_exec, filter_and_namespace_openai_tools, server_allowed_tools, McpSessionParams,
+    decide_mcp_exec_for_target, present_openai_mcp_tools, resolve_mcp_tool_target,
+    McpSessionParams, McpToolCallCatalog,
 };
-use crate::spearlet::mcp::task_subset::task_default_session_params;
+use crate::spearlet::mcp::task_subset::{task_default_session_params, McpTaskPolicy};
 use crate::spearlet::param_keys::{chat as chat_keys, mcp as mcp_keys};
+
+/// Default max auto tool-call loop iterations when the caller does not provide one.
+/// 当调用方未显式提供时，自动 tool-call 循环使用的默认最大迭代次数。
+const DEFAULT_CCHAT_MAX_ITERATIONS: u64 = 32;
 
 fn redact_canonical_request_for_log(req: &CanonicalRequestEnvelope) -> CanonicalRequestEnvelope {
     let mut out = req.clone();
@@ -88,29 +98,220 @@ pub struct ChatSessionSnapshot {
     pub mcp: McpSessionParams,
 }
 
-impl DefaultHostApi {
-    fn cchat_attach_debug_fields(&self, mut v: Value, backend: &str, model: &str) -> Value {
-        let resp_model = v
-            .get("model")
-            .and_then(|x| x.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        let model = if model.trim().is_empty() && !resp_model.is_empty() {
-            resp_model.as_str()
-        } else {
-            model
-        };
-        match v.as_object_mut() {
-            Some(obj) => {
-                obj.insert(
-                    "_spear".to_string(),
-                    json!({"backend": backend, "model": model}),
-                );
-                v
-            }
-            None => json!({"_spear": {"backend": backend, "model": model}, "result": v}),
+#[derive(Clone, Debug)]
+struct InjectedMcpToolsSnapshot {
+    snapshot: ChatSessionSnapshot,
+    mcp_tool_catalog: McpToolCallCatalog,
+}
+
+struct ScopedMcpClient {
+    client: RequestScopedClient,
+}
+
+impl ScopedMcpClient {
+    fn new() -> Self {
+        Self {
+            client: RequestScopedClient::default(),
         }
+    }
+
+    /// Close any transport-level MCP sessions before the host call returns so stateful servers do
+    /// not accumulate abandoned request-local sessions.
+    /// 在 host call 返回前关闭 transport 级 MCP session，避免有状态 server 积累被遗弃的
+    /// 请求级 session。
+    async fn shutdown(&mut self) {
+        if !self.client.requires_shutdown() {
+            return;
+        }
+        self.client.shutdown().await;
+    }
+
+    async fn list_tools(
+        &mut self,
+        server: &McpServerRecord,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        self.client.list_tools(server).await
+    }
+
+    async fn call_tool(
+        &mut self,
+        server: &McpServerRecord,
+        tool_name: &str,
+        args_json: &str,
+    ) -> Result<serde_json::Value, String> {
+        self.client.call_tool(server, tool_name, args_json).await
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct ToolCallRoutingContinuation {
+    pinned_backend: Option<String>,
+}
+
+impl ToolCallRoutingContinuation {
+    /// Reuse the selected backend across one auto tool-call loop so follow-up turns keep
+    /// provider/model behavior stable without leaking this affinity outside the current request.
+    /// 在一次自动 tool-call 循环内复用已选 backend，使后续轮次保持稳定的 provider/model
+    /// 行为，同时避免把这种亲和性泄漏到当前请求链路之外。
+    fn apply(&self, req: &mut CanonicalRequestEnvelope) {
+        if req.routing.backend.is_none() && req.routing.pinned_backend.is_none() {
+            req.routing.pinned_backend = self.pinned_backend.clone();
+        }
+    }
+
+    /// Pin the first routed backend for the rest of the tool-capable continuation.
+    /// 为剩余的 tool 续写链路固定第一次路由选中的 backend。
+    fn observe_backend(&mut self, request_has_tools: bool, backend: &str) {
+        if request_has_tools && self.pinned_backend.is_none() && !backend.trim().is_empty() {
+            self.pinned_backend = Some(backend.to_string());
+        }
+    }
+}
+
+/// Convert MCP transport enum values into stable JSON strings for WASM discovery APIs.
+/// 将 MCP transport 枚举转换为稳定的 JSON 字符串，供 WASM 发现类接口使用。
+fn mcp_transport_name(transport: i32) -> &'static str {
+    match McpTransport::try_from(transport).unwrap_or(McpTransport::Unspecified) {
+        McpTransport::Stdio => "stdio",
+        McpTransport::StreamableHttp => "streamable_http",
+        McpTransport::Unspecified => "unspecified",
+    }
+}
+
+/// Build a task/session-scoped MCP discovery view so WASM can inspect usable servers without
+/// depending on SMS or Web Admin APIs directly.
+/// 构造 task/session 作用域下的 MCP 发现视图，让 WASM 可以直接查看当前可用 server，
+/// 无需直接依赖 SMS 或 Web Admin API。
+fn available_mcp_servers_json(
+    registry_available: bool,
+    servers: &[McpServerRecord],
+    task_policy: Option<&McpTaskPolicy>,
+    session: &McpSessionParams,
+) -> Value {
+    let task_policy_applied = task_policy.is_some();
+    let mut allowed_ids = task_policy
+        .map(|policy| {
+            if !policy.enabled {
+                Vec::new()
+            } else {
+                policy.allowed_server_ids.clone()
+            }
+        })
+        .unwrap_or_else(|| {
+            servers
+                .iter()
+                .map(|server| server.server_id.clone())
+                .collect::<Vec<_>>()
+        });
+    allowed_ids.sort();
+    allowed_ids.dedup();
+    let allowed_set = allowed_ids
+        .iter()
+        .map(|sid| sid.as_str())
+        .collect::<HashSet<_>>();
+
+    let default_set = task_policy
+        .filter(|policy| policy.enabled)
+        .map(|policy| {
+            policy
+                .default_enabled_server_ids
+                .iter()
+                .map(|sid| sid.as_str())
+                .collect::<HashSet<_>>()
+        })
+        .unwrap_or_default();
+    let selected_set = session
+        .server_ids
+        .iter()
+        .map(|sid| sid.as_str())
+        .collect::<HashSet<_>>();
+
+    let mut out = servers
+        .iter()
+        .filter(|server| allowed_set.contains(server.server_id.as_str()))
+        .map(|server| {
+            json!({
+                "server_id": server.server_id,
+                "display_name": server.display_name,
+                "transport": mcp_transport_name(server.transport),
+                "is_enabled_by_default": default_set.contains(server.server_id.as_str()),
+                "is_selected": selected_set.contains(server.server_id.as_str()),
+            })
+        })
+        .collect::<Vec<_>>();
+    out.sort_by(|a, b| {
+        let a_id = a.get("server_id").and_then(|v| v.as_str()).unwrap_or("");
+        let b_id = b.get("server_id").and_then(|v| v.as_str()).unwrap_or("");
+        a_id.cmp(b_id)
+    });
+
+    json!({
+        "registry_available": registry_available,
+        "task_policy_applied": task_policy_applied,
+        "session_mcp_enabled": session.enabled,
+        "servers": out,
+    })
+}
+
+/// Attach stable runtime/debug metadata to one guest-visible response body.
+/// 向一份 guest 可见响应体附加稳定的 runtime/debug 元数据。
+fn attach_response_metadata(
+    mut value: Value,
+    backend: &str,
+    requested_model: &str,
+    backend_meta: Option<&BackendResponseMetadata>,
+) -> Value {
+    let backend_model = backend_meta
+        .and_then(|meta| meta.model.as_deref())
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            value
+                .get("model")
+                .and_then(|model| model.as_str())
+                .map(str::trim)
+                .filter(|model| !model.is_empty())
+                .map(ToOwned::to_owned)
+        });
+    let spear_model = backend_model
+        .as_deref()
+        .or_else(|| {
+            let requested = requested_model.trim();
+            (!requested.is_empty()).then_some(requested)
+        })
+        .unwrap_or("");
+
+    let backend_json = backend_meta
+        .and_then(|meta| serde_json::to_value(meta).ok())
+        .unwrap_or_else(|| json!({ "backend_name": backend }));
+
+    match value.as_object_mut() {
+        Some(obj) => {
+            obj.insert(
+                "_spear".to_string(),
+                json!({"backend": backend, "model": spear_model}),
+            );
+            obj.insert("_backend".to_string(), backend_json);
+            value
+        }
+        None => json!({
+            "_spear": {"backend": backend, "model": spear_model},
+            "_backend": backend_json,
+            "result": value,
+        }),
+    }
+}
+
+impl DefaultHostApi {
+    fn cchat_attach_debug_fields(
+        &self,
+        value: Value,
+        backend: &str,
+        requested_model: &str,
+        backend_meta: Option<&BackendResponseMetadata>,
+    ) -> Value {
+        attach_response_metadata(value, backend, requested_model, backend_meta)
     }
 
     pub fn cchat_create(&self) -> i32 {
@@ -153,12 +354,6 @@ impl DefaultHostApi {
         }
         if s.mcp.server_ids.is_empty() {
             s.mcp.server_ids = defaults.server_ids;
-        }
-        if s.mcp.task_tool_allowlist.is_empty() {
-            s.mcp.task_tool_allowlist = defaults.task_tool_allowlist;
-        }
-        if s.mcp.task_tool_denylist.is_empty() {
-            s.mcp.task_tool_denylist = defaults.task_tool_denylist;
         }
     }
 
@@ -289,27 +484,6 @@ impl DefaultHostApi {
                     s.mcp.server_ids = requested;
                     return 0;
                 }
-                if key == mcp_keys::param::TOOL_ALLOWLIST {
-                    let Some(arr) = value.as_array() else {
-                        return -EINVAL;
-                    };
-                    s.mcp.tool_allowlist = arr
-                        .iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                        .collect::<Vec<_>>();
-                    return 0;
-                }
-                if key == mcp_keys::param::TOOL_DENYLIST {
-                    let Some(arr) = value.as_array() else {
-                        return -EINVAL;
-                    };
-                    s.mcp.tool_denylist = arr
-                        .iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                        .collect::<Vec<_>>();
-                    return 0;
-                }
-
                 s.params.insert(key, value);
                 0
             }
@@ -336,10 +510,35 @@ impl DefaultHostApi {
         }
     }
 
+    /// Return the MCP servers usable by the current chat session after task-policy filtering.
+    /// 返回当前 chat session 在 task 策略过滤后的可用 MCP servers 列表。
+    pub fn cchat_ctl_get_available_mcp_servers(&self, fd: i32) -> Result<Vec<u8>, i32> {
+        let snapshot = self.cchat_get_session_snapshot(fd)?;
+        let payload = match self.mcp_registry_sync.as_ref() {
+            Some(sync) => {
+                let registry = sync.cache().snapshot();
+                available_mcp_servers_json(
+                    true,
+                    &registry.servers,
+                    self.mcp_task_policy.as_deref(),
+                    &snapshot.mcp,
+                )
+            }
+            None => available_mcp_servers_json(
+                false,
+                &[],
+                self.mcp_task_policy.as_deref(),
+                &snapshot.mcp,
+            ),
+        };
+        serde_json::to_vec(&payload).map_err(|_| -EIO)
+    }
+
     pub fn cchat_send(&self, fd: i32, flags: i32) -> Result<i32, i32> {
         let metrics_enabled = (flags & 1) != 0;
         let snapshot = self.cchat_get_session_snapshot(fd)?;
-        let snapshot = self.cchat_inject_mcp_tools(&snapshot);
+        let mut mcp_client = ScopedMcpClient::new();
+        let injected = self.cchat_inject_mcp_tools(&snapshot, &mut mcp_client);
         let resp_fd = self.fd_table.alloc(FdEntry {
             kind: FdKind::ChatResponse,
             flags: FdFlags::default(),
@@ -349,7 +548,8 @@ impl DefaultHostApi {
             inner: FdInner::ChatResponse(ChatResponseState::default()),
         });
 
-        let req = normalize_cchat_session(&snapshot);
+        let request_has_tools = !injected.snapshot.tools.is_empty();
+        let req = normalize_cchat_session(&injected.snapshot);
         tracing::debug!(
             chat_fd = fd,
             response_fd = resp_fd,
@@ -367,6 +567,7 @@ impl DefaultHostApi {
                 } else {
                     Vec::new()
                 };
+                self.block_on(mcp_client.shutdown());
                 self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
                 return Ok(resp_fd);
             }
@@ -379,8 +580,18 @@ impl DefaultHostApi {
 
         let bytes = match resp.result {
             ResultPayload::Payload(v) => {
-                let v = self.cchat_attach_debug_fields(v, &resp.backend, req_model);
-                serde_json::to_vec(&v).map_err(|_| -EIO)?
+                match parse_and_validate_openai_tool_calls(&v, request_has_tools, &resp.backend) {
+                    Ok(_) => {
+                        let v = self.cchat_attach_debug_fields(
+                            v,
+                            &resp.backend,
+                            req_model,
+                            resp.backend_meta.as_ref(),
+                        );
+                        serde_json::to_vec(&v).map_err(|_| -EIO)?
+                    }
+                    Err(body) => serde_json::to_vec(&body).map_err(|_| -EIO)?,
+                }
             }
             ResultPayload::Error(e) => {
                 let body = json!({"error": {"code": e.code, "message": e.message}});
@@ -398,6 +609,7 @@ impl DefaultHostApi {
             Vec::new()
         };
 
+        self.block_on(mcp_client.shutdown());
         self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
         Ok(resp_fd)
     }
@@ -430,6 +642,8 @@ impl DefaultHostApi {
 
         let mut total_tool_calls: u32 = 0;
         let mut iter: u32 = 0;
+        let mut routing_continuation = ToolCallRoutingContinuation::default();
+        let mut mcp_client = ScopedMcpClient::new();
 
         loop {
             let snapshot = match self.cchat_get_session_snapshot(fd) {
@@ -437,13 +651,13 @@ impl DefaultHostApi {
                 Err(e) => return Err(e),
             };
 
-            let injected_snapshot = self.cchat_inject_mcp_tools(&snapshot);
+            let injected = self.cchat_inject_mcp_tools(&snapshot, &mut mcp_client);
 
             let max_iterations = snapshot
                 .params
                 .get(chat_keys::MAX_ITERATIONS)
                 .and_then(|v| v.as_u64())
-                .unwrap_or(8)
+                .unwrap_or(DEFAULT_CCHAT_MAX_ITERATIONS)
                 .min(128) as u32;
             let max_total_tool_calls = snapshot
                 .params
@@ -461,6 +675,7 @@ impl DefaultHostApi {
                 } else {
                     Vec::new()
                 };
+                self.block_on(mcp_client.shutdown());
                 self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
                 return Ok(resp_fd);
             }
@@ -473,13 +688,16 @@ impl DefaultHostApi {
                 } else {
                     Vec::new()
                 };
+                self.block_on(mcp_client.shutdown());
                 self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
                 return Ok(resp_fd);
             }
 
             let tool_name_to_offset = build_tool_name_to_offset(&snapshot.tools);
 
-            let req = normalize_cchat_session(&injected_snapshot);
+            let request_has_tools = !injected.snapshot.tools.is_empty();
+            let mut req = normalize_cchat_session(&injected.snapshot);
+            routing_continuation.apply(&mut req);
             tracing::debug!(
                 chat_fd = fd,
                 response_fd = resp_fd,
@@ -487,6 +705,7 @@ impl DefaultHostApi {
                 total_tool_calls,
                 max_iterations,
                 max_total_tool_calls,
+                pinned_backend = routing_continuation.pinned_backend.as_deref(),
                 req = ?redact_canonical_request_for_log(&req),
                 "cchat_send canonical request"
             );
@@ -500,10 +719,12 @@ impl DefaultHostApi {
                     } else {
                         Vec::new()
                     };
+                    self.block_on(mcp_client.shutdown());
                     self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
                     return Ok(resp_fd);
                 }
             };
+            routing_continuation.observe_backend(request_has_tools, &resp.backend);
 
             let req_model = match &req.payload {
                 Payload::ChatCompletions(p) => p.model.as_str(),
@@ -520,12 +741,30 @@ impl DefaultHostApi {
                     } else {
                         Vec::new()
                     };
+                    self.block_on(mcp_client.shutdown());
                     self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
                     return Ok(resp_fd);
                 }
             };
 
-            let parsed = parse_openai_tool_calls(&response_value);
+            let parsed = match parse_and_validate_openai_tool_calls(
+                &response_value,
+                request_has_tools,
+                &resp.backend,
+            ) {
+                Ok(parsed) => parsed,
+                Err(body) => {
+                    let bytes = serde_json::to_vec(&body).map_err(|_| -EIO)?;
+                    let metrics_bytes = if metrics_enabled {
+                        b"{}".to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    self.block_on(mcp_client.shutdown());
+                    self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
+                    return Ok(resp_fd);
+                }
+            };
 
             match parsed {
                 None => {
@@ -534,8 +773,12 @@ impl DefaultHostApi {
                         let _ = self.cchat_append_message(fd, m);
                     }
 
-                    let response_value =
-                        self.cchat_attach_debug_fields(response_value, &resp.backend, req_model);
+                    let response_value = self.cchat_attach_debug_fields(
+                        response_value,
+                        &resp.backend,
+                        req_model,
+                        resp.backend_meta.as_ref(),
+                    );
                     let bytes = serde_json::to_vec(&response_value).map_err(|_| -EIO)?;
                     let metrics_bytes = if metrics_enabled {
                         let usage = json!({
@@ -547,10 +790,26 @@ impl DefaultHostApi {
                     } else {
                         Vec::new()
                     };
+                    self.block_on(mcp_client.shutdown());
                     self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
                     return Ok(resp_fd);
                 }
                 Some((assistant, tool_calls)) => {
+                    // Emit one summary log per tool-call round so we can reconstruct loop progress
+                    // without dumping full arguments or tool outputs into logs.
+                    // 每轮 tool-call 先输出一条摘要日志，便于重建循环进展，同时避免把完整参数或工具输出直接打进日志。
+                    tracing::debug!(
+                        chat_fd = fd,
+                        response_fd = resp_fd,
+                        iter,
+                        total_tool_calls,
+                        tool_call_count = tool_calls.len(),
+                        tool_names = ?tool_calls
+                            .iter()
+                            .map(|call| call.function.name.as_str())
+                            .collect::<Vec<_>>(),
+                        "cchat_send tool-call round"
+                    );
                     let _ = self.cchat_append_message(fd, assistant);
 
                     for tc in tool_calls.iter() {
@@ -562,6 +821,7 @@ impl DefaultHostApi {
                             } else {
                                 Vec::new()
                             };
+                            self.block_on(mcp_client.shutdown());
                             self.cchat_put_response(resp_fd, bytes, metrics_bytes)?;
                             return Ok(resp_fd);
                         }
@@ -569,16 +829,23 @@ impl DefaultHostApi {
                         total_tool_calls += 1;
                         let tool_name = tc.function.name.clone();
                         let args = tc.function.arguments.clone();
+                        let is_mcp_tool = injected.mcp_tool_catalog.resolve(&tool_name).is_some()
+                            || tool_name.starts_with(mcp_keys::tool::NAMESPACE_PREFIX_DOT)
+                            || tool_name
+                                .starts_with(mcp_keys::tool::NAMESPACE_PREFIX_DBL_UNDERSCORE);
                         let out = if let Some(off) = tool_name_to_offset.get(&tool_name).copied() {
                             match tool_exec(off, &args) {
                                 Ok(s) => s,
                                 Err(rc) => json!({"error": {"code": "tool_exec_failed", "message": format!("tool rc: {}", rc)}}).to_string(),
                             }
-                        } else if tool_name.starts_with(mcp_keys::tool::NAMESPACE_PREFIX_DOT)
-                            || tool_name
-                                .starts_with(mcp_keys::tool::NAMESPACE_PREFIX_DBL_UNDERSCORE)
-                        {
-                            match self.cchat_exec_mcp_tool(&snapshot, &tool_name, &args) {
+                        } else if is_mcp_tool {
+                            match self.cchat_exec_mcp_tool(
+                                &snapshot,
+                                &mut mcp_client,
+                                &injected.mcp_tool_catalog,
+                                &tool_name,
+                                &args,
+                            ) {
                                 Ok(s) => s,
                                 Err(msg) => {
                                     json!({"error": {"code": "mcp_tool_failed", "message": msg}})
@@ -588,6 +855,18 @@ impl DefaultHostApi {
                         } else {
                             json!({"error": {"code": "unknown_tool", "message": format!("unknown tool: {}", tool_name)}}).to_string()
                         };
+                        tracing::debug!(
+                            chat_fd = fd,
+                            response_fd = resp_fd,
+                            iter,
+                            total_tool_calls,
+                            tool_name = %tool_name,
+                            tool_call_id = %tc.id,
+                            is_mcp_tool,
+                            args_len = args.len(),
+                            output_len = out.len(),
+                            "cchat_send tool execution"
+                        );
                         let _ = self.cchat_append_message(
                             fd,
                             ChatMessage {
@@ -669,10 +948,17 @@ impl DefaultHostApi {
         Ok(())
     }
 
-    fn cchat_inject_mcp_tools(&self, snapshot: &ChatSessionSnapshot) -> ChatSessionSnapshot {
+    fn cchat_inject_mcp_tools(
+        &self,
+        snapshot: &ChatSessionSnapshot,
+        mcp_client: &mut ScopedMcpClient,
+    ) -> InjectedMcpToolsSnapshot {
         let session = &snapshot.mcp;
         if !session.is_effectively_enabled() {
-            return snapshot.clone();
+            return InjectedMcpToolsSnapshot {
+                snapshot: snapshot.clone(),
+                mcp_tool_catalog: McpToolCallCatalog::default(),
+            };
         }
 
         let Some(sync) = self.mcp_registry_sync.as_ref() else {
@@ -681,12 +967,16 @@ impl DefaultHostApi {
                 server_ids = ?session.server_ids,
                 "mcp tool injection skipped: registry sync unavailable"
             );
-            return snapshot.clone();
+            return InjectedMcpToolsSnapshot {
+                snapshot: snapshot.clone(),
+                mcp_tool_catalog: McpToolCallCatalog::default(),
+            };
         };
 
         let reg = sync.cache().snapshot();
         let mut out = snapshot.clone();
         let mut appended: Vec<(i32, String)> = Vec::new();
+        let mut mcp_tool_catalog = McpToolCallCatalog::default();
 
         for sid in session.server_ids.iter() {
             let Some(server) = reg.servers.iter().find(|s| s.server_id == *sid) else {
@@ -699,27 +989,12 @@ impl DefaultHostApi {
                 continue;
             };
 
-            let allowed = server_allowed_tools(server);
-            if allowed.is_empty() {
-                tracing::debug!(
-                    chat_fd = snapshot.fd,
-                    server_id = sid,
-                    "mcp tool injection skipped: empty server allowed_tools"
-                );
-                continue;
-            }
-
-            let timeout_ms = server
-                .budgets
-                .as_ref()
-                .map(|b| b.tool_timeout_ms)
-                .unwrap_or(12000)
-                .max(100)
-                .min(180_000);
+            let timeout_ms =
+                clamp_mcp_list_tools_timeout_ms(server.budgets.as_ref().map(|b| b.tool_timeout_ms));
             let tools_res = self.block_on(async {
                 tokio::time::timeout(
                     Duration::from_millis(timeout_ms),
-                    crate::spearlet::mcp::client::list_tools(server),
+                    mcp_client.list_tools(server),
                 )
                 .await
             });
@@ -746,21 +1021,22 @@ impl DefaultHostApi {
                 }
             };
 
-            let filtered = filter_and_namespace_openai_tools(sid, &allowed, session, &tools);
-            if filtered.is_empty() {
+            let presented = present_openai_mcp_tools(sid, &tools);
+            if presented.is_empty() {
                 tracing::debug!(
                     chat_fd = snapshot.fd,
                     server_id = sid,
                     tools_count = tools.len(),
-                    allowlist = ?session.tool_allowlist,
-                    denylist = ?session.tool_denylist,
-                    task_allowlist = ?session.task_tool_allowlist,
-                    task_denylist = ?session.task_tool_denylist,
-                    "mcp tool injection produced no tools after filtering"
+                    "mcp tool injection produced no tools"
                 );
             }
-            for s in filtered.into_iter() {
-                appended.push((0, s));
+            for tool in presented.into_iter() {
+                mcp_tool_catalog.insert(
+                    tool.public_name.clone(),
+                    tool.server_id.clone(),
+                    tool.tool_name.clone(),
+                );
+                appended.push((0, tool.tool_def_json));
             }
         }
 
@@ -771,12 +1047,17 @@ impl DefaultHostApi {
             "mcp tool injection completed"
         );
         out.tools.extend(appended);
-        out
+        InjectedMcpToolsSnapshot {
+            snapshot: out,
+            mcp_tool_catalog,
+        }
     }
 
     fn cchat_exec_mcp_tool(
         &self,
         snapshot: &ChatSessionSnapshot,
+        mcp_client: &mut ScopedMcpClient,
+        catalog: &McpToolCallCatalog,
         namespaced: &str,
         args: &str,
     ) -> Result<String, String> {
@@ -784,8 +1065,8 @@ impl DefaultHostApi {
             return Err("mcp registry not available".to_string());
         };
 
-        let (server_id, _) =
-            crate::spearlet::mcp::policy::parse_namespaced_mcp_tool_name(namespaced)?;
+        let target = resolve_mcp_tool_target(catalog, namespaced)?;
+        let server_id = target.server_id.clone();
         let reg = sync.cache().snapshot();
         let server = reg
             .servers
@@ -794,12 +1075,13 @@ impl DefaultHostApi {
             .ok_or_else(|| "unknown mcp server".to_string())?
             .clone();
 
-        let decision = decide_mcp_exec(&snapshot.mcp, &snapshot.params, &server, namespaced)?;
+        let decision =
+            decide_mcp_exec_for_target(&snapshot.mcp, &snapshot.params, &server, &target)?;
 
         let out = self.block_on(async {
             tokio::time::timeout(
                 Duration::from_millis(decision.timeout_ms),
-                crate::spearlet::mcp::client::call_tool(&server, &decision.tool_name, args),
+                mcp_client.call_tool(&server, &decision.tool_name, args),
             )
             .await
         });
@@ -814,6 +1096,253 @@ impl DefaultHostApi {
             s.truncate(decision.max_tool_output_bytes as usize);
         }
         Ok(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::sms::McpBudgets;
+    use crate::spearlet::mcp::budgets::{
+        DEFAULT_MCP_LIST_TOOLS_TIMEOUT_MS, MAX_MCP_LIST_TOOLS_TIMEOUT_MS,
+    };
+    use crate::spearlet::mcp::task_subset::McpTaskPolicy;
+
+    fn test_server(
+        server_id: &str,
+        display_name: &str,
+        transport: McpTransport,
+    ) -> McpServerRecord {
+        McpServerRecord {
+            server_id: server_id.to_string(),
+            display_name: display_name.to_string(),
+            transport: transport as i32,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_available_mcp_servers_json_filters_by_task_policy() {
+        let servers = vec![
+            test_server("fs", "Filesystem", McpTransport::Stdio),
+            test_server("gitlab", "GitLab", McpTransport::StreamableHttp),
+            test_server("hidden", "Hidden", McpTransport::Stdio),
+        ];
+        let task_policy = McpTaskPolicy {
+            enabled: true,
+            default_enabled_server_ids: vec!["fs".to_string()],
+            allowed_server_ids: vec!["gitlab".to_string(), "fs".to_string()],
+        };
+        let session = McpSessionParams {
+            enabled: true,
+            server_ids: vec!["gitlab".to_string()],
+            ..Default::default()
+        };
+
+        let value = available_mcp_servers_json(true, &servers, Some(&task_policy), &session);
+
+        assert_eq!(value["registry_available"], Value::Bool(true));
+        assert_eq!(value["task_policy_applied"], Value::Bool(true));
+        assert_eq!(value["session_mcp_enabled"], Value::Bool(true));
+        let rows = value["servers"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["server_id"], Value::String("fs".to_string()));
+        assert_eq!(rows[0]["is_enabled_by_default"], Value::Bool(true));
+        assert_eq!(rows[0]["is_selected"], Value::Bool(false));
+        assert_eq!(rows[1]["server_id"], Value::String("gitlab".to_string()));
+        assert_eq!(
+            rows[1]["transport"],
+            Value::String("streamable_http".to_string())
+        );
+        assert_eq!(rows[1]["is_selected"], Value::Bool(true));
+    }
+
+    #[test]
+    fn test_clamp_mcp_list_tools_timeout_uses_shared_default_constant() {
+        let server = test_server("fs", "Filesystem", McpTransport::Stdio);
+
+        assert_eq!(
+            clamp_mcp_list_tools_timeout_ms(server.budgets.as_ref().map(|b| b.tool_timeout_ms)),
+            DEFAULT_MCP_LIST_TOOLS_TIMEOUT_MS
+        );
+    }
+
+    #[test]
+    fn test_clamp_mcp_list_tools_timeout_clamps_to_shared_limits() {
+        let mut server = test_server("fs", "Filesystem", McpTransport::Stdio);
+        server.budgets = Some(McpBudgets {
+            tool_timeout_ms: MAX_MCP_LIST_TOOLS_TIMEOUT_MS * 2,
+            max_concurrency: 0,
+            max_tool_output_bytes: 0,
+        });
+
+        assert_eq!(
+            clamp_mcp_list_tools_timeout_ms(server.budgets.as_ref().map(|b| b.tool_timeout_ms)),
+            MAX_MCP_LIST_TOOLS_TIMEOUT_MS
+        );
+    }
+
+    #[test]
+    fn test_available_mcp_servers_json_without_task_policy_lists_registry() {
+        let servers = vec![
+            test_server("fs", "Filesystem", McpTransport::Stdio),
+            test_server("gitlab", "GitLab", McpTransport::StreamableHttp),
+        ];
+        let session = McpSessionParams {
+            enabled: false,
+            server_ids: vec!["fs".to_string()],
+            ..Default::default()
+        };
+
+        let value = available_mcp_servers_json(true, &servers, None, &session);
+
+        assert_eq!(value["task_policy_applied"], Value::Bool(false));
+        let rows = value["servers"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["server_id"], Value::String("fs".to_string()));
+        assert_eq!(rows[0]["is_selected"], Value::Bool(true));
+        assert_eq!(rows[1]["server_id"], Value::String("gitlab".to_string()));
+    }
+
+    #[test]
+    fn test_available_mcp_servers_json_task_disabled_returns_empty() {
+        let servers = vec![test_server("fs", "Filesystem", McpTransport::Stdio)];
+        let task_policy = McpTaskPolicy {
+            enabled: false,
+            default_enabled_server_ids: vec!["fs".to_string()],
+            allowed_server_ids: vec!["fs".to_string()],
+        };
+
+        let value =
+            available_mcp_servers_json(true, &servers, Some(&task_policy), &Default::default());
+
+        assert_eq!(value["task_policy_applied"], Value::Bool(true));
+        assert!(value["servers"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_parse_and_validate_openai_tool_calls_rejects_unadvertised_tools() {
+        let response = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": Value::Null,
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "mcp__fs__read_file",
+                            "arguments": "{}"
+                        }
+                    }]
+                }
+            }]
+        });
+
+        let error = parse_and_validate_openai_tool_calls(&response, false, "stub-backend")
+            .expect_err("tool_calls without advertised tools must be rejected");
+
+        assert_eq!(
+            error["error"]["code"],
+            Value::String("unexpected_tool_calls".to_string())
+        );
+        assert_eq!(
+            error["error"]["details"]["backend"],
+            Value::String("stub-backend".to_string())
+        );
+        assert_eq!(
+            error["error"]["details"]["tool_names"][0],
+            Value::String("mcp__fs__read_file".to_string())
+        );
+    }
+
+    #[test]
+    fn test_parse_and_validate_openai_tool_calls_accepts_advertised_tools() {
+        let response = json!({
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "content": Value::Null,
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "mcp__fs__read_file",
+                            "arguments": "{}"
+                        }
+                    }]
+                }
+            }]
+        });
+
+        let parsed = parse_and_validate_openai_tool_calls(&response, true, "stub-backend")
+            .expect("advertised tools should remain valid")
+            .expect("tool_calls should still parse");
+
+        assert_eq!(parsed.1.len(), 1);
+        assert_eq!(parsed.1[0].function.name, "mcp__fs__read_file");
+    }
+
+    #[test]
+    fn test_tool_call_routing_continuation_pins_first_backend_for_follow_up_rounds() {
+        let mut continuation = ToolCallRoutingContinuation::default();
+        continuation.observe_backend(true, "openai-prod");
+
+        let mut req = CanonicalRequestEnvelope {
+            version: 1,
+            request_id: "r1".to_string(),
+            operation: crate::spearlet::execution::ai::ir::Operation::ChatCompletions,
+            meta: HashMap::new(),
+            routing: crate::spearlet::execution::ai::ir::RoutingHints::default(),
+            requirements: crate::spearlet::execution::ai::ir::Requirements::default(),
+            timeout_ms: None,
+            payload: Payload::ChatCompletions(
+                crate::spearlet::execution::ai::ir::ChatCompletionsPayload {
+                    model: "gpt-test".to_string(),
+                    messages: Vec::new(),
+                    tools: Vec::new(),
+                    params: HashMap::new(),
+                },
+            ),
+            extra: HashMap::new(),
+        };
+
+        continuation.apply(&mut req);
+        assert_eq!(req.routing.pinned_backend.as_deref(), Some("openai-prod"));
+    }
+
+    #[test]
+    fn test_tool_call_routing_continuation_keeps_explicit_backend_authoritative() {
+        let mut continuation = ToolCallRoutingContinuation::default();
+        continuation.observe_backend(true, "openai-prod");
+
+        let mut req = CanonicalRequestEnvelope {
+            version: 1,
+            request_id: "r1".to_string(),
+            operation: crate::spearlet::execution::ai::ir::Operation::ChatCompletions,
+            meta: HashMap::new(),
+            routing: crate::spearlet::execution::ai::ir::RoutingHints {
+                backend: Some("ollama".to_string()),
+                pinned_backend: None,
+                allowlist: Vec::new(),
+                denylist: Vec::new(),
+            },
+            requirements: crate::spearlet::execution::ai::ir::Requirements::default(),
+            timeout_ms: None,
+            payload: Payload::ChatCompletions(
+                crate::spearlet::execution::ai::ir::ChatCompletionsPayload {
+                    model: "gpt-test".to_string(),
+                    messages: Vec::new(),
+                    tools: Vec::new(),
+                    params: HashMap::new(),
+                },
+            ),
+            extra: HashMap::new(),
+        };
+
+        continuation.apply(&mut req);
+        assert_eq!(req.routing.backend.as_deref(), Some("ollama"));
+        assert!(req.routing.pinned_backend.is_none());
     }
 }
 
@@ -837,6 +1366,42 @@ fn build_tool_name_to_offset(tools: &[(i32, String)]) -> HashMap<String, i32> {
         m.entry(name.to_string()).or_insert(*off);
     }
     m
+}
+
+/// Reject tool-call-only responses when the request did not advertise any tools.
+/// 当请求未声明任何工具时，拒绝返回仅包含 tool_calls 的响应。
+fn parse_and_validate_openai_tool_calls(
+    v: &serde_json::Value,
+    request_has_tools: bool,
+    backend: &str,
+) -> Result<Option<(ChatMessage, Vec<ToolCall>)>, serde_json::Value> {
+    let parsed = parse_openai_tool_calls(v);
+    if request_has_tools || parsed.is_none() {
+        return Ok(parsed);
+    }
+
+    let tool_names = parsed
+        .as_ref()
+        .map(|(_, calls)| {
+            calls
+                .iter()
+                .map(|call| call.function.name.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Err(json!({
+        "error": {
+            "code": "unexpected_tool_calls",
+            "message": format!(
+                "backend '{}' returned tool_calls even though the request did not advertise any tools",
+                backend
+            ),
+            "details": {
+                "backend": backend,
+                "tool_names": tool_names,
+            }
+        }
+    }))
 }
 
 fn parse_openai_tool_calls(v: &serde_json::Value) -> Option<(ChatMessage, Vec<ToolCall>)> {

@@ -1,9 +1,14 @@
+/**
+ * Shared remote-backend endpoint and credential fields.
+ * 远端 backend 共用的 endpoint 与凭据字段。
+ */
+
 import type { Dispatch, SetStateAction } from 'react'
 
 import { Input } from '@/components/ui/input'
+import CredentialRefPicker from '@/features/credentials/CredentialRefPicker'
 
 import type { AiBackendEditorFormState } from './AiBackendEditorForm'
-import CredentialRefPicker from './CredentialRefPicker'
 
 export default function RemoteBackendFields(props: {
   form: AiBackendEditorFormState
@@ -26,10 +31,10 @@ export default function RemoteBackendFields(props: {
         <div className="text-sm font-medium">Credential ref</div>
         <CredentialRefPicker
           value={props.form.credential_ref}
-          providerKind={props.form.provider}
           onChange={(value) =>
             props.setForm((current) => ({ ...current, credential_ref: value }))
           }
+          helperText="Credentials are shared refs that can be reused across OpenAI, DeepSeek, Qwen, other compatible backends, and MCP servers."
         />
       </div>
     </>

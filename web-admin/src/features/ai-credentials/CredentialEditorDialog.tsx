@@ -63,7 +63,7 @@ export default function CredentialEditorDialog(props: Props) {
   const title = props.mode === 'create' ? 'Create credential' : `Edit ${props.credential?.name || 'credential'}`
   const description =
     props.mode === 'create'
-      ? 'Create a reusable credential reference for AI backends.'
+      ? 'Create a reusable credential reference for shared AI backend and MCP auth.'
       : 'Update metadata, disabled status, or optionally rotate the secret for this credential.'
 
   return (

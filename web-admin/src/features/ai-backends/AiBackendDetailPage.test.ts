@@ -10,14 +10,17 @@ import {
   resolveBackendDetailSummary,
   resolveBackendProviderFields,
 } from '@/features/ai-backends/AiBackendDetailPage.utils'
-import { AI_BACKEND_FAMILIES, AI_BACKEND_PROVIDERS } from '@/features/ai-backends/backendFamilyRegistry'
+import {
+  AI_BACKEND_FAMILIES,
+  AI_BACKEND_PROVIDER_FAMILIES,
+} from '@/features/ai-backends/backendFamilyRegistry'
 
 describe('AiBackendDetailPage helpers', () => {
   it('prefers typed remote config over legacy spec fields for detail summary', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-remote-1',
       display_name: 'Remote OpenAI',
-      provider: AI_BACKEND_PROVIDERS.OPENAI,
+      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
       model: 'gpt-4o-mini',
       hosting: 'remote',
       backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
@@ -33,14 +36,14 @@ describe('AiBackendDetailPage helpers', () => {
         weight: 100,
         priority: 0,
         base_url: 'https://legacy.example.com/v1',
-        provider: AI_BACKEND_PROVIDERS.OPENAI,
+        provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         model: 'gpt-4o-mini',
         credential_ref: 'legacy-credential',
         origin: 0,
         deployment_id: '',
       },
       remote: {
-        provider_family: AI_BACKEND_PROVIDERS.OPENAI,
+        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: {
           base_url: 'https://api.openai.com/v1',
           credential_ref: 'openai-prod',
@@ -69,7 +72,7 @@ describe('AiBackendDetailPage helpers', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-local-1',
       display_name: 'Local llama.cpp',
-      provider: AI_BACKEND_PROVIDERS.LLAMACPP,
+      provider: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
       model: 'llama3.1',
       hosting: 'local',
       backend_kind: AI_BACKEND_FAMILIES.LLAMACPP,
@@ -85,14 +88,14 @@ describe('AiBackendDetailPage helpers', () => {
         weight: 100,
         priority: 0,
         base_url: 'http://127.0.0.1:8080/v1',
-        provider: AI_BACKEND_PROVIDERS.LLAMACPP,
+        provider: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
         model: 'llama3.1',
         credential_ref: null,
         origin: 0,
         deployment_id: '',
       },
       local: {
-        provider_family: AI_BACKEND_PROVIDERS.LLAMACPP,
+        provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
         config: {
           model_url: 'https://models.example.com/llama3.1.gguf',
           model_path: '/models/llama3.1.gguf',
@@ -123,7 +126,7 @@ describe('AiBackendDetailPage helpers', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-qwen-1',
       display_name: 'Remote Qwen Realtime ASR',
-      provider: AI_BACKEND_PROVIDERS.QWEN,
+      provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
       model: 'qwen3-asr-flash-realtime',
       hosting: 'remote',
       backend_kind: AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS,
@@ -139,7 +142,7 @@ describe('AiBackendDetailPage helpers', () => {
         weight: 100,
         priority: 0,
         base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
-        provider: AI_BACKEND_PROVIDERS.QWEN,
+        provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
         model: 'qwen3-asr-flash-realtime',
         credential_ref: 'dashscope-prod',
         origin: 0,

@@ -181,11 +181,19 @@ tool(args_ptr: i32, args_len: i32, out_ptr: i32, out_len_ptr: i32) -> i32
         - 将 `role=tool, tool_call_id=..., content=tool_result` 追加到会话 messages。
      3) 回到步骤 1（继续下一轮 completion）。
 
+### 多轮迭代中的 backend 亲和性
+
+- 只要进入 tool-enabled continuation，在第一次路由完成后，后续轮次就应继续使用同一个 backend。
+- 规范化请求现在用 `routing.pinned_backend` 表达这类续写亲和性，并且它与调用方显式指定的 `routing.backend` 分离。
+- `routing.backend` 继续表示调用方的显式路由意图，优先级最高。
+- `routing.pinned_backend` 由运行时注入，只作用于当前这一次自动 tool-call 循环，不会泄漏到后续独立 turn。
+- router 会先遵循 `routing.backend`，其次才看 `routing.pinned_backend`，两者都没有时才回退到加权随机选择。
+
 ### 终止与限制
 
 为避免无限循环/资源耗尽：
 
-- `max_iterations`：默认 8（可配置）。
+- `max_iterations`：默认值为 32，由运行时回退常量提供（可配置）。
 - `max_tool_output_bytes`：默认 64KiB（可配置）。
 - `max_total_tool_calls`：默认 32（可配置）。用于限制 `AUTO_TOOL_CALL` 触发的 tool 调用总次数（每执行一次 WASM tool 计 1 次）。
 - 超限时返回可重试/不可重试错误，并在会话中写入可诊断信息。
@@ -216,6 +224,7 @@ tool(args_ptr: i32, args_len: i32, out_ptr: i32, out_len_ptr: i32) -> i32
 
 - 对 OpenAI 兼容格式：优先解析 `choices[0].message.tool_calls`，并兼容旧字段 `function_call`。
 - 解析失败：当作无 tool_calls 处理，但会记录 debug 日志。
+- 如果请求本身没有声明任何 tools，但 backend 仍返回 `tool_calls`，则应视为协议违例，并返回 `unexpected_tool_calls`，而不是静默继续一个未完成的 assistant turn。
 
 ## 可观测性
 
@@ -229,12 +238,15 @@ tool(args_ptr: i32, args_len: i32, out_ptr: i32, out_len_ptr: i32) -> i32
 
 ## 配置与开关
 
-- `AUTO_TOOL_CALL` flag：默认关闭，逐步灰度。
+- 底层 `cchat_send(fd, flags)` 的原始 `AUTO_TOOL_CALL` flag：默认关闭，以保持低层接口的显式可控性。
+- 高层 SDK 或产品 helper 可以在请求已注册 tools 时默认补上 `AUTO_TOOL_CALL`，这样 tool-capable 的聊天路径可自动完成，不必要求每个调用方都手动管理 flag。
 - 全局配置：max_iterations / max_total_tool_calls / max_tool_output_bytes / strict_unknown_tool 等。
 
 ## 兼容性与迁移
 
-- 未开启 `AUTO_TOOL_CALL` 时行为不变。
+- 对底层原始 hostcall 而言，未开启 `AUTO_TOOL_CALL` 时行为保持不变。
+- 对高层封装而言，即便采用“有 tools 就自动开启”的默认策略，只要当前请求未注册 tools，普通 chat 路径也应保持不变。
+- 对 console 风格聊天入口，即便没有跑完整 auto tool loop，也应在 turn 没有 assistant 文本时展示明确兜底提示，避免用户只看到空白气泡。
 - 旧 tool schema（仅 function 部分）可以在宿主侧做兼容包装：
   - 若 `fn_json` 顶层无 `type/function`，但包含 `name/parameters`，可包装为 OpenAI tools 结构。
 - IR 扩展会影响 backend adapter 组装 messages 的方式，需要提供向后兼容序列化。

@@ -39,6 +39,13 @@ static int32_t sp_cchat_set_param_string_array2(int32_t fd, const char *key, con
     return sp_cchat_set_param_json(fd, buf, (uint32_t)n);
 }
 
+static int sample_supports_fs_server(const char *json) {
+    if (!json) {
+        return 0;
+    }
+    return strstr(json, "\"server_id\":\"fs\"") != NULL;
+}
+
 int main() {
     // Create chat request context.
     // 创建 chat 会话。
@@ -88,20 +95,29 @@ int main() {
         return 1;
     }
 
+    // Discover MCP servers available to the current task/session before selecting one.
+    // 在选择具体 MCP server 前，先发现当前 task/session 实际可用的 MCP servers。
+    uint32_t servers_len = 0;
+    uint8_t *servers_json = sp_cchat_get_available_mcp_servers_alloc(fd, &servers_len);
+    if (!servers_json) {
+        printf("get available MCP servers failed\n");
+        sp_cchat_close(fd);
+        return 1;
+    }
+    printf("available_mcp_servers=%s\n", (char *)servers_json);
+    if (!sample_supports_fs_server((char *)servers_json)) {
+        printf("required MCP server 'fs' is not available for this task/session\n");
+        free(servers_json);
+        sp_cchat_close(fd);
+        return 1;
+    }
+    free(servers_json);
+
     // Select MCP servers.
     // 选择 MCP server。
     rc = sp_cchat_set_param_string_array1(fd, "mcp.server_ids", "fs");
     if (rc != 0) {
         printf("set mcp.server_ids failed: %d\n", rc);
-        sp_cchat_close(fd);
-        return 1;
-    }
-
-    // Restrict allowed tools.
-    // 限制允许的工具。
-    rc = sp_cchat_set_param_string_array2(fd, "mcp.tool_allowlist", "read_*", "list_*");
-    if (rc != 0) {
-        printf("set mcp.tool_allowlist failed: %d\n", rc);
         sp_cchat_close(fd);
         return 1;
     }

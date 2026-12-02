@@ -74,14 +74,24 @@ In spear-next, the process of runtime creating task instances and obtaining comm
        runtime.start_instance(&instance).await?;
        // Note: semantics are runtime-specific (e.g. ProcessRuntime spawns a process; WasmRuntime may start a worker thread when built with wasmedge)
 
-       // Register instance
+// Register instance
        self.instances.insert(instance_id.clone(), instance.clone());
        task.add_instance(instance.clone())?;
        self.scheduler.add_instance(instance.clone()).await?;
-
-       Ok(instance)
    }
    ```
+
+5. **Lifecycle Event Handshake and Fatal Exit Reporting**
+   - Runtime startup is no longer treated as "successful once the worker thread was spawned".
+   - The runtime must emit instance lifecycle events such as `Starting`, `Ready`, `Stopping`, `Stopped`, and `FatalExit`.
+   - `WasmRuntime::create_instance()` now performs a host ABI precheck before the instance is considered creatable. This fails early for artifacts that import unsupported `spear.*` hostcalls, instead of letting the first worker boot discover the mismatch.
+   - For `WasmRuntime`, `start_instance()` now waits for a startup handshake from the worker. If module instantiation fails, the error returns synchronously instead of surfacing later as an opaque channel failure.
+   - After an instance is already running, a worker panic or fatal runtime error is reported through `InstanceLifecycleEvent::FatalExit`, which allows `TaskExecutionManager` to:
+     - mark the instance as failed,
+     - synthesize a failed async execution completion when needed,
+     - drain and unregister the instance,
+     - unblock tasks that would otherwise remain stuck in `deleting`.
+   - If `start_instance()` still fails after `create_instance()` has already allocated runtime-local resources, `TaskExecutionManager` now runs best-effort `stop_instance()` and `cleanup_instance()` before returning the startup error, which prevents half-started instances from lingering outside manager state.
 
 ### Phase 3: Runtime Instance Creation
 

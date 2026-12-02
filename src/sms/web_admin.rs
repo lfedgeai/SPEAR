@@ -32,7 +32,10 @@ use crate::sms::gateway::GatewayState;
 use crate::sms::node_api::{
     admin_node_detail_response, node_to_admin_list_item, AdminNodeListResponse,
 };
-use crate::sms::query_support::{collect_task_instances_bounded, instance_is_active_and_fresh};
+use crate::sms::query_support::{
+    collect_existing_task_instances_bounded, instance_is_active_and_fresh,
+    list_task_instances_page_if_task_exists,
+};
 use crate::sms::runtime_api::{
     execution_summary_to_row, execution_to_detail, execution_to_history_row, instance_to_detail,
     task_instance_row, AdminExecutionDetailEnvelope, AdminExecutionHistoryListResponse,
@@ -69,8 +72,8 @@ pub(crate) use ai_backend_admin::{
 };
 pub(crate) use credential_mcp_admin::{
     delete_credential_admin, delete_mcp_server, get_mcp_server, list_credentials_admin,
-    list_mcp_servers, upsert_credential_admin, upsert_mcp_server, McpServerUpsertBody,
-    UpsertCredentialBody,
+    list_mcp_servers, preview_mcp_server, upsert_credential_admin, upsert_mcp_server,
+    McpServerPreviewBody, McpServerUpsertBody, UpsertCredentialBody,
 };
 pub(crate) use task_admin::{
     create_task, delete_task_admin, get_task_detail, list_tasks, CreateTaskBody, DeleteTaskBody,
@@ -254,12 +257,14 @@ async fn list_ready_node_uuids_for_task(
     state: &GatewayState,
     task_id: &str,
 ) -> Result<Vec<String>, String> {
+    let mut task_client = state.task_client.clone();
     let mut idx_client = state.execution_index_client.clone();
     let mut counts = std::collections::HashMap::<String, usize>::new();
     let now_ms = chrono::Utc::now().timestamp_millis();
-    for inst in collect_task_instances_bounded(&mut idx_client, task_id, 100)
-        .await
-        .map_err(|e| format!("execution_index error: {e}"))?
+    for inst in
+        collect_existing_task_instances_bounded(&mut task_client, &mut idx_client, task_id, 100)
+            .await
+            .map_err(|e| format!("execution_index error: {e}"))?
     {
         if !instance_is_active_and_fresh(&state.config, inst.status, inst.last_seen_ms, now_ms) {
             continue;
@@ -668,22 +673,23 @@ async fn list_task_instances_admin(
     Path(task_id): Path<String>,
     Query(q): Query<PageTokenQuery>,
 ) -> Json<AdminTaskInstanceListResponse> {
-    use crate::proto::sms::{GetInstanceRequest, ListTaskInstancesRequest};
+    use crate::proto::sms::GetInstanceRequest;
+    let mut task_client = state.task_client.clone();
     let mut client = state.execution_index_client.clone();
     let limit = q.limit.unwrap_or(50).max(1);
     let page_token = q.page_token.unwrap_or_default();
-    let resp = client
-        .list_task_instances(tonic::Request::new(ListTaskInstancesRequest {
-            task_id,
-            limit,
-            page_token,
-        }))
-        .await;
-    match resp {
-        Ok(r) => {
-            let inner = r.into_inner();
-            let mut instances = Vec::with_capacity(inner.instances.len());
-            for i in inner.instances {
+    match list_task_instances_page_if_task_exists(
+        &mut task_client,
+        &mut client,
+        &task_id,
+        limit,
+        &page_token,
+    )
+    .await
+    {
+        Ok((rows, next_page_token)) => {
+            let mut instances = Vec::with_capacity(rows.len());
+            for i in rows {
                 let detail = client
                     .get_instance(tonic::Request::new(GetInstanceRequest {
                         instance_id: i.instance_id.clone(),
@@ -697,7 +703,7 @@ async fn list_task_instances_admin(
             Json(AdminTaskInstanceListResponse {
                 success: true,
                 instances,
-                next_page_token: inner.next_page_token,
+                next_page_token,
                 message: None,
             })
         }

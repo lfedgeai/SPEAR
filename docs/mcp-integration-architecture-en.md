@@ -16,13 +16,12 @@ Note: there is no separate `mcp_*` hostcall surface in the current implementatio
 - Make MCP tools available to Chat Completion tool-calling without requiring agent-side MCP awareness.
 - Ensure safety by default (deny-by-default, allowlists, namespacing, budgets, auditability).
 - Support stdio-based MCP servers (local subprocess) end-to-end.
-  - The registry schema also allows `streamable_http`, but Spearlet-side execution currently supports stdio only.
+- Support `streamable_http` MCP servers over both `http://` and `https://` end-to-end.
 
 ## Non-goals
 
 - Implementing a full MCP gateway for third-party clients outside Spear.
 - Implementing a dedicated `mcp_open/list_tools/call_tool/close` hostcall API (future work).
-- Executing Streamable HTTP MCP servers in Spearlet (future work).
 - Allowing arbitrary, user-provided subprocess spawning without registry policy controls.
 
 ## Current Spear foundations to reuse
@@ -41,24 +40,30 @@ References:
 - **Spear MCP Registry**: Spear-managed list of allowed MCP servers and policies.
 - **Tool injection**: converting MCP tools into OpenAI-compatible `tools` entries used by Chat Completions.
 - **Namespaced tool name**: a stable tool name exposed to the model.
-  - Injected form (current): `mcp__<base64(server_id)>__<base64(tool_name)>`
-  - Accepted for routing (compat): `mcp.<server_id>.<tool_name>`
+  - Injected form (current): `mcp_<server_slug>_<tool_slug>_<hash>`
+  - Runtime resolution: a request-local catalog maps the injected alias back to `(server_id, tool_name)`
+  - Accepted for routing (compat): `mcp__<base64(server_id)>__<base64(tool_name)>` and `mcp.<server_id>.<tool_name>`
 
 ## High-level architecture
 
 ### Components
 
 1. **MCP Registry (SMS, control plane)**
-   - SMS keeps an in-memory registry of MCP server records.
-   - SMS can bootstrap records from a directory of `*.toml`/`*.json` config files.
+   - SMS keeps an in-memory registry snapshot of MCP server records and persists the source of truth in the admin KV store.
+   - SMS can bootstrap records from a directory of `*.toml`/`*.json` config files and write them into the same persisted registry.
    - Spearlet fetches registry records from SMS via gRPC and keeps a local snapshot.
 
 2. **Registry sync (Spearlet, data plane)**
    - Spearlet runs a watch+poll sync loop to keep the registry snapshot fresh.
 
-3. **Stdio MCP client (Spearlet, data plane)**
-   - For each `tools/list` and `tools/call`, Spearlet spawns the configured MCP server subprocess via stdio and speaks MCP using `rmcp`.
-   - Current limitation: stdio only (even though the registry schema includes `streamable_http`).
+3. **Transport adapters (Spearlet, data plane)**
+   - Spearlet resolves an MCP record into a transport-specific adapter before executing `tools/list` or `tools/call`.
+   - `stdio` keeps the current subprocess-per-call behavior via `rmcp`.
+   - `streamable_http` uses a dedicated HTTP adapter that resolves headers, expands `auth_ref`, and performs the MCP JSON-RPC handshake explicitly (`initialize` -> `notifications/initialized` -> method call).
+4. **Web Admin preview path**
+   - Web Admin can now run a non-persistent MCP preview request before saving.
+   - The preview endpoint builds an in-memory `McpServerRecord`, loads credential materials from SMS, and reuses the same transport compilation path as runtime `tools/list`.
+   - This means preview validates the real remote HTTP behavior, including custom headers and bearer auth resolved from `auth_ref`.
 
 4. **Chat Completion injection + execution (Spearlet, per chat session)**
    - The `cchat` host API injects MCP tools (via `tools/list`) and executes MCP tool calls (via `tools/call`) inside the existing auto tool-call loop.
@@ -69,7 +74,7 @@ References:
 
 ## MCP Server Registry
 
-SMS is the authoritative registry owner. Spearlet should not persist registry state beyond caching.
+SMS is the authoritative registry owner. Spearlet should not persist registry state beyond caching, while SMS persists MCP registry records in the admin KV store.
 
 ### Registry record
 
@@ -87,13 +92,18 @@ Recommended fields (minimal set for production governance):
   - `url` (string)
   - `headers` (map<string,string> or references)
   - `auth_ref` (reference to Spear secret store)
-- `tool_namespace` (string, default `mcp.<server_id>`)
-- `allowed_tools` (patterns, default deny-all)
-- `approval_policy` (per tool or per server: `never` | `always` | `policy`) 
 - `budgets`:
   - `tool_timeout_ms`
   - `max_concurrency`
   - `max_tool_output_bytes`
+
+Current fallback values are centralized in `src/spearlet/mcp/budgets.rs`:
+
+- default `tool_timeout_ms`: `8000`
+- min `tool_timeout_ms`: `100`
+- max `tool_timeout_ms`: `120000`
+- default `max_tool_output_bytes`: `65536`
+- max `max_tool_output_bytes`: `10485760`
 
 ### Registry operations
 
@@ -110,12 +120,29 @@ Data-plane access patterns:
 
 ## Tool naming and collision avoidance
 
-Best practice is to avoid flat namespaces. Spear should expose MCP tools to the model using a deterministic namespace.
+Best practice is to avoid flat namespaces, but provider-facing identifiers must also respect upstream limits such as `function.name <= 64`.
 
-- External tool name presented to the model (injected): `mcp__<base64(server_id)>__<base64(tool_name)>`
-- Internal routing: decode to `(server_id, tool_name)`; routing also accepts `mcp.<server_id>.<tool_name>` for compatibility.
+- External tool name presented to the model (injected): `mcp_<server_slug>_<tool_slug>_<hash>`
+- Internal routing: resolve that alias through a request-local catalog to `(server_id, tool_name)`
+- Compatibility routing still accepts `mcp__<base64(server_id)>__<base64(tool_name)>` and `mcp.<server_id>.<tool_name>`
 
-This makes audit logs and policy enforcement straightforward and avoids tool name conflicts across servers.
+This keeps audit logs and policy enforcement straightforward, avoids tool name conflicts across servers, and stays compatible with strict providers.
+
+## Stateful MCP Sessions
+
+Some MCP servers are effectively stateful even when individual tools look independent. Typical examples expose a sequence like:
+
+- `connect_*`
+- `set_active_connection`
+- `list_*`
+
+For these servers, Spear reuses one request-scoped transport session per `server_id` across the current chat/tool loop:
+
+- `tools/list` and later `tools/call` share the same MCP transport session
+- state survives across consecutive MCP calls within the same request
+- the session is closed when the host call finishes, so state does not leak across unrelated requests
+
+This behavior is implemented in the request-scoped MCP client facade and is transport-aware rather than hard-coded in `cchat`.
 
 ## Tool injection into Chat Completion
 
@@ -127,7 +154,6 @@ Recommended policy:
 - Enable via chat session params (existing `cchat_ctl_set_param` path):
   - `mcp.enabled`: boolean
   - `mcp.server_ids`: string[]
-  - Optional: `mcp.tool_allowlist`: string[] patterns (further restrict for this session)
 
 Current implementation note:
 
@@ -136,26 +162,24 @@ Current implementation note:
 
 This keeps the WASM API surface stable and makes MCP enablement explicit.
 
-### Letting users choose MCP tools (best practices)
+### Letting users choose MCP integrations (best practices)
 
-In industry deployments, “user selects which MCP tools can be called” is typically implemented as layered allowlisting and scoping, instead of exposing a large, flat tool set to the model.
+In industry deployments, “user selects which MCP capabilities are available” is typically implemented by narrowing enabled MCP servers, instead of exposing a large, flat tool set to the model.
 
 - Layer 1 (platform/admin): only allow vetted MCP servers in the registry; default deny.
-- Layer 2 (tenant/user): users enable integrations (servers) and optionally a read-only subset.
-- Layer 3 (session/request): narrow down the enabled server_ids and tool patterns for a specific run.
+- Layer 2 (task/tenant): task policy defines which integrations (servers) are allowed and which are enabled by default.
+- Layer 3 (session/request): narrow down the enabled server_ids for a specific run.
 
 Recommended session params (set via existing `cchat_ctl_set_param`):
 
 - `mcp.enabled`: boolean
 - `mcp.server_ids`: string[] (required to enable any MCP tools)
-- `mcp.tool_allowlist`: string[] patterns (optional)
-- `mcp.tool_denylist`: string[] patterns (optional)
 
 Recommended tool calling policy (passed to the upstream model as request params):
 
 - `tool_choice = "none"`: user explicitly disables tool calling for this request.
-- `tool_choice = "auto"`: default; model may choose among the already-filtered tools.
-- `tool_choice = {"type":"function","function":{"name":"mcp__...__..."}}`: user selected a specific tool; force the model to use it (the exact name must match an injected tool).
+- `tool_choice = "auto"`: default; model may choose among the tools exposed by the currently enabled servers.
+- `tool_choice = {"type":"function","function":{"name":"mcp_<server_slug>_<tool_slug>_<hash>"}}`: user selected a specific tool; force the model to use it (the exact name must match an injected tool for that request).
 
 Product UX guideline:
 
@@ -168,10 +192,7 @@ When building the Chat Completions request, Spear constructs:
 
 - `tools = wasm_tools + mcp_tools`
   - wasm_tools: already registered via `cchat_write_fn`
-  - mcp_tools: fetched from MCP servers via `tools/list` and filtered by:
-    - registry `allowed_tools`
-    - per-session allowlist overrides
-    - global governance policies
+  - mcp_tools: fetched from MCP servers via `tools/list` for the selected MCP servers
 
 Notes (current code):
 
@@ -185,7 +206,7 @@ Spear reuses the existing auto tool-call loop:
 2. If the model returns `tool_calls`:
    - For each call:
      - If name matches a WASM tool, invoke WASM function by `fn_offset`.
-     - If name matches `mcp__...__...` (or the compat `mcp.<server_id>.<tool_name>`), call MCP `tools/call`.
+    - If name matches one injected MCP alias (or a legacy compat form), resolve `(server_id, tool_name)` and call MCP `tools/call`.
    - Append each tool result as `role=tool` with the correct `tool_call_id`.
 3. Repeat until no more tool calls or budgets are exceeded.
 
@@ -205,10 +226,9 @@ This section describes potential future work. The current implementation does no
 Recommended best practices:
 
 - **Deny-by-default**: no MCP server enabled unless explicitly configured.
-- **Allowlist tools**: registry-level `allowed_tools` patterns; optionally restrict further per session.
+- **Scope by task and session**: enable only the MCP servers required for the current task and narrow further per session when needed.
 - **Namespacing**: avoid collisions and make audits unambiguous.
 - **Credential indirection**: store secrets in Spear secret store and reference them by `auth_ref`.
-- **Approval hooks**: for sensitive tools, require approval by policy (human or programmatic).
 - **Network controls**: restrict egress for Streamable HTTP servers.
 - **stdio hygiene**: ensure MCP stdio protocol stream is not polluted by logs; send logs to stderr.
 
@@ -255,18 +275,20 @@ Current code map:
   - Web Admin MCP endpoints: [`src/sms/web_admin.rs`](../src/sms/web_admin.rs)
 - Spearlet
   - Registry sync (watch + periodic refresh): [`src/spearlet/mcp/registry_sync.rs`](../src/spearlet/mcp/registry_sync.rs)
-  - Stdio MCP client wrapper (rmcp): [`src/spearlet/mcp/client.rs`](../src/spearlet/mcp/client.rs)
-  - Tool naming + allow/deny policy + routing helpers: [`src/spearlet/mcp/policy.rs`](../src/spearlet/mcp/policy.rs)
+  - MCP client facade + transport dispatcher: [`src/spearlet/mcp/client/mod.rs`](../src/spearlet/mcp/client/mod.rs)
+  - Stdio transport adapter: [`src/spearlet/mcp/client/stdio.rs`](../src/spearlet/mcp/client/stdio.rs)
+  - Streamable HTTP transport adapter: [`src/spearlet/mcp/client/streamable_http.rs`](../src/spearlet/mcp/client/streamable_http.rs)
+  - Tool naming + routing helpers: [`src/spearlet/mcp/policy.rs`](../src/spearlet/mcp/policy.rs)
   - Task-level subset policy parsing: [`src/spearlet/mcp/task_subset.rs`](../src/spearlet/mcp/task_subset.rs)
   - Tool injection + execution in cchat: [`src/spearlet/execution/host_api/cchat.rs`](../src/spearlet/execution/host_api/cchat.rs)
 
 ### Configuration and registry persistence
 
-#### 1) SMS config (registry file)
+#### 1) SMS persisted registry + bootstrap files
 
 Because SMS is the authoritative registry owner, the recommended workflow is to load MCP server registrations into SMS.
 
-SMS can be configured to load a registry file at startup and upsert entries into the registry.
+SMS persists MCP registry records in the admin KV store. It can also load bootstrap files at startup and upsert those entries into the same persisted registry.
 
 #### 1.1) Loading MCP server configs from a configurable directory (recommended)
 
@@ -275,7 +297,9 @@ If you want “MCP configs live under a directory and SMS discovers all supporte
 Suggested behavior:
 
 - SMS exposes a directory path (or CLI flag).
-- On startup, SMS scans the directory, parses each config file into a server record, and upserts into the registry keyed by `server_id`.
+- On startup, SMS first restores persisted MCP server records from the admin KV store.
+- SMS then scans the directory, parses each config file into a server record, and upserts into the registry keyed by `server_id`.
+- Those bootstrap upserts also write back into the persisted registry, so directory-managed and Web Admin-managed changes converge on the same source of truth.
 - Optional reload: SIGHUP, periodic polling, or a Web Admin/CLI-triggered rescan.
 - Spearlet never loads registry state from disk; it only fetches from SMS.
 
@@ -301,8 +325,6 @@ Example (TOML, single server per file):
 server_id = "fs"
 display_name = "Filesystem"
 transport = "stdio"
-tool_namespace = ""
-allowed_tools = ["read_*", "search_*"]
 
 [stdio]
 command = "npx"
@@ -355,7 +377,7 @@ Spearlet should fetch registry data from SMS with a revision-aware API.
 {
   "revision": 123,
   "servers": [
-    {"server_id":"fs","transport":"stdio","allowed_tools":["read_*"]}
+    {"server_id":"fs","transport":"stdio"}
   ]
 }
 ```
@@ -415,9 +437,9 @@ For Rust, the recommended approach is to use the official Rust MCP SDK when it s
 - Preferred: `rmcp` from the official MCP Rust SDK: https://github.com/modelcontextprotocol/rust-sdk
   - Pros: protocol types, stdio child-process transport, capability negotiation, fewer bespoke bugs.
   - Cons: extra dependency surface; may still require custom glue for Streamable HTTP depending on the transport support level.
-- Alternative: implement a minimal, Spear-only MCP client using existing deps (`tokio`, `serde_json`, `reqwest`) if:
-  - You only need `tools/list` and `tools/call` for a constrained subset.
-  - You want strict control over IO, logging, and resource limits.
+- Current Spear split:
+  - `stdio` still uses `rmcp`, which is a good fit for subprocess-backed MCP servers.
+  - `streamable_http` now uses a focused Spear-side HTTP JSON-RPC client for `tools/list` and `tools/call`, because it gives tighter control over auth/header handling, handshake staging, and error reporting for hosted MCP endpoints.
 
 If `rmcp` is adopted, document the pinned version/features in `Cargo.toml` and keep all MCP-specific logic behind the `src/spearlet/mcp/` boundary.
 
@@ -427,14 +449,13 @@ If `rmcp` is adopted, document the pinned version/features in `Cargo.toml` and k
 - SMS service implementation: [service.rs](../src/sms/service.rs)
 - Spearlet registry sync (watch+poll cache): [registry_sync.rs](../src/spearlet/mcp/registry_sync.rs)
 - Chat Completion MCP tool injection and execution: [cchat.rs](../src/spearlet/execution/host_api/cchat.rs)
-- MCP client wrapper (stdio only): [client.rs](../src/spearlet/mcp/client.rs)
+- MCP client facade and transport dispatcher: [client/mod.rs](../src/spearlet/mcp/client/mod.rs)
+- Stdio and streamable HTTP transport adapters: [stdio.rs](../src/spearlet/mcp/client/stdio.rs) and [streamable_http.rs](../src/spearlet/mcp/client/streamable_http.rs)
 
 Runtime params (per chat session):
 
 - `mcp.enabled`: bool
 - `mcp.server_ids`: string[]
-- `mcp.tool_allowlist`: string[] patterns
-- `mcp.tool_denylist`: string[] patterns
 
 #### 2.1) Web Admin: registry management tab
 
@@ -443,10 +464,10 @@ To support operational workflows and self-service onboarding, add a dedicated ta
 Recommended UI capabilities:
 
 - List: server_id, transport, status (Connected/Degraded/Down), last error, tool count, updated_at
-- Create/Edit: form for stdio/http config, allowed_tools, budgets, approval policy
+- Create/Edit: form for stdio/http config and budgets
 - Delete: confirmation required
 - Connection test (optional): trigger a `tools/list` and show a short summary
-- Tool preview (optional): show the post-filter tool list (including namespaced names)
+- Tool preview (optional): show the current tool list returned by the server (including namespaced names)
 - Import from file (optional): upload a registry file, validate, then upsert
 
 Current backend endpoints under the existing `/admin/api` prefix (implemented in `sms` Web Admin gateway):
@@ -539,9 +560,6 @@ impl McpRegistryCache {
 
 - `McpServerRecord`
   - `server_id`, `transport`, `stdio/http` config
-  - `tool_namespace` (default `mcp.<server_id>`)
-  - `allowed_tools` patterns
-  - `approval_policy`
   - `budgets`
 
 #### Client & Tool
@@ -587,11 +605,11 @@ Set via existing `cchat_ctl_set_param`:
 
 - `mcp.enabled`: bool
 - `mcp.server_ids`: string[]
-- `mcp.task_tool_allowlist`: string[] patterns (task-level; injected by host; read-only to guest)
-- `mcp.task_tool_denylist`: string[] patterns (task-level; injected by host; read-only to guest)
-- `mcp.tool_allowlist`: string[] patterns
-- `mcp.tool_denylist`: string[] patterns
 - `tool_choice`: `none | auto | {"type":"function",...}` (passed upstream)
+
+Read via the cchat discovery control path:
+
+- `cchat_ctl(GET_AVAILABLE_MCP_SERVERS)`: returns the MCP servers currently usable by this task/session after registry sync and task-policy filtering
 
 #### Injection algorithm
 
@@ -601,17 +619,17 @@ Input: `session_params + registry_records + cached_tools`.
 2. For each server_id:
    - load registry record
    - list_tools (via cache)
-   - map tool name to injected OpenAI tool name `mcp__<base64(server_id)>__<base64(tool_name)>`
-   - filter by registry allowlist + session allow/deny
-3. Append MCP tools to the `tools` array (merge with WASM tools).
+   - build a short provider-facing alias such as `mcp_<server_slug>_<tool_slug>_<hash>`
+   - store a request-local alias catalog for later execution routing
+3. Append the MCP tools to the `tools` array (merge with WASM tools).
 
 #### Routing and execution
 
 Extend the existing auto tool-call loop with a unified dispatcher:
 
 - if tool name matches a WASM tool: call by `fn_offset`
-- if tool name matches `mcp__...__...` (or compat `mcp.<server_id>.<tool_name>`):
-  - parse `server_id/tool_name`
+- if tool name matches an injected MCP alias (or compat `mcp__...__...` / `mcp.<server_id>.<tool_name>`):
+  - resolve `server_id/tool_name`
   - parse `arguments` into a JSON object (return structured error on failure)
   - call MCP `tools/call`
 
@@ -682,9 +700,9 @@ Audit logs should include `request_id/session_id/server_id/tool_name/status` wit
 ### Minimal test plan
 
 - Unit tests
-  - route parsing for `mcp__...__...` (and compat `mcp.<server_id>.<tool_name>`)
-  - allow/deny pattern matching
-  - injection filtering
+  - route parsing for injected MCP aliases, plus legacy compat forms `mcp__...__...` and `mcp.<server_id>.<tool_name>`
+  - session-enabled server validation
+  - tool alias generation and request-local catalog resolution during injection
 - Integration tests (tokio)
   - stdio: spawn a fake MCP server subprocess for `tools/list` and `tools/call`
   - Streamable HTTP: add a local mock when/if the transport is implemented

@@ -27,6 +27,7 @@ const SPEAR_LOG_MAX_BYTES: i32 = 16 * 1024;
 
 const CTL_SET_PARAM: i32 = 1;
 const CTL_GET_METRICS: i32 = 2;
+const CTL_GET_AVAILABLE_MCP_SERVERS: i32 = 3;
 
 fn abort_on_termination_request(host_data: &DefaultHostApi) -> Result<(), CoreError> {
     if let Some(s) = host_data.read_wasm_termination_request() {
@@ -52,11 +53,6 @@ fn abort_on_termination_request(host_data: &DefaultHostApi) -> Result<(), CoreEr
                 None,
             ) => "Destroy instance".to_string(),
         };
-        crate::spearlet::debug_reporter::report_termination(
-            "wasm_hostcalls.rs:guard_termination",
-            &s,
-            format!("[DEBUG] termination observed: {}", msg),
-        );
         host_data.wasm_log_write("warn", &msg);
         return Err(CoreError::Common(
             wasmedge_sdk::error::CoreCommonError::UserDefError,
@@ -343,6 +339,14 @@ pub fn cchat_ctl(
         }
         CTL_GET_METRICS => {
             let payload = match host_data.cchat_ctl_get_metrics(fd) {
+                Ok(b) => b,
+                Err(e) => return Ok(vec![WasmValue::from_i32(e)]),
+            };
+            let wrote = mem_write_with_len(instance, arg_ptr, arg_len_ptr, &payload);
+            Ok(vec![WasmValue::from_i32(wrote)])
+        }
+        CTL_GET_AVAILABLE_MCP_SERVERS => {
+            let payload = match host_data.cchat_ctl_get_available_mcp_servers(fd) {
                 Ok(b) => b,
                 Err(e) => return Ok(vec![WasmValue::from_i32(e)]),
             };

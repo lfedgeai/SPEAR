@@ -53,6 +53,8 @@ WASM-Rust samples are built with `cargo build --release --target wasm32-wasip1` 
 
 ## Rust samples (Rust guest SDK compiled to WASM)
 
+- `wasm-rust/user_stream_chat_completion`: Rust-first interactive text chat sample with epoll-driven user-stream handling and `/model` plus `/exit` commands
+  - Output: `./build/rust/user_stream_chat_completion.wasm`
 - `wasm-rust/user_stream_live_caption`: Rust-first live-caption sample with an epoll-driven event loop and modular `app` / `protocol` / `rtasr_session` / `stream` components
   - Output: `./build/rust/user_stream_live_caption.wasm`
 - `wasm-rust/user_stream_voice_chat`: Rust-first voice-chat sample with epoll-driven user-stream handling and downstream Chat Completion orchestration
@@ -70,9 +72,10 @@ WASM-Rust samples are built with `cargo build --release --target wasm32-wasip1` 
 
 This sample demonstrates:
 
-1) enabling MCP via `cchat_ctl_set_param` session params (`mcp.enabled=true`, `mcp.server_ids=["fs"]`, etc.)
-2) runtime MCP tool injection into `tools`
-3) using `AUTO_TOOL_CALL` so the runtime executes MCP tool calls automatically
+1) discovering which MCP servers are currently available to the task/session via `cchat_ctl(GET_AVAILABLE_MCP_SERVERS)`
+2) enabling MCP via `cchat_ctl_set_param` session params (`mcp.enabled=true`, `mcp.server_ids=["fs"]`, etc.)
+3) runtime MCP tool injection into `tools`
+4) using `AUTO_TOOL_CALL` so the runtime executes MCP tool calls automatically
 
 ### Prerequisites
 

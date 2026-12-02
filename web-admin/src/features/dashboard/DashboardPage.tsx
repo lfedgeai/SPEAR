@@ -71,17 +71,6 @@ export default function DashboardPage() {
           icon={<Package className="h-5 w-5" />}
         />
       </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Widgets</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="rounded-[var(--radius)] border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--background))] p-6 text-sm text-[hsl(var(--muted-foreground))]">
-            Dashboard is widget-based. Add/remove widgets without changing layout.
-          </div>
-        </CardContent>
-      </Card>
     </div>
   )
 }

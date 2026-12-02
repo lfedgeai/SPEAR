@@ -38,21 +38,27 @@ export type DeleteCredentialResponse = {
   deleted?: boolean
 }
 
+const JSON_REQUEST_HEADERS = {
+  'content-type': 'application/json',
+} as const
+
+const CREDENTIALS_API_BASE = '/admin/api/credentials'
+
 export function listCredentials() {
-  return fetchJson<ListCredentialsResponse>('/admin/api/ai/credentials')
+  return fetchJson<ListCredentialsResponse>(CREDENTIALS_API_BASE)
 }
 
 export function upsertCredential(body: UpsertCredentialBody) {
-  return fetchJson<UpsertCredentialResponse>('/admin/api/ai/credentials', {
+  return fetchJson<UpsertCredentialResponse>(CREDENTIALS_API_BASE, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: JSON_REQUEST_HEADERS,
     body: JSON.stringify(body),
   })
 }
 
 export function deleteCredential(name: string) {
   return fetchJson<DeleteCredentialResponse>(
-    `/admin/api/ai/credentials/${encodeURIComponent(name)}`,
+    `${CREDENTIALS_API_BASE}/${encodeURIComponent(name)}`,
     { method: 'DELETE' },
   )
 }

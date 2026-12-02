@@ -1,5 +1,6 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::sms::services::error::SmsError;
 use tonic::Status;
 
 use crate::proto::sms::{McpRegistryEvent, McpServerRecord, McpTransport};
@@ -12,9 +13,6 @@ fn normalize_mcp_record(mut record: McpServerRecord) -> Result<(String, McpServe
         return Err(Status::invalid_argument("server_id is required"));
     }
     let server_id = record.server_id.clone();
-    if record.tool_namespace.is_empty() {
-        record.tool_namespace = format!("mcp.{}", record.server_id);
-    }
 
     match record.transport {
         x if x == McpTransport::Stdio as i32 => {
@@ -56,6 +54,13 @@ pub async fn upsert_mcp_record(
 ) -> Result<u64, Status> {
     let (server_id, record) = normalize_mcp_record(record)?;
 
+    if let Some(repository) = state.repository.as_ref() {
+        repository
+            .upsert_server(record.clone())
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+    }
+
     {
         let mut records = state.records.write().await;
         records.insert(server_id.clone(), record);
@@ -78,6 +83,16 @@ pub async fn upsert_mcp_record(
 pub async fn delete_mcp_record(state: &McpRegistryState, server_id: String) -> Result<u64, Status> {
     if server_id.is_empty() {
         return Err(Status::invalid_argument("server_id is required"));
+    }
+
+    if let Some(repository) = state.repository.as_ref() {
+        let deleted = repository
+            .delete_server(&server_id)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
+        if !deleted {
+            return Err(Status::not_found("server not found"));
+        }
     }
 
     let existed = {
@@ -106,4 +121,83 @@ pub async fn list_mcp_records(state: &McpRegistryState) -> (u64, Vec<McpServerRe
     let records = state.records.read().await;
     let servers = records.values().cloned().collect::<Vec<_>>();
     (revision, servers)
+}
+
+/// Restore persisted MCP records into the in-memory registry without emitting synthetic watch
+/// events. Startup hydration should rebuild the current snapshot first, then let later mutations
+/// produce real watch revisions.
+/// 将已持久化的 MCP 记录恢复到内存 registry 中，并避免产生伪造的 watch 事件。启动恢复应先重建
+/// 当前快照，后续真实变更再继续产生正常的 watch revision。
+pub async fn restore_persisted_mcp_records(state: &McpRegistryState) -> Result<usize, SmsError> {
+    let Some(repository) = state.repository.as_ref() else {
+        return Ok(0);
+    };
+
+    let records = repository.list_servers().await?;
+    let count = records.len();
+    state.replace_records(records).await;
+    Ok(count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::sms::McpHttpConfig;
+    use crate::sms::registry::repository_kv::KvMcpRegistryRepository;
+    use crate::storage::MemoryKvStore;
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    fn test_record(server_id: &str) -> McpServerRecord {
+        McpServerRecord {
+            server_id: server_id.to_string(),
+            display_name: "Test".to_string(),
+            transport: McpTransport::StreamableHttp as i32,
+            stdio: None,
+            http: Some(McpHttpConfig {
+                url: "https://example.invalid/mcp".to_string(),
+                headers: HashMap::new(),
+                auth_ref: String::new(),
+            }),
+            budgets: None,
+            updated_at_ms: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn test_upsert_mcp_record_persists_to_repository() {
+        let repository = Arc::new(KvMcpRegistryRepository::new(Arc::new(MemoryKvStore::new())));
+        let state = McpRegistryState::new(Some(repository.clone()), 16, 16);
+
+        upsert_mcp_record(&state, test_record("edgedebugger"))
+            .await
+            .unwrap();
+
+        let stored = repository.list_servers().await.unwrap();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].server_id, "edgedebugger");
+        assert!(stored[0].updated_at_ms > 0);
+    }
+
+    #[tokio::test]
+    async fn test_restore_persisted_mcp_records_rehydrates_registry_snapshot() {
+        let repository = Arc::new(KvMcpRegistryRepository::new(Arc::new(MemoryKvStore::new())));
+        repository
+            .upsert_server(McpServerRecord {
+                updated_at_ms: 42,
+                ..test_record("edgedebugger")
+            })
+            .await
+            .unwrap();
+        let state = McpRegistryState::new(Some(repository), 16, 16);
+
+        let restored = restore_persisted_mcp_records(&state).await.unwrap();
+        let (_, records) = list_mcp_records(&state).await;
+
+        assert_eq!(restored, 1);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].server_id, "edgedebugger");
+        assert_eq!(records[0].updated_at_ms, 42);
+        assert_eq!(state.current_revision(), 0);
+    }
 }

@@ -294,11 +294,11 @@ These are runtime synchronization APIs for spearlet. They may fail with `FailedP
 
 Recommended UX:
 
-- A dedicated credentials section in the AI backend admin area
+- A dedicated credentials section in the shared Web Admin control-plane area
 
 Current implementation status:
 
-- A dedicated Web Admin route now exists at `/ai-backends/credentials`
+- A dedicated Web Admin route now exists at `/credentials` (with `/ai-backends/credentials` retained as a compatibility entry)
 - The Remote AI Models page now links to that shared credentials page instead of embedding only a minimal inline form
 
 ### 6.2 Page capabilities

@@ -35,24 +35,71 @@ This document explains how to use the current `spear-next` Web Admin, covering n
 
 ## Task Creation (Tasks → Create Task)
 
+- Creation now starts from a task template picker.
+- The picker currently offers:
+  - `Binary`
+  - `Script`
+  - `Container`
+  - `WASM`
+  - `Process`
+  - `Custom` in the `Advanced` group
+- The template picker uses a scrollable list, so additional templates can be shown without overflowing the viewport.
 - The dialog is grouped into:
-  - `Task Basics`
-  - `MCP tools`
-  - `Routing`
+  - `Basics`
   - `Executable`
+  - `MCP tools`
+  - `Advanced`
+- The default path now keeps task creation minimal:
+  - `Name` and `Description` stay in `Basics`
+  - routing and scheduling start from defaults
+  - `Endpoint` is auto-generated from `Name`
+- `Advanced` contains the control-plane and runtime overrides:
+  - `Endpoint`
+  - `Version`
+  - `Priority`
+  - `Desired Replicas`
+  - `Scheduling Strategy`
+  - `Capabilities`
+  - executable runtime options such as `Checksum`, `Args`, and `Env`
+- The `Custom` template opens with `Advanced` expanded by default because it is intended for expert-oriented manual task assembly.
 - Long dialogs use a sticky header, scrollable body, and fixed footer actions.
 - Executable type: `No Executable | Binary | Script | Container | WASM | Process`
 - Executable Source supports `object | s3 | minio | https`
 - Choose object:
   - click `Choose Object` to open the object picker
   - click `Use` to insert the selected object key into the form
+  - the object result list stays inside a scrollable panel so large catalogs remain browseable in the dialog
 - During submit, the task now stores a structured `reference`; object sources use `{ "kind": "object", "object_key": "<key>" }`
 - Parameters: `Capabilities` (comma), `Args` (comma), `Env` (`key=value` per line)
  - MCP tools (optional):
    - Enable MCP tools and pick per-task servers from the MCP registry
-   - “Default” servers map to `Task.config["mcp.default_server_ids"]`
+  - “Enabled by Default” servers map to `Task.config["mcp.default_enabled_server_ids"]`
    - “Allowed” servers map to `Task.config["mcp.allowed_server_ids"]` (upper bound)
-   - Tool filters map to `Task.config["mcp.tool_allowlist"]` / `["mcp.tool_denylist"]`
+
+## MCP Servers
+
+- The `MCP` page now uses one transport-aware editor for both local and remote servers.
+- `Transport` offers:
+  - `Local Command` for stdio-backed subprocess servers
+  - `Remote HTTP` for `streamable_http` servers over HTTP or HTTPS
+- `Local Command` asks for:
+  - `command`
+  - `args`
+  - `cwd`
+  - `env`
+- `Remote HTTP` asks for:
+  - `HTTP Endpoint`
+  - optional `Headers`
+  - optional `Auth Ref` selected from the shared credentials registry for bearer-token lookup
+- `Test Connection` runs a non-persistent preview against the current form values and shows the current `tools/list` result before saving.
+- Both `Save` and `Test Connection` submit JSON payloads to the same admin API validation path, so transport-specific validation stays consistent between preview and persistence.
+- For remote HTTP servers, the preview sends the same MCP handshake Spear uses at runtime: `initialize` -> `notifications/initialized` -> `tools/list`.
+- The preview also applies both custom headers and bearer auth resolved from `Auth Ref`, so admins can validate authenticated remote MCP servers before saving.
+- MCP now reuses the same shared credential picker as AI Backends, so bearer auth references come from one shared control-plane registry instead of manual free-text input.
+- The list page shows a normalized transport label plus a single `target` column:
+  - stdio rows show the command
+  - remote HTTP rows show the MCP endpoint URL
+- The detail page switches its summary card between `Stdio` and `HTTP` based on the selected transport.
 
 ## AI Models
 
@@ -60,33 +107,49 @@ This document explains how to use the current `spear-next` Web Admin, covering n
 - List supports search and availability filtering (available/unavailable)
 - Click a row to navigate to the model detail page and inspect per-node instances
 - AI Models is read-only. Create, edit, place, enable, disable, and delete backends from `AI Backends`.
-- Remote AI Models includes a shortcut to the shared credentials page at `AI Backends → Credentials`
+- Remote AI Models includes a shortcut to the shared credentials page at `Credentials`
 
 ## AI Backends
 
-- The page is the write surface for backend definitions, placements, and credentials.
+- The page is the write surface for backend definitions and placements.
+- Shared credentials now live in the dedicated top-level `Credentials` page, while `AI Backends` focuses on backend definitions and placements.
 - The top-level view can switch between:
   - `Backends`
   - `Model Views`
-- Creation is split into two explicit flows:
-  - `Create Remote Backend`
-  - `Create Local Backend`
+- Creation now starts from a single `Add Backend` entry:
+  - step 1 opens the template picker
+  - the template picker groups choices under `Chat`, `ASR`, `Realtime ASR`, and `Advanced`
+  - common templates use a guided minimal form in step 2
+  - only `Custom Backend` opens the full editor
 - Editing remains available from each backend row.
 
-### Create Remote Backend
+### Add Backend → Chat Templates
 
-- Use this for OpenAI-, Qwen-, Ollama-, or other external endpoint-backed adapters.
-- Common fields:
+- Use this for OpenAI-, DeepSeek-, Qwen-, Ollama-, or other external endpoint-backed adapters.
+- The chat template picker now keeps provider-specific presets in this order:
+  - `OpenAI API`
+  - `DeepSeek API`
+  - `TokenRhythm API`
+  - `Qwen API`
+  - `Other OpenAI Compatible`
+  - `Ollama Endpoint`
+- The guided form only shows:
   - `Display name`
-  - `Provider`
   - `Model`
-  - `Backend family`
   - `Base URL`
-  - `Credential ref`
-  - `Operations`
-  - `Features`
-  - `Transports`
-  - `Placement`
+  - `Credential ref` for templates that need one
+- Remote templates default to `All Nodes`, so the guided flow does not expose the full placement editor.
+- `OpenAI API`, `DeepSeek API`, `TokenRhythm API`, `Other OpenAI Compatible`, and `Qwen API` now enable `supports_tools` by default for `chat_http`.
+- `TokenRhythm API` is modeled as an OpenAI-compatible hosted endpoint:
+  - `base_url` defaults to `https://tokenrhythm.studio/v1`
+  - the runtime appends `/chat/completions`, matching the published `https://tokenrhythm.studio/v1/chat/completions` request path
+  - auth still flows through `credential_ref`, which resolves to the standard `Authorization: Bearer <token>` header at request time
+- `provider` now represents canonical families only:
+  - the remote editor exposes only `openai`, `qwen`, and `ollama` in the provider selector
+  - `DeepSeek API`, `TokenRhythm API`, and `Other OpenAI Compatible` stay in the template picker as preset labels and default bundles, not as additional provider families
+- OpenAI-compatible templates are canonicalized onto the remote `openai` provider family before create/update writes
+- OpenAI-compatible chat templates now inherit the canonical `openai` family defaults, so `supports_tools` stays on unless the operator explicitly disables it for a gateway that does not implement tool calling.
+- When editing an existing OpenAI/Qwen chat backend that is missing `supports_tools`, the full editor now shows a one-click repair notice because tool-enabled cchat sessions may otherwise be filtered out before model routing.
 - `qwen` is now available in the remote provider selector:
   - chat / multimodal understanding uses `chat_http`
   - realtime ASR uses `rt_asr_qwen_ws`
@@ -100,21 +163,54 @@ This document explains how to use the current `spear-next` Web Admin, covering n
   If the backend stays in `error`, runtime execution can still fail later with
   `no candidate backend` even though the UI create/edit flow itself succeeded.
 
-### Create Local Backend
+### Add Backend → Realtime ASR Templates
+
+- Use this for low-latency speech recognition backends such as:
+  - `OpenAI Realtime ASR`
+  - `Qwen Realtime ASR`
+- These templates are intentionally separate from standard chat backends:
+  - default `operation` is `speech_to_text`
+  - default `transport` is `websocket`
+  - default model switches to the realtime ASR variant
+- The guided form still stays minimal:
+  - `Display name`
+  - `Model`
+  - `Base URL`
+  - `Credential ref`
+
+### Add Backend → Local Chat Templates
 
 - Use this for node-local runtimes such as `llamacpp` and `vllm`.
-- Placement defaults to `Single Node`.
+- The guided form keeps placement at `Single Node` and asks for the target node directly.
 - For `local + llamacpp`, the UI surfaces runtime fields directly instead of requiring manual JSON editing:
   - `Model URL`
   - `Model Path`
-  - `Skip Download`
-  - `Download Timeout (s)`
-  - `Threads`
-  - `Context Size`
-- These fields are persisted back into backend metadata for the current runtime implementation.
 - When `Model URL` is used, Web Admin now runs a node-side preflight before creation.
 - The preflight is executed from the selected target node, not from the browser or SMS process.
 - If the target node cannot access the URL, creation fails immediately and returns the node-side error.
+
+### Add Backend → Custom Backend
+
+- Choose `Custom Backend` when the guided templates are too narrow.
+- This path opens the original full editor for:
+  - custom provider / backend family combinations
+  - manual placement strategy changes
+  - labels / metadata
+  - operations / features / transports
+  - other advanced runtime details
+
+### Add Backend → ASR Templates
+
+- Use this for non-realtime speech-to-text backends such as:
+  - `OpenAI ASR`
+  - `Qwen ASR`
+- These templates stay separate from realtime ASR and default to standard HTTP request flows instead of websocket transport.
+- The guided form keeps only the minimum fields:
+  - `Display name`
+  - `Model`
+  - `Base URL`
+  - `Credential ref`
+- The default `operation` switches to `speech_to_text`, which keeps future batch- or file-transcription backends separate from both chat and realtime ASR flows.
 
 ### Placement
 
@@ -138,9 +234,9 @@ This document explains how to use the current `spear-next` Web Admin, covering n
 
 ## Credentials
 
-- Entry: `AI Backends` → `Credentials`
-- Use this page to create, rotate, disable, and delete reusable secret refs for AI backends
-- Credentials are shared control-plane resources and are no longer nested under the AI Models area
+- Entry: top-level `Credentials`
+- Use this page to create, rotate, disable, and delete reusable secret refs for AI Backends and MCP servers
+- Credentials are shared control-plane resources and are no longer nested under the AI Models area or hidden under the AI Backends submenu
 
 ## Known Issues & Fixes
 

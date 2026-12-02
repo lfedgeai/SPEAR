@@ -169,6 +169,29 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             }),
         )
         .route(
+            "/admin/api/credentials",
+            get({
+                let state = state.clone();
+                move || super::list_credentials_admin(state.clone())
+            }),
+        )
+        .route(
+            "/admin/api/credentials",
+            post({
+                let state = state.clone();
+                move |body: Json<super::UpsertCredentialBody>| {
+                    super::upsert_credential_admin(state.clone(), body)
+                }
+            }),
+        )
+        .route(
+            "/admin/api/credentials/{name}",
+            delete({
+                let state = state.clone();
+                move |p: Path<String>| super::delete_credential_admin(state.clone(), p)
+            }),
+        )
+        .route(
             "/admin/api/ai/credentials",
             get({
                 let state = state.clone();
@@ -211,6 +234,15 @@ pub fn create_admin_router(state: GatewayState) -> Router {
                 let state = state.clone();
                 move |body: Json<super::McpServerUpsertBody>| {
                     super::upsert_mcp_server(state.clone(), body)
+                }
+            }),
+        )
+        .route(
+            "/admin/api/mcp/servers/preview",
+            post({
+                let state = state.clone();
+                move |body: Json<super::McpServerPreviewBody>| {
+                    super::preview_mcp_server(state.clone(), body)
                 }
             }),
         )

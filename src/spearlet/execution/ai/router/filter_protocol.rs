@@ -109,7 +109,12 @@ pub fn build_filter_request(
     decision_timeout_ms: u64,
 ) -> FilterRequest {
     let routing = RoutingHints {
-        backend: req.routing.backend.clone().unwrap_or_default(),
+        backend: req
+            .routing
+            .backend
+            .clone()
+            .or(req.routing.pinned_backend.clone())
+            .unwrap_or_default(),
         allowlist: req.routing.allowlist.clone(),
         denylist: req.routing.denylist.clone(),
         requested_model: requested_model(req).unwrap_or_default().to_string(),

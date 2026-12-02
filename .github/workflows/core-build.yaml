@@ -46,7 +46,11 @@ jobs:
 
     - name: Install Dependencies & Compile Files
       run: |
-        sudo apt install portaudio19-dev libx11-dev libxtst-dev
+        # Refresh apt indices before installing runner packages so mirror churn
+        # does not leave the workflow with stale package metadata.
+        # / 在安装 runner 依赖前先刷新 apt 索引，避免镜像切换导致工作流使用过期的包索引。
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev
         # curl -fsSL https://get.docker.com -o get-docker.sh
         # sudo sh get-docker.sh
         make

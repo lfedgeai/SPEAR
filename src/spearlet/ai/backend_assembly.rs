@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
 use crate::ai_backend_types::{
-    CanonicalBackendHosting, CanonicalBackendKind, CanonicalBackendOrigin,
-    CanonicalBackendProvider, BACKEND_FAMILY_CHAT_HTTP, BACKEND_FAMILY_LLAMACPP,
-    BACKEND_FAMILY_OLLAMA_CHAT, BACKEND_FAMILY_RT_ASR_OPENAI_WS, BACKEND_FAMILY_RT_ASR_QWEN_WS,
-    BACKEND_FAMILY_STUB, BACKEND_PROVIDER_INTERNAL, BACKEND_PROVIDER_LLAMACPP,
-    BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI,
+    CanonicalBackendHosting, CanonicalBackendKind, CanonicalBackendOrigin, CanonicalBackendProvider,
+};
+#[cfg(test)]
+use crate::ai_backend_types::{
+    BACKEND_FAMILY_CHAT_HTTP, BACKEND_FAMILY_LLAMACPP, BACKEND_FAMILY_OLLAMA_CHAT,
+    BACKEND_FAMILY_RT_ASR_OPENAI_WS, BACKEND_FAMILY_RT_ASR_QWEN_WS, BACKEND_FAMILY_STUB,
+    BACKEND_PROVIDER_INTERNAL, BACKEND_PROVIDER_LLAMACPP, BACKEND_PROVIDER_OLLAMA,
+    BACKEND_PROVIDER_OPENAI,
 };
 use crate::proto::sms::{BackendHosting, BackendInfo, BackendOrigin, BackendSpec, BackendStatus};
 use crate::spearlet::ai::credential_resolver::CredentialResolver;
@@ -494,7 +497,8 @@ pub fn build_adapter_from_spec(
                 spec.base_url.clone(),
                 cred_ref.map(ToOwned::to_owned),
                 credential_resolver.cloned(),
-            );
+            )
+            .with_backend_identity(optional_string(&spec.provider), Some(spec.kind.clone()));
             if !spec.model.trim().is_empty() {
                 a = a.with_fixed_model(spec.model.clone());
             }
@@ -512,15 +516,18 @@ pub fn build_adapter_from_spec(
             cred_ref.map(ToOwned::to_owned),
             credential_resolver.cloned(),
         ))),
-        RuntimeBackendFamily::OllamaChat => Some(Arc::new(OllamaChatBackendAdapter::new(
-            spec.name.clone(),
-            spec.base_url.clone(),
-            if spec.model.trim().is_empty() {
-                None
-            } else {
-                Some(spec.model.clone())
-            },
-        ))),
+        RuntimeBackendFamily::OllamaChat => Some(Arc::new(
+            OllamaChatBackendAdapter::new(
+                spec.name.clone(),
+                spec.base_url.clone(),
+                if spec.model.trim().is_empty() {
+                    None
+                } else {
+                    Some(spec.model.clone())
+                },
+            )
+            .with_backend_identity(optional_string(&spec.provider), Some(spec.kind.clone())),
+        )),
         RuntimeBackendFamily::Stub => {
             if !allow_stub {
                 return None;

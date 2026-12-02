@@ -192,14 +192,20 @@ impl Router {
             .collect()
     }
 
-    /// Apply request-level routing constraints such as explicit backend, allowlist, and denylist.
-    /// 应用请求级路由约束，例如显式 backend、allowlist 与 denylist。
+    /// Apply request-level routing constraints such as explicit backend, pinned backend,
+    /// allowlist, and denylist.
+    /// 应用请求级路由约束，例如显式 backend、固定 backend、allowlist 与 denylist。
     fn apply_routing_constraints<'a>(
         &self,
         req: &CanonicalRequestEnvelope,
         candidates: &mut Vec<&'a BackendInstance>,
     ) {
-        if let Some(name) = req.routing.backend.as_ref() {
+        let forced_backend = req
+            .routing
+            .backend
+            .as_ref()
+            .or(req.routing.pinned_backend.as_ref());
+        if let Some(name) = forced_backend {
             candidates.retain(|c| c.spec.name == *name);
         }
 
@@ -304,6 +310,7 @@ impl Router {
             op = ?req.operation,
             model = requested_model(req),
             routing_backend = req.routing.backend.as_deref(),
+            routing_pinned_backend = req.routing.pinned_backend.as_deref(),
             allowlist_len = req.routing.allowlist.len(),
             denylist_len = req.routing.denylist.len(),
             candidate_count,
@@ -625,6 +632,67 @@ mod tests {
         ];
         req.routing.denylist = vec![BACKEND_PROVIDER_OPENAI.to_string()];
         req.routing.backend = Some("ollama".to_string());
+
+        let inst = router.route(&req).unwrap();
+        assert_eq!(inst.spec.name, "ollama");
+    }
+
+    #[test]
+    fn test_route_honors_pinned_backend_when_explicit_backend_is_absent() {
+        let a = mk_inst(
+            "openai",
+            KIND_CHAT_HTTP,
+            "https://api.openai.com/v1",
+            Hosting::Remote,
+            "gpt-4o-mini",
+            BACKEND_PROVIDER_OPENAI,
+        );
+        let b = mk_inst(
+            "ollama",
+            KIND_OLLAMA_CHAT,
+            "http://127.0.0.1:11434",
+            Hosting::Local,
+            "gemma3:1b",
+            BACKEND_PROVIDER_OLLAMA,
+        );
+        let router = Router::new(
+            BackendRegistry::new(vec![a, b]),
+            SelectionPolicy::WeightedRandom,
+        );
+
+        let mut req = chat_req("gpt-4o-mini");
+        req.routing.pinned_backend = Some("openai".to_string());
+
+        let inst = router.route(&req).unwrap();
+        assert_eq!(inst.spec.name, "openai");
+    }
+
+    #[test]
+    fn test_route_explicit_backend_overrides_pinned_backend() {
+        let a = mk_inst(
+            "openai",
+            KIND_CHAT_HTTP,
+            "https://api.openai.com/v1",
+            Hosting::Remote,
+            "gpt-4o-mini",
+            BACKEND_PROVIDER_OPENAI,
+        );
+        let b = mk_inst(
+            "ollama",
+            KIND_OLLAMA_CHAT,
+            "http://127.0.0.1:11434",
+            Hosting::Local,
+            "gemma3:1b",
+            BACKEND_PROVIDER_OLLAMA,
+        );
+        let router = Router::new(
+            BackendRegistry::new(vec![a, b]),
+            SelectionPolicy::WeightedRandom,
+        );
+
+        let mut req = chat_req("gemma3:1b");
+        req.routing.backend = Some("ollama".to_string());
+        req.routing.pinned_backend = Some("openai".to_string());
 
         let inst = router.route(&req).unwrap();
         assert_eq!(inst.spec.name, "ollama");

@@ -147,6 +147,7 @@ impl BackendAssignmentController {
         Arc::new_cyclic(|weak| Self {
             http: Client::builder()
                 .connect_timeout(Duration::from_secs(15))
+                .danger_accept_invalid_certs(config.ai.insecure_skip_verify)
                 .build()
                 .unwrap_or_else(|_| Client::new()),
             llamacpp: LlamaCppSupervisor::new(config.as_ref()),

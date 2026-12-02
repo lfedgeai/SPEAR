@@ -39,6 +39,7 @@ enum {
 enum {
     SPEAR_CCHAT_CTL_SET_PARAM = 1,
     SPEAR_CCHAT_CTL_GET_METRICS = 2,
+    SPEAR_CCHAT_CTL_GET_AVAILABLE_MCP_SERVERS = 3,
 };
 
 enum {
@@ -250,6 +251,39 @@ static inline uint8_t *sp_cchat_recv_alloc(int32_t resp_fd, uint32_t *out_len) {
     for (int attempt = 0; attempt < 3; attempt++) {
         uint32_t len = cap;
         int32_t rc = sp_cchat_recv(resp_fd, (int32_t)(uintptr_t)buf, (int32_t)(uintptr_t)&len);
+        if (rc >= 0) {
+            buf[len] = 0;
+            *out_len = len;
+            return buf;
+        }
+        if (rc != -SPEAR_ENOSPC) {
+            free(buf);
+            return NULL;
+        }
+        cap = len;
+        uint8_t *b2 = (uint8_t *)realloc(buf, cap + 1);
+        if (!b2) {
+            free(buf);
+            return NULL;
+        }
+        buf = b2;
+    }
+    free(buf);
+    return NULL;
+}
+
+// Read current task/session-available MCP servers as JSON with ENOSPC-capacity growth.
+// 读取当前 task/session 可用 MCP servers 的 JSON 结果，并在 ENOSPC 时自动扩容重试。
+static inline uint8_t *sp_cchat_get_available_mcp_servers_alloc(int32_t fd, uint32_t *out_len) {
+    uint32_t cap = 8 * 1024;
+    uint8_t *buf = (uint8_t *)malloc(cap + 1);
+    if (!buf) {
+        return NULL;
+    }
+    for (int attempt = 0; attempt < 3; attempt++) {
+        uint32_t len = cap;
+        int32_t rc = sp_cchat_ctl(fd, SPEAR_CCHAT_CTL_GET_AVAILABLE_MCP_SERVERS,
+                                  (int32_t)(uintptr_t)buf, (int32_t)(uintptr_t)&len);
         if (rc >= 0) {
             buf[len] = 0;
             *out_len = len;

@@ -1,8 +1,6 @@
 server_id = "fs"
 display_name = "Filesystem"
 transport = "stdio"
-tool_namespace = ""
-allowed_tools = ["read_*", "list_*", "stat_*", "search_*"]
 
 [stdio]
 command = "npx"

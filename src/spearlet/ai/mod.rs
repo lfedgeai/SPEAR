@@ -9,6 +9,7 @@ pub mod credential_sync;
 pub mod dynamic_backend_registry;
 pub mod dynamic_credential_store;
 pub mod remote_preflight;
+pub mod tls_settings;
 
 pub fn collect_ai_global_environment(cfg: &SpearletConfig) -> HashMap<String, String> {
     let mut cred_env: HashMap<String, String> = HashMap::new();

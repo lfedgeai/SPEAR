@@ -25,7 +25,7 @@ use uuid::Uuid;
 use super::common::ErrorResponse;
 use crate::proto::sms::{
     ExecutionStatus, GetExecutionRequest, GetNodeRequest, ListInstanceExecutionsRequest,
-    ResolveEndpointRequest,
+    ResolveEndpointRequest, Task,
 };
 use crate::sms::gateway::GatewayState;
 use crate::sms::query_support::{collect_task_instances_bounded, instance_is_active_and_fresh};
@@ -153,7 +153,15 @@ pub async fn endpoint_ws_proxy(
     };
 
     ws.on_upgrade(move |socket| async move {
-        endpoint_ws_proxy_loop(state, normalized, task_id, candidate_executions, socket).await;
+        endpoint_ws_proxy_loop(
+            state,
+            normalized,
+            task.clone(),
+            task_id,
+            candidate_executions,
+            socket,
+        )
+        .await;
     })
 }
 
@@ -257,10 +265,7 @@ fn ready_node_sort_key(
     (saturated, existing, node_uuid.to_string())
 }
 
-async fn start_execution_for_task(
-    state: &GatewayState,
-    task: &crate::proto::sms::Task,
-) -> Result<String, String> {
+async fn start_execution_for_task(state: &GatewayState, task: &Task) -> Result<String, String> {
     let task_id = task.task_id.as_str();
     let request_id = Uuid::new_v4().to_string();
     let execution_id = Uuid::new_v4().to_string();
@@ -392,9 +397,101 @@ async fn wait_execution_visible(state: &GatewayState, execution_id: &str) -> Res
     }
 }
 
+/// Select one healthy upstream execution for the current connection, or start a fresh execution
+/// when every known candidate is stale/unhealthy.
+/// 为当前连接选择一个健康的上游 execution；如果已知候选都不健康，则自动拉起一个新的 execution。
+async fn select_or_start_upstream_execution(
+    state: &GatewayState,
+    task: &Task,
+    upstreams: &mut HashMap<String, UpstreamState>,
+) -> Result<Option<String>, String> {
+    if let Some(exec_id) = select_upstream(upstreams) {
+        return Ok(Some(exec_id));
+    }
+    let exec_id = start_execution_for_task(state, task).await?;
+    upstreams
+        .entry(exec_id.clone())
+        .or_insert_with(|| UpstreamState::new(exec_id.clone()));
+    Ok(Some(exec_id))
+}
+
+/// Ensure the current SSF stream is bound to a live upstream execution stream. The helper first
+/// reuses healthy existing executions, then falls back to starting a fresh execution when needed.
+/// 确保当前 SSF stream 绑定到一个可用的上游 execution stream。该辅助逻辑会先复用健康的
+/// 现有 execution，不足时再回退到新建 execution。
+async fn ensure_execution_stream_binding(
+    state: &GatewayState,
+    task: &Task,
+    conn_id: &str,
+    client_stream_id: u32,
+    client_out_tx: mpsc::UnboundedSender<Message>,
+    client_to_exec: &mut HashMap<u32, String>,
+    exec_to_client_id: &mut HashMap<String, String>,
+    upstreams: &mut HashMap<String, UpstreamState>,
+) -> Result<(String, String), String> {
+    let max_attempts = upstreams.len().saturating_add(1).max(1);
+    let mut last_error = String::new();
+
+    for _ in 0..max_attempts {
+        let exec_id = match client_to_exec.get(&client_stream_id) {
+            Some(exec_id) => exec_id.clone(),
+            None => {
+                let Some(selected) =
+                    select_or_start_upstream_execution(state, task, upstreams).await?
+                else {
+                    return Err("no upstream execution available".to_string());
+                };
+                upstreams
+                    .get_mut(&selected)
+                    .expect("selected upstream must exist")
+                    .on_stream_start();
+                client_to_exec.insert(client_stream_id, selected.clone());
+                selected
+            }
+        };
+
+        if let Some(client_id) = exec_to_client_id.get(&exec_id) {
+            return Ok((exec_id, client_id.clone()));
+        }
+
+        match state
+            .execution_stream_pool
+            .register_client(state, &exec_id, client_out_tx.clone())
+            .await
+        {
+            Ok(client_id) => {
+                exec_to_client_id.insert(exec_id.clone(), client_id.clone());
+                return Ok((exec_id, client_id));
+            }
+            Err(error) => {
+                last_error = error;
+                if let Some(up) = upstreams.get_mut(&exec_id) {
+                    up.mark_unhealthy();
+                    up.on_stream_end();
+                }
+                client_to_exec.remove(&client_stream_id);
+                exec_to_client_id.remove(&exec_id);
+                warn!(
+                    conn_id = %conn_id,
+                    execution_id = %exec_id,
+                    error = %last_error,
+                    "endpoint gateway upstream execution stream is unhealthy, trying recovery"
+                );
+            }
+        }
+    }
+
+    Err(if last_error.is_empty() {
+        "no healthy upstream execution available".to_string()
+    } else {
+        last_error
+    })
+}
+
 async fn endpoint_ws_proxy_loop(
     state: GatewayState,
     gateway_endpoint: String,
+    task: Task,
     task_id: String,
     initial_candidates: Vec<String>,
     socket: WebSocket,
@@ -508,70 +605,50 @@ async fn endpoint_ws_proxy_loop(
                                 )));
                                 continue;
                             }
-
-                            let selected = select_upstream(&mut upstreams);
-                            let Some(exec_id) = selected else {
+                        }
+                        let (exec_id, client_id) = match ensure_execution_stream_binding(
+                            &state,
+                            &task,
+                            &conn_id,
+                            client_stream_id,
+                            client_out_tx.clone(),
+                            &mut client_to_exec,
+                            &mut exec_to_client_id,
+                            &mut upstreams,
+                        )
+                        .await
+                        {
+                            Ok(v) => v,
+                            Err(e) => {
+                                let hint = if e.contains("0.0.0.0")
+                                    || e.contains("::")
+                                    || e.contains("unspecified IP")
+                                {
+                                    "check SPEARLET_ADVERTISE_IP/POD_IP and node ip_address"
+                                        .to_string()
+                                } else if e.contains("HTTP 404")
+                                    || e.contains("404 Not Found")
+                                    || e.contains("HTTP error: 404")
+                                {
+                                    "upstream returned 404; check node.http_port points to spearlet HTTP gateway and node.ip_address is reachable"
+                                        .to_string()
+                                } else {
+                                    String::new()
+                                };
+                                warn!(
+                                    conn_id = %conn_id,
+                                    error = %e,
+                                    hint = %hint,
+                                    "register execution stream client failed after recovery attempts"
+                                );
                                 let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
                                     client_stream_id,
-                                    "NO_EXECUTION_AVAILABLE",
-                                    "no upstream execution available",
+                                    "UPSTREAM_WS_FAILED",
+                                    "upstream ws failed",
                                     true,
                                 )));
                                 continue;
-                            };
-
-                            let up = upstreams.get_mut(&exec_id).expect("selected upstream must exist");
-                            up.on_stream_start();
-                            client_to_exec.insert(client_stream_id, exec_id.clone());
-                        }
-
-                        let exec_id = client_to_exec.get(&client_stream_id).expect("binding must exist").clone();
-                        let client_id = match exec_to_client_id.get(&exec_id) {
-                            Some(v) => v.clone(),
-                            None => match state
-                                .execution_stream_pool
-                                .register_client(&state, &exec_id, client_out_tx.clone())
-                                .await
-                            {
-                                Ok(v) => {
-                                    exec_to_client_id.insert(exec_id.clone(), v.clone());
-                                    v
-                                }
-                                Err(e) => {
-                                    if let Some(up) = upstreams.get_mut(&exec_id) {
-                                        up.mark_unhealthy();
-                                    }
-                                    let hint = if e.contains("0.0.0.0")
-                                        || e.contains("::")
-                                        || e.contains("unspecified IP")
-                                    {
-                                        "check SPEARLET_ADVERTISE_IP/POD_IP and node ip_address"
-                                            .to_string()
-                                    } else if e.contains("HTTP 404")
-                                        || e.contains("404 Not Found")
-                                        || e.contains("HTTP error: 404")
-                                    {
-                                        "upstream returned 404; check node.http_port points to spearlet HTTP gateway and node.ip_address is reachable"
-                                            .to_string()
-                                    } else {
-                                        String::new()
-                                    };
-                                    warn!(
-                                        conn_id = %conn_id,
-                                        execution_id = %exec_id,
-                                        error = %e,
-                                        hint = %hint,
-                                        "register execution stream client failed"
-                                    );
-                                    let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
-                                        client_stream_id,
-                                        "UPSTREAM_WS_FAILED",
-                                        "upstream ws failed",
-                                        true,
-                                    )));
-                                    continue;
-                                }
-                            },
+                            }
                         };
                         if let Err(e) = state
                             .execution_stream_pool
@@ -580,19 +657,57 @@ async fn endpoint_ws_proxy_loop(
                         {
                             if let Some(up) = upstreams.get_mut(&exec_id) {
                                 up.mark_unhealthy();
+                                up.on_stream_end();
                             }
+                            client_to_exec.remove(&client_stream_id);
+                            exec_to_client_id.remove(&exec_id);
                             warn!(
                                 conn_id = %conn_id,
                                 execution_id = %exec_id,
                                 error = %e,
-                                "forward to upstream failed"
+                                "forward to upstream failed, trying recovery"
                             );
-                            let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
+                            let retry = ensure_execution_stream_binding(
+                                &state,
+                                &task,
+                                &conn_id,
                                 client_stream_id,
-                                "UPSTREAM_WS_FAILED",
-                                "upstream ws failed",
-                                true,
-                            )));
+                                client_out_tx.clone(),
+                                &mut client_to_exec,
+                                &mut exec_to_client_id,
+                                &mut upstreams,
+                            )
+                            .await;
+                            let Ok((retry_exec_id, retry_client_id)) = retry else {
+                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
+                                    client_stream_id,
+                                    "UPSTREAM_WS_FAILED",
+                                    "upstream ws failed",
+                                    true,
+                                )));
+                                continue;
+                            };
+                            if let Err(retry_error) = state
+                                .execution_stream_pool
+                                .forward_client_binary(&state, &retry_exec_id, &retry_client_id, &b)
+                                .await
+                            {
+                                if let Some(up) = upstreams.get_mut(&retry_exec_id) {
+                                    up.mark_unhealthy();
+                                }
+                                warn!(
+                                    conn_id = %conn_id,
+                                    execution_id = %retry_exec_id,
+                                    error = %retry_error,
+                                    "forward to recovered upstream failed"
+                                );
+                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
+                                    client_stream_id,
+                                    "UPSTREAM_WS_FAILED",
+                                    "upstream ws failed",
+                                    true,
+                                )));
+                            }
                         }
                     }
                     Message::Ping(p) => {

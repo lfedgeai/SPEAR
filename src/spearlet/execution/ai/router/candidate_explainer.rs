@@ -16,11 +16,12 @@ pub fn build_no_candidate_error(
     }
 
     let msg = format!(
-        "no candidate backend: op={:?} required_features={:?} required_transports={:?} routing_backend={:?} allowlist={:?} denylist={:?} backends={:?}",
+        "no candidate backend: op={:?} required_features={:?} required_transports={:?} routing_backend={:?} routing_pinned_backend={:?} allowlist={:?} denylist={:?} backends={:?}",
         req.operation,
         req.requirements.required_features,
         req.requirements.required_transports,
         req.routing.backend,
+        req.routing.pinned_backend,
         req.routing.allowlist,
         req.routing.denylist,
         supporting,

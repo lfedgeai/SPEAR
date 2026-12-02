@@ -48,9 +48,9 @@ function Shell() {
         icon: Boxes,
         children: [
           { to: '/ai-backends', label: 'Backends', icon: Boxes, end: true },
-          { to: '/ai-backends/credentials', label: 'Credentials', icon: Boxes, end: true },
         ],
       },
+      { to: '/credentials', label: 'Credentials', icon: Boxes, end: true },
       { to: '/mcp', label: 'MCP', icon: Plug },
       { to: '/settings', label: 'Settings', icon: Settings },
     ],
@@ -188,6 +188,7 @@ function Shell() {
                 <Route path="/objects/:key" element={<ObjectDetailPage />} />
                 <Route path="/ai-backends" element={<AiBackendsPage />} />
                 <Route path="/ai-backends/:backendId" element={<AiBackendDetailPage />} />
+                <Route path="/credentials" element={<CredentialsPage />} />
                 <Route path="/ai-backends/credentials" element={<CredentialsPage />} />
                 <Route path="/ai-models/remote" element={<AiModelsPage hosting="remote" />} />
                 <Route path="/ai-models/local" element={<AiModelsPage hosting="local" />} />

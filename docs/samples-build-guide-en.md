@@ -13,6 +13,7 @@
 - Source: `samples/wasm-js/user_stream_chat_completion/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → user input over user stream → Chat Completion)
 - Source: `samples/wasm-js/user_stream_live_caption/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR live captions)
 - Source: `samples/wasm-js/user_stream_voice_chat/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR transcript → Chat Completion)
+- Source: `samples/wasm-rust/user_stream_chat_completion/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven interactive text chat state machine with bounded multi-turn transcript replay)
 - Source: `samples/wasm-rust/user_stream_live_caption/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven live-caption state machine)
 - Source: `samples/wasm-rust/user_stream_voice_chat/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven voice-chat state machine)
 - Shared SDK helper crate: `sdk/rust/crates/spear-wasm-helper/src/lib.rs` (reusable Rust-first sample helpers for user-stream state, SSF parsing, RTASR event parsing, and the base RTASR session skeleton)
@@ -57,9 +58,10 @@ WASM-JS samples:
 
 WASM-Rust samples:
 - Built by `cargo build --release --target wasm32-wasip1`
+- Rust chat-oriented samples now reuse `spear-wasm-helper::chat_response` so user-visible reply extraction and future `tool_calls` access stay consistent across samples
 - Controlled by Makefile vars:
   - `BUILD_RUST_SAMPLES=0` to skip WASM-Rust samples
-  - `RUST_SAMPLES="user_stream_live_caption user_stream_voice_chat"` to select which Rust-first samples to build
+  - `RUST_SAMPLES="user_stream_chat_completion user_stream_live_caption user_stream_voice_chat"` to select which Rust-first samples to build
   - `SAMPLES_RUST_DIR="samples/wasm-rust"` to point to the Rust-first sample root
 
 ## clang usage
@@ -83,11 +85,11 @@ WASM-Rust samples:
   normalization lives in one place instead of diverging per sample.
 - Current Console defaults are `16000Hz`, mono, `chunkMs=300`; the JS live-caption sample uses `server_vad` with `silence_ms=600` and also aggregates about `240ms` of PCM before each `rtasr.writeAudio()` call.
 - The Rust live-caption sample mirrors the same protocol behavior, but uses Rust SDK `epoll` wrappers and typed modules instead of the Boa JS runner.
-- Rust WASM samples now opt in to `spear_wasm::{println, eprintln}` macro shadowing, so unqualified `println!` / `eprintln!` inside the sample crate are mirrored to debug-server as guest info/error logs.
+- Rust WASM samples now opt in to `spear_wasm::{println, eprintln}` macro shadowing, so unqualified `println!` / `eprintln!` inside the sample crate are written into the formal guest execution log stream.
 - Rust WASM samples can also use `spear_wasm::{infoln, debugln, warnln, errorln}` when the log level should be explicit; this keeps sample diagnostics readable without inventing extra ad-hoc logging helpers.
-- Rust WASM samples now keep user-facing `text_stream` output focused on transcript/reply content; protocol warnings and RTASR/chat failures are mirrored to debug-server instead of being mixed into the visible text stream.
-- The Rust live-caption sample now mirrors RTASR `state` / `last_error` into guest runtime logs when RTASR connect, clear, write, flush, read, or transport-close paths fail, so debug-server can surface upstream causes such as OpenAI websocket connectivity failures.
-- The Rust live-caption sample now also mirrors app-level diagnostic edges such as control-stream shutdown, stream hangup, invalid voice protocol frames, and DATA/COMMIT arriving before RTASR session setup, so debug-server exposes more failure context even when the task exits early.
+- Rust WASM samples now keep user-facing `text_stream` output focused on transcript/reply content; protocol warnings and RTASR/chat failures are mirrored into guest execution logs instead of being mixed into the visible text stream.
+- The Rust live-caption sample now mirrors RTASR `state` / `last_error` into guest runtime logs when RTASR connect, clear, write, flush, read, or transport-close paths fail, so execution logs preserve upstream causes such as OpenAI websocket connectivity failures.
+- The Rust live-caption sample now also mirrors app-level diagnostic edges such as control-stream shutdown, stream hangup, invalid voice protocol frames, and DATA/COMMIT arriving before RTASR session setup, so execution logs preserve more failure context even when the task exits early.
 - The Rust voice-chat sample mirrors the JS voice-chat behavior: wait for voice COMMIT, finish RTASR transcription, then invoke downstream Chat Completion and write the response back to `stream_id=1`.
 
 ## Realtime ASR troubleshooting

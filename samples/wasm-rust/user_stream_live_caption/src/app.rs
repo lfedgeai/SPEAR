@@ -276,8 +276,8 @@ impl LiveCaptionApp {
     fn handle_rtasr_ready(&mut self, event: ReadyEvent) -> Result<(), String> {
         if event.has_any_hup_or_err() {
             if let Some(session) = self.rtasr.as_ref() {
-                // Mirror transport-level shutdown into guest logs so debug-server
-                // can show the last RTASR/OpenAI failure context. / 把传输层关闭镜像到 guest 日志，便于 debug-server 展示最近一次 RTASR/OpenAI 失败上下文。
+                // Mirror transport-level shutdown into guest logs so execution archives
+                // keep the last RTASR/OpenAI failure context. / 把传输层关闭镜像到 guest 日志，便于 execution archive 保留最近一次 RTASR/OpenAI 失败上下文。
                 session.log_disconnect_reason("transport closed");
             }
             self.close_rtasr();

@@ -30,12 +30,3 @@ https://{$SPEAR_HTTPS_HOST:127.0.0.1}:8444 {
   redir / /console 308
   reverse_proxy sms:8080
 }
-
-https://{$SPEAR_HTTPS_HOST:127.0.0.1}:8445 {
-  tls {
-    issuer internal
-    key_type rsa2048
-  }
-
-  reverse_proxy debug-server:7777
-}

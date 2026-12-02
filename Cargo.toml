@@ -17,11 +17,6 @@ path = "src/apps/sms/main.rs"
 name = "spearlet"
 path = "src/apps/spearlet/main.rs"
 
-[[bin]]
-name = "debug-server"
-path = "src/apps/debug_server/main.rs"
-required-features = ["debug-server-bin"]
-
 [dependencies]
 # Async runtime / 异步运行时
 tokio = { version = "1.0", features = ["full"] }
@@ -145,5 +140,3 @@ evmap = ["dep:evmap"]
 wasmedge = ["dep:wasmedge-sdk", "dep:wasmedge-sys"]
 mic-device = ["dep:cpal"]
 sms-rustfs = ["dep:aws-config", "dep:aws-sdk-s3"]
-debug-reporter = []
-debug-server-bin = []

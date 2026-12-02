@@ -56,7 +56,6 @@ docker compose -f deploy/docker/compose.local.yaml up -d --build
 - SMS Swagger：`http://127.0.0.1:18080/swagger-ui/`
 - Web Admin：`http://127.0.0.1:18082/`
 - SPEARlet health：`http://127.0.0.1:18081/health`
-- Debug Server：`http://127.0.0.1:17777/`
 
 停止：
 
@@ -88,7 +87,6 @@ docker compose \
 
 - Web Admin：`https://127.0.0.1:18443/admin`
 - Console：`https://127.0.0.1:18444/console`
-- Debug Server：`https://127.0.0.1:18445/`
 
 HTTPS 详细说明：
 
@@ -98,7 +96,6 @@ HTTPS 详细说明：
 
 - `sms`：控制面和浏览器入口
 - `spearlet`：节点运行时
-- `debug-server`：运行时调试日志查看服务
 - `https-proxy`：当叠加 `compose.https.yaml` 时启用的 Caddy TLS 入口
 
 ## 启动后先看什么
@@ -119,7 +116,6 @@ HTTPS 详细说明：
 
 - `src/apps/sms`：SMS 二进制入口
 - `src/apps/spearlet`：SPEARlet 二进制入口
-- `src/debug_server`：Rust 版 debug server
 - `web-admin/`：管理端前端源码
 - `web-console/`：控制台前端源码
 - `deploy/docker/`：本地 Docker Compose 部署文件

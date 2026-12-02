@@ -11,7 +11,6 @@
 
 - `https://<host-or-ip>:18443/admin` -> SMS Web Admin
 - `https://<host-or-ip>:18444/console` -> SMS Console
-- `https://<host-or-ip>:18445/` -> Debug Server
 
 当还没有域名时，`<host-or-ip>` 可以直接使用 IP 地址。
 
@@ -23,7 +22,6 @@
 - 该 HTTPS overlay 只对以下入口提供 HTTPS：
   - SMS Web Admin
   - SMS Console
-  - Debug Server
 - 如果不从基础 compose 中移除，现有直接 HTTP 端口仍可用于调试：
   - `18080` -> SMS HTTP
   - `18082` -> SMS Web Admin
@@ -43,7 +41,7 @@
 - 默认 bucket：`sms-objects`
 - 默认对象根前缀：`local`
 - 默认本地 credential master key：`local-dev-master-key`
-- 本地 compose 默认使用 Cargo `dev` profile 构建 `sms`、`spearlet` 与 `debug-server`，以控制启用 RustFS 后的本地启动成本
+- 本地 compose 默认使用 Cargo `dev` profile 构建 `sms` 与 `spearlet`，以控制启用 RustFS 后的本地启动成本
 
 SMS 通过以下环境变量连接 RustFS：
 
@@ -117,13 +115,11 @@ docker compose \
 
 - `https://192.168.1.10:18443/admin`
 - `https://192.168.1.10:18444/console`
-- `https://192.168.1.10:18445/`
 
 ## 可选端口覆盖
 
 - `SMS_WEB_ADMIN_HTTPS_PORT`
 - `SMS_CONSOLE_HTTPS_PORT`
-- `DEBUG_SERVER_HTTPS_PORT`
 
 如果设置了这些环境变量，实际宿主机端口可能与默认值不同。可以通过以下命令查看实时映射：
 
@@ -133,65 +129,6 @@ docker compose \
   -f deploy/docker/compose.https.yaml \
   ps https-proxy
 ```
-
-## Debug Server
-
-本地调试服务器也会映射到宿主机，便于直接查看日志：
-
-- `http://127.0.0.1:17777/` - 轻量级日志查看器，包含 session/client/stream 下拉选择器，并保持与 console 一致的深色风格
-- `http://127.0.0.1:17777/health`
-- `http://127.0.0.1:17777/logs`
-- `http://127.0.0.1:17777/clients`
-- `http://127.0.0.1:17777/streams`
-
-如果你希望通过 HTTPS overlay 访问，请使用：
-
-- `https://127.0.0.1:18445/`
-
-本地 debug server 现在由 Rust `debug-server` 二进制构建，并打包进本地 Docker 镜像。
-
-日志目录结构如下：
-
-- `session`
-  - `client`
-    - `stream`
-
-默认值：
-
-- `default-session`
-- `default-client`
-- `default-stream`
-
-路由规则：
-
-- 如果事件中包含 `clientName`，则使用该 client
-- 如果事件中包含 `streamName`，则使用该 stream
-- 缺失时回退到上述默认值
-
-在本地 compose setup 中，`spearlet` 会发送：
-
-- `DEBUG_SESSION_ID=${DEBUG_SESSION_ID:-default-session}`
-- `DEBUG_CLIENT_NAME=${DEBUG_CLIENT_NAME:-default-client}`
-- `DEBUG_STREAM_NAME=${DEBUG_STREAM_NAME:-default-stream}`
-
-当启用 `debug-reporter` 路径时，镜像出的 WASM guest 日志会发送以下字段：
-
-- `streamName=wasm-log`
-- `data.taskId`
-- `data.executionId`
-- `data.instanceId`
-
-另见：
-
-- `../../docs/debug-server-log-mirroring-en.md`
-- `../../docs/debug-server-log-mirroring-zh.md`
-
-可选覆盖项：
-
-- `DEBUG_SERVER_PORT`
-- `DEBUG_SESSION_ID`
-- `DEBUG_CLIENT_NAME`
-- `DEBUG_STREAM_NAME`
 
 ## 排障
 

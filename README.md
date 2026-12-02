@@ -56,7 +56,6 @@ Default URLs:
 - SMS Swagger: `http://127.0.0.1:18080/swagger-ui/`
 - Web Admin: `http://127.0.0.1:18082/`
 - SPEARlet health: `http://127.0.0.1:18081/health`
-- Debug Server: `http://127.0.0.1:17777/`
 
 Stop the stack:
 
@@ -88,7 +87,6 @@ Default HTTPS URLs:
 
 - Web Admin: `https://127.0.0.1:18443/admin`
 - Console: `https://127.0.0.1:18444/console`
-- Debug Server: `https://127.0.0.1:18445/`
 
 Detailed HTTPS notes:
 
@@ -98,7 +96,6 @@ Detailed HTTPS notes:
 
 - `sms`: control plane and browser-facing gateway
 - `spearlet`: node runtime connected to SMS
-- `debug-server`: runtime debug log viewer
 - `https-proxy`: optional Caddy-based TLS entrypoint when `compose.https.yaml` is included
 
 ## Where To Start In The UI
@@ -121,7 +118,6 @@ These paths matter most for first-time exploration:
 
 - `src/apps/sms`: SMS binary entrypoint
 - `src/apps/spearlet`: SPEARlet binary entrypoint
-- `src/debug_server`: Rust debug server
 - `web-admin/`: admin frontend source
 - `web-console/`: console frontend source
 - `deploy/docker/`: local Docker Compose deployment files

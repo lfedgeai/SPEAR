@@ -60,7 +60,7 @@ fn make_spearlet_config(sms_grpc_addr: String) -> Arc<SpearletConfig> {
             format: "json".to_string(),
             file: None,
         },
-        sms_grpc_addr: sms_grpc_addr,
+        sms_grpc_addr,
         sms_http_addr: "127.0.0.1:8080".to_string(),
         auto_register: true,
         heartbeat_interval: 1,

@@ -7,6 +7,7 @@ import { fetchJson, getAdminToken } from '@/api/client'
 import type {
   ListObjectsParams,
   ListObjectsResult,
+  ObjectClassification,
   ObjectDetail,
 } from '@/features/objects/object-types'
 
@@ -25,6 +26,34 @@ function toEpochSeconds(value: unknown): number | undefined {
 function asStringRecord(value: unknown): Record<string, unknown> | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
+}
+
+function fromClassification(value: unknown): ObjectClassification | undefined {
+  const record = asStringRecord(value)
+  if (!record) return undefined
+  const source = record.source
+  const kind = record.kind
+  const taskExecutableTypes = Array.isArray(record.task_executable_types)
+    ? record.task_executable_types.filter(
+        (value): value is ObjectClassification['taskExecutableTypes'][number] =>
+          value === 'binary' ||
+          value === 'script' ||
+          value === 'container' ||
+          value === 'wasm' ||
+          value === 'process',
+      )
+    : []
+  if (
+    (source !== 'user_uploaded' && source !== 'execution_artifact') ||
+    (kind !== 'generic_file' && kind !== 'executable_wasm' && kind !== 'capture_artifact')
+  ) {
+    return undefined
+  }
+  return {
+    source,
+    kind,
+    taskExecutableTypes,
+  }
 }
 
 function fromMeta(key: string, meta: Record<string, unknown>): ObjectDetail {
@@ -65,6 +94,7 @@ function fromMeta(key: string, meta: Record<string, unknown>): ObjectDetail {
       toEpochSeconds(meta.modified_at) ??
       toEpochSeconds(meta.last_modified),
     metadata,
+    classification: fromClassification(meta.classification),
     raw: meta,
   }
 }
@@ -78,6 +108,10 @@ function parsePageToken(token?: string) {
 export async function listObjects(params?: ListObjectsParams): Promise<ListObjectsResult> {
   const url = new URL('/admin/api/objects', window.location.origin)
   if (params?.prefix) url.searchParams.set('prefix', params.prefix)
+  if (params?.source) url.searchParams.set('source', params.source)
+  if (params?.kind) url.searchParams.set('kind', params.kind)
+  if (params?.usage) url.searchParams.set('usage', params.usage)
+  if (params?.executableType) url.searchParams.set('executable_type', params.executableType)
   if (params?.limit) url.searchParams.set('limit', String(params.limit))
   const pageToken = parsePageToken(params?.pageToken)
   if (pageToken) url.searchParams.set('page_token', pageToken)

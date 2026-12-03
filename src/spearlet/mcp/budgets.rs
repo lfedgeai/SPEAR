@@ -19,15 +19,13 @@ pub(crate) const MAX_MCP_LIST_TOOLS_TIMEOUT_MS: u64 = 180_000;
 pub(crate) fn clamp_mcp_tool_timeout_ms(configured_timeout_ms: Option<u64>) -> u64 {
     configured_timeout_ms
         .unwrap_or(DEFAULT_MCP_TOOL_TIMEOUT_MS)
-        .max(MIN_MCP_TOOL_TIMEOUT_MS)
-        .min(MAX_MCP_TOOL_TIMEOUT_MS)
+        .clamp(MIN_MCP_TOOL_TIMEOUT_MS, MAX_MCP_TOOL_TIMEOUT_MS)
 }
 
 pub(crate) fn clamp_mcp_list_tools_timeout_ms(configured_timeout_ms: Option<u64>) -> u64 {
     configured_timeout_ms
         .unwrap_or(DEFAULT_MCP_LIST_TOOLS_TIMEOUT_MS)
-        .max(MIN_MCP_LIST_TOOLS_TIMEOUT_MS)
-        .min(MAX_MCP_LIST_TOOLS_TIMEOUT_MS)
+        .clamp(MIN_MCP_LIST_TOOLS_TIMEOUT_MS, MAX_MCP_LIST_TOOLS_TIMEOUT_MS)
 }
 
 pub(crate) fn clamp_mcp_max_tool_output_bytes(configured_max_bytes: Option<u64>) -> u64 {

@@ -377,19 +377,22 @@ async fn test_connect_and_register_to_sms() {
     });
 
     // Prepare Spearlet config / 准备Spearlet配置
-    let mut spear_cfg = SpearletConfig::default();
-    spear_cfg.grpc = ServerConfig {
-        addr: "127.0.0.1:0".parse().unwrap(),
+    let spear_cfg = Arc::new(SpearletConfig {
+        grpc: ServerConfig {
+            addr: "127.0.0.1:0".parse().unwrap(),
+            ..Default::default()
+        },
+        http: crate::spearlet::config::HttpConfig {
+            server: ServerConfig {
+                addr: "127.0.0.1:0".parse().unwrap(),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        sms_grpc_addr: format!("127.0.0.1:{}", port),
+        auto_register: false,
         ..Default::default()
-    };
-    spear_cfg.http.server = ServerConfig {
-        addr: "127.0.0.1:0".parse().unwrap(),
-        ..Default::default()
-    };
-    spear_cfg.sms_grpc_addr = format!("127.0.0.1:{}", port);
-    spear_cfg.auto_register = false;
-
-    let spear_cfg = Arc::new(spear_cfg);
+    });
     let reg = RegistrationService::new(spear_cfg.clone(), sms_channel_lazy(&spear_cfg).ok());
     // Wait server to start / 等待服务器启动
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;

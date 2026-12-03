@@ -76,8 +76,6 @@ pub struct CommunicationFactory {
     /// Channel pool configuration
     /// 通道池配置
     pool_enabled: bool,
-    #[allow(dead_code)]
-    max_channels_per_instance: usize,
 }
 
 impl CommunicationFactory {
@@ -88,7 +86,6 @@ impl CommunicationFactory {
             strategies: HashMap::new(),
             active_channels: HashMap::new(),
             pool_enabled: true,
-            max_channels_per_instance: 10,
         };
 
         // Initialize default strategies / 初始化默认策略
@@ -98,12 +95,11 @@ impl CommunicationFactory {
 
     /// Create a new communication factory with custom pool settings
     /// 创建带有自定义池设置的新通信工厂
-    pub fn with_pool_config(pool_enabled: bool, max_channels_per_instance: usize) -> Self {
+    pub fn with_pool_config(pool_enabled: bool) -> Self {
         let mut factory = Self {
             strategies: HashMap::new(),
             active_channels: HashMap::new(),
             pool_enabled,
-            max_channels_per_instance,
         };
         factory.init_default_strategies();
         factory

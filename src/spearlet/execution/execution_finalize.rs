@@ -3,8 +3,8 @@ use std::collections::HashMap;
 use crate::spearlet::execution::runtime::ExecutionStatus as RuntimeExecutionStatus;
 
 use super::{
+    archive::ArchiveLogLine,
     execution_status::ExecutionPublicStatus,
-    sms_reporter::SmsAppendLogLine,
     sms_status_adapter::{result_flags_to_sms_execution_status, runtime_execution_status_to_sms},
 };
 
@@ -85,8 +85,8 @@ pub(super) fn build_completion_log_line(
     completed_at_ms: i64,
     final_state: FinalExecutionState,
     duration_ms: u64,
-) -> SmsAppendLogLine {
-    SmsAppendLogLine {
+) -> ArchiveLogLine {
+    ArchiveLogLine {
         ts_ms: Some(completed_at_ms as u64),
         stream: Some("system".to_string()),
         level: Some(final_state.log_level.to_string()),

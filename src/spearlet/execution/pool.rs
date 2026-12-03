@@ -15,7 +15,7 @@ use super::{
 use dashmap::DashMap;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -153,9 +153,6 @@ struct TaskPoolState {
     last_scale_down: Option<Instant>,
     /// Metrics / 指标
     metrics: PoolMetrics,
-    /// Request queue / 请求队列
-    #[allow(dead_code)]
-    request_queue: VecDeque<oneshot::Sender<Arc<TaskInstance>>>,
 }
 
 impl TaskPoolState {
@@ -166,7 +163,6 @@ impl TaskPoolState {
             last_scale_up: None,
             last_scale_down: None,
             metrics: PoolMetrics::default(),
-            request_queue: VecDeque::new(),
         }
     }
 

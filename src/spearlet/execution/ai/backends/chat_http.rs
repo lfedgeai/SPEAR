@@ -8,6 +8,10 @@ use crate::spearlet::execution::ai::backends::http_json::{
     parse_json_response_body, post_json_blocking, require_non_empty_field, upstream_status_error,
 };
 use crate::spearlet::execution::ai::backends::BackendAdapter;
+use crate::spearlet::execution::ai::debug_capture::{
+    backend_invocation_capture_scope, record_backend_invocation_debug_capture,
+    BackendHttpRequestDebugCapture, BackendHttpResponseDebugCapture, BackendInvocationDebugCapture,
+};
 use crate::spearlet::execution::ai::ir::{
     CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope, Operation, Payload,
 };
@@ -163,6 +167,54 @@ impl OpenAIChatCompletionBackendAdapter {
         };
         resolver.resolve_api_key_state(self.credential_ref.as_deref())
     }
+
+    /// Build the redacted transport request snapshot that can safely be persisted.
+    /// 构建可安全持久化的脱敏 transport 请求快照。
+    fn build_transport_request_capture(
+        &self,
+        url: &str,
+        body_json: &Value,
+        has_bearer_token: bool,
+    ) -> BackendHttpRequestDebugCapture {
+        let mut headers = std::collections::HashMap::from([(
+            "content-type".to_string(),
+            "application/json".to_string(),
+        )]);
+        if has_bearer_token {
+            headers.insert("authorization".to_string(), "Bearer <redacted>".to_string());
+        }
+        BackendHttpRequestDebugCapture {
+            method: "POST".to_string(),
+            url: url.to_string(),
+            headers,
+            json_body: Some(body_json.clone()),
+        }
+    }
+
+    /// Persist one backend invocation debug capture into the request-scoped registry.
+    /// 将一次 backend 调用的 debug capture 持久化到 request 作用域注册表。
+    fn record_transport_capture(
+        &self,
+        req: &CanonicalRequestEnvelope,
+        request: BackendHttpRequestDebugCapture,
+        response: Option<BackendHttpResponseDebugCapture>,
+        error: Option<CanonicalError>,
+        model: Option<String>,
+    ) {
+        record_backend_invocation_debug_capture(
+            &backend_invocation_capture_scope(req),
+            BackendInvocationDebugCapture {
+                backend_name: self.name.clone(),
+                provider: self.provider.clone(),
+                adapter_kind: self.adapter_kind.clone(),
+                model,
+                endpoint: Some(self.base_url.clone()),
+                request,
+                response,
+                error,
+            },
+        );
+    }
 }
 
 impl BackendAdapter for OpenAIChatCompletionBackendAdapter {
@@ -211,34 +263,65 @@ impl BackendAdapter for OpenAIChatCompletionBackendAdapter {
             | CredentialResolution::NotSynced
             | CredentialResolution::Missing => None,
         };
-        let resp = post_json_blocking(
-            Operation::ChatCompletions,
-            url,
-            body_bytes,
-            timeout,
-            api_key.as_deref(),
-        )?;
-
-        let status_u16 = resp.status as u16;
-        let ok = (200..300).contains(&status_u16);
-        let parsed = parse_json_response_body(req.operation.clone(), resp.status, &resp.body)?;
-
-        if !ok {
-            let extra = Self::extract_openai_error_message(&parsed);
-            return Err(upstream_status_error(
-                req.operation.clone(),
-                resp.status,
-                extra,
-            ));
-        }
-
         let request_model = body_json
             .get("model")
             .and_then(|value| value.as_str())
             .map(str::trim)
-            .filter(|value| !value.is_empty());
-        let effective_model =
-            extract_response_model(&parsed).or_else(|| request_model.map(ToOwned::to_owned));
+            .filter(|value| !value.is_empty())
+            .map(ToOwned::to_owned);
+        let request_capture =
+            self.build_transport_request_capture(&url, &body_json, api_key.is_some());
+        let resp = post_json_blocking(
+            Operation::ChatCompletions,
+            url.clone(),
+            body_bytes,
+            timeout,
+            api_key.as_deref(),
+        )
+        .map_err(|error| {
+            self.record_transport_capture(
+                req,
+                request_capture.clone(),
+                None,
+                Some(error.clone()),
+                request_model.clone(),
+            );
+            error
+        })?;
+
+        let status_u16 = resp.status as u16;
+        let ok = (200..300).contains(&status_u16);
+        let response_capture = BackendHttpResponseDebugCapture {
+            status: resp.status,
+            headers: resp.headers.clone(),
+            body: resp.body.clone(),
+        };
+        let parsed = parse_json_response_body(req.operation.clone(), resp.status, &resp.body)
+            .map_err(|error| {
+                self.record_transport_capture(
+                    req,
+                    request_capture.clone(),
+                    Some(response_capture.clone()),
+                    Some(error.clone()),
+                    request_model.clone(),
+                );
+                error
+            })?;
+
+        if !ok {
+            let extra = Self::extract_openai_error_message(&parsed);
+            let error = upstream_status_error(req.operation.clone(), resp.status, extra);
+            self.record_transport_capture(
+                req,
+                request_capture,
+                Some(response_capture),
+                Some(error.clone()),
+                request_model,
+            );
+            return Err(error);
+        }
+
+        let effective_model = extract_response_model(&parsed).or_else(|| request_model.clone());
         let backend_meta = build_backend_response_metadata(
             &self.name,
             self.provider.as_deref(),
@@ -246,6 +329,13 @@ impl BackendAdapter for OpenAIChatCompletionBackendAdapter {
             effective_model.as_deref(),
             Some(&self.base_url),
             None,
+        );
+        self.record_transport_capture(
+            req,
+            request_capture,
+            Some(response_capture),
+            None,
+            effective_model.clone(),
         );
 
         Ok(build_json_payload_response(
@@ -442,7 +532,7 @@ mod tests {
         let app = Router::new().route(
             "/v1/chat/completions",
             post(|| async move {
-                let response = (
+                (
                     StatusCode::OK,
                     Json(json!({
                         "id": "chatcmpl_mock",
@@ -458,8 +548,7 @@ mod tests {
                         }]
                     })),
                 )
-                    .into_response();
-                response
+                    .into_response()
             }),
         );
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");

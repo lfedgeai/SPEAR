@@ -95,10 +95,7 @@ fn find_wasmedge_lib_dir() -> Option<PathBuf> {
 fn write_spearlet_e2e_config() -> PathBuf {
     let dir = target_dir().join("e2e");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join(format!(
-        "spearlet-{}.toml",
-        uuid::Uuid::new_v4().simple().to_string()
-    ));
+    let path = dir.join(format!("spearlet-{}.toml", uuid::Uuid::new_v4().simple()));
     let toml = r#"
 [[spearlet.ai.backends]]
 name = "stub_local"

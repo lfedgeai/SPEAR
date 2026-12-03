@@ -223,6 +223,24 @@ impl InstanceExecutionIndex {
         Ok(Some(proto_execution_from_stored(rec)))
     }
 
+    /// Delete one persisted execution record together with its history/read-model indexes.
+    /// 删除一条持久化 execution 记录及其关联的历史/读模型索引。
+    pub async fn delete_execution_record(
+        &self,
+        execution_id: &str,
+    ) -> Result<Option<Execution>, SmsError> {
+        let Some(execution) = self.get_execution(execution_id).await? else {
+            return Ok(None);
+        };
+        self.purge_execution_record(&execution.execution_id).await?;
+        self.remove_from_instance_recent_executions(
+            &execution.instance_id,
+            &execution.execution_id,
+        )
+        .await?;
+        Ok(Some(execution))
+    }
+
     pub async fn list_task_instances(
         &self,
         task_id: &str,

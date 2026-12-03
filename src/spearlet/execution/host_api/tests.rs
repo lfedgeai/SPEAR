@@ -5,13 +5,56 @@ use crate::spearlet::execution::ai::ir::{
     RoutingHints, SpeechToTextPayload,
 };
 use crate::spearlet::execution::ai::streaming::StreamingPlan;
+use crate::spearlet::execution::archive::{
+    ArchiveAppendResult, ArchiveArtifact, ArchiveError, ArchiveLogLine, ExecutionArchiveWriter,
+};
 use crate::spearlet::execution::hostcall::fd_table::EP_CTL_ADD;
 use crate::spearlet::execution::hostcall::types::{FdInner, PollEvents};
 use crate::spearlet::execution::runtime::{ResourcePoolConfig, RuntimeConfig, RuntimeType};
 use axum::{response::IntoResponse, routing::post, Json, Router};
 use serde_json::json;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tokio::net::TcpListener;
+
+#[derive(Debug, Default)]
+struct RecordingArchiveWriter {
+    artifacts: parking_lot::Mutex<Vec<(String, ArchiveArtifact)>>,
+}
+
+#[async_trait::async_trait]
+impl ExecutionArchiveWriter for RecordingArchiveWriter {
+    async fn append_logs(
+        &self,
+        _execution_id: &str,
+        next_seq: u64,
+        lines: Vec<ArchiveLogLine>,
+    ) -> Result<ArchiveAppendResult, ArchiveError> {
+        Ok(ArchiveAppendResult {
+            acked_seq: next_seq
+                .saturating_add(lines.len() as u64)
+                .saturating_sub(1),
+            next_seq: next_seq.saturating_add(lines.len() as u64),
+            truncated: false,
+            accepted: lines.len() as u64,
+        })
+    }
+
+    async fn put_artifact(
+        &self,
+        execution_id: &str,
+        artifact: ArchiveArtifact,
+    ) -> Result<(), ArchiveError> {
+        self.artifacts
+            .lock()
+            .push((execution_id.to_string(), artifact));
+        Ok(())
+    }
+
+    async fn finalize(&self, _execution_id: &str) -> Result<(), ArchiveError> {
+        Ok(())
+    }
+}
 
 fn chat_req() -> CanonicalRequestEnvelope {
     CanonicalRequestEnvelope {
@@ -53,6 +96,26 @@ fn stt_req() -> CanonicalRequestEnvelope {
         }),
         extra: HashMap::new(),
     }
+}
+
+fn artifacts_with_path<'a>(
+    artifacts: &'a [(String, ArchiveArtifact)],
+    path: &str,
+) -> Vec<&'a ArchiveArtifact> {
+    artifacts
+        .iter()
+        .filter_map(|(_, artifact)| (artifact.path == path).then_some(artifact))
+        .collect()
+}
+
+fn last_artifact_with_path<'a>(
+    artifacts: &'a [(String, ArchiveArtifact)],
+    path: &str,
+) -> Option<&'a ArchiveArtifact> {
+    artifacts
+        .iter()
+        .rev()
+        .find_map(|(_, artifact)| (artifact.path == path).then_some(artifact))
 }
 
 #[test]
@@ -120,7 +183,7 @@ async fn start_mock_openai_chat_completion() -> String {
     let app = Router::new().route(
         "/v1/chat/completions",
         post(|| async move {
-            let response = (
+            (
                 axum::http::StatusCode::OK,
                 Json(json!({
                     "id": "chatcmpl_mock",
@@ -136,14 +199,40 @@ async fn start_mock_openai_chat_completion() -> String {
                     }]
                 })),
             )
-                .into_response();
-            response
+                .into_response()
         }),
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
     let addr = listener.local_addr().expect("mock addr");
     tokio::spawn(async move {
         axum::serve(listener, app).await.expect("serve mock");
+    });
+    format!("http://{}", addr)
+}
+
+async fn start_mock_openai_chat_error() -> String {
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(|| async move {
+            (
+                axum::http::StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "error": {
+                        "type": "upstream",
+                        "code": "bad_gateway",
+                        "message": "backend exploded"
+                    }
+                })),
+            )
+                .into_response()
+        }),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind mock error");
+    let addr = listener.local_addr().expect("mock error addr");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve mock error");
     });
     format!("http://{}", addr)
 }
@@ -205,6 +294,211 @@ async fn test_cchat_send_attaches_backend_metadata_from_real_backend_response() 
     assert_eq!(value["_backend"]["adapter_kind"], KIND_CHAT_HTTP);
     assert_eq!(value["_backend"]["model"], "gpt-response");
     assert_eq!(value["_backend"]["endpoint"], base_url);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_cchat_send_persists_transport_capture_artifacts_for_chat_http_backend() {
+    let base_url = start_mock_openai_chat_completion().await;
+    let mut cfg = crate::spearlet::config::SpearletConfig::default();
+    cfg.ai
+        .backends
+        .push(crate::spearlet::config::AiBackendConfig {
+            name: "openai-prod".to_string(),
+            kind: KIND_CHAT_HTTP.to_string(),
+            base_url,
+            hosting: Some("remote".to_string()),
+            model: None,
+            credential_ref: None,
+            provider: Some("openai".to_string()),
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["chat_completions".to_string()],
+            features: vec![],
+            transports: vec!["http".to_string()],
+        });
+    let writer = Arc::new(RecordingArchiveWriter::default());
+    let mut api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: HashMap::new(),
+        spearlet_config: Some(cfg),
+        resource_pool: ResourcePoolConfig::default(),
+    })
+    .with_archive_writer(writer.clone())
+    .with_instance_id("inst-transport".to_string());
+    api.set_execution_id(Some("exec-cchat-transport".to_string()));
+
+    let fd = api.cchat_create();
+    assert_eq!(
+        api.cchat_write_msg(fd, "user".to_string(), "hello transport".to_string()),
+        0
+    );
+    assert_eq!(
+        api.cchat_ctl_set_param(
+            fd,
+            "model".to_string(),
+            serde_json::Value::String("gpt-request".to_string()),
+        ),
+        0
+    );
+    let _ = api.cchat_send(fd, 0).expect("cchat_send");
+
+    let artifacts = writer.artifacts.lock().clone();
+    assert!(artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/semantic.json")));
+    assert!(artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/transport.json")));
+    assert!(artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/request.json")));
+    assert!(artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/response.json")));
+    assert!(last_artifact_with_path(&artifacts, "backend_calls/manifest.json").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_cchat_send_persists_error_capture_artifacts_for_failed_chat_http_backend() {
+    let base_url = start_mock_openai_chat_error().await;
+    let mut cfg = crate::spearlet::config::SpearletConfig::default();
+    cfg.ai
+        .backends
+        .push(crate::spearlet::config::AiBackendConfig {
+            name: "openai-prod".to_string(),
+            kind: KIND_CHAT_HTTP.to_string(),
+            base_url,
+            hosting: Some("remote".to_string()),
+            model: None,
+            credential_ref: None,
+            provider: Some("openai".to_string()),
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["chat_completions".to_string()],
+            features: vec![],
+            transports: vec!["http".to_string()],
+        });
+    let writer = Arc::new(RecordingArchiveWriter::default());
+    let mut api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: HashMap::new(),
+        spearlet_config: Some(cfg),
+        resource_pool: ResourcePoolConfig::default(),
+    })
+    .with_archive_writer(writer.clone())
+    .with_instance_id("inst-error".to_string());
+    api.set_execution_id(Some("exec-cchat-error".to_string()));
+
+    let fd = api.cchat_create();
+    assert_eq!(
+        api.cchat_write_msg(fd, "user".to_string(), "hello error".to_string()),
+        0
+    );
+    assert_eq!(
+        api.cchat_ctl_set_param(
+            fd,
+            "model".to_string(),
+            serde_json::Value::String("gpt-request".to_string()),
+        ),
+        0
+    );
+    let resp_fd = api.cchat_send(fd, 0).expect("cchat_send");
+    let bytes = api.cchat_recv(resp_fd).expect("cchat_recv");
+    let value: serde_json::Value = serde_json::from_slice(&bytes).expect("error response");
+    assert!(value["error"]["message"]
+        .as_str()
+        .expect("error message")
+        .contains("backend exploded"));
+
+    let artifacts = writer.artifacts.lock().clone();
+    assert!(artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/transport.json")));
+    assert!(artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/response.json")));
+    assert!(artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/error.json")));
+    assert!(!artifacts
+        .iter()
+        .any(|(_, artifact)| artifact.path.ends_with("/semantic.json")));
+}
+
+#[test]
+fn test_cchat_send_persists_semantic_artifact() {
+    let mut cfg = crate::spearlet::config::SpearletConfig::default();
+    cfg.ai.enable_stub_backend = true;
+    cfg.ai
+        .backends
+        .push(crate::spearlet::config::AiBackendConfig {
+            name: "stub".to_string(),
+            kind: KIND_STUB.to_string(),
+            base_url: String::new(),
+            hosting: Some("local".to_string()),
+            model: None,
+            credential_ref: None,
+            provider: None,
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["chat_completions".to_string()],
+            features: vec!["supports_tools".to_string()],
+            transports: vec!["in_process".to_string()],
+        });
+    let writer = Arc::new(RecordingArchiveWriter::default());
+    let mut api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: HashMap::new(),
+        spearlet_config: Some(cfg),
+        resource_pool: ResourcePoolConfig::default(),
+    })
+    .with_archive_writer(writer.clone())
+    .with_instance_id("inst-1".to_string());
+    api.set_execution_id(Some("exec-cchat-1".to_string()));
+
+    let fd = api.cchat_create();
+    assert_eq!(
+        api.cchat_write_msg(fd, "user".to_string(), "hello".to_string()),
+        0
+    );
+    let _ = api.cchat_send(fd, 0).expect("cchat_send");
+
+    let artifacts = writer.artifacts.lock().clone();
+    let semantic = artifacts_with_path(&artifacts, "backend_calls/capture-1/semantic.json");
+    assert_eq!(semantic.len(), 1);
+    assert_eq!(artifacts[0].0, "exec-cchat-1");
+    assert_eq!(
+        semantic[0].metadata.get("layer").map(String::as_str),
+        Some("semantic")
+    );
+    assert_eq!(
+        semantic[0].metadata.get("mode").map(String::as_str),
+        Some("single")
+    );
+    assert_eq!(
+        semantic[0]
+            .metadata
+            .get("capture_index")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert!(semantic[0].metadata.contains_key("captured_at_ms"));
+    let value: serde_json::Value =
+        serde_json::from_slice(&semantic[0].body).expect("artifact json");
+    assert_eq!(value["capture"]["mode"], "single");
+    assert_eq!(value["capture"]["capture_index"], "1");
+    assert!(value["capture"]["captured_at_ms"].as_str().is_some());
+    assert_eq!(value["response"]["backend"], "stub");
+    assert!(last_artifact_with_path(&artifacts, "backend_calls/manifest.json").is_none());
 }
 
 #[test]
@@ -271,6 +565,161 @@ fn test_cchat_send_auto_tool_call_loop_stub_backend() {
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let content = v["choices"][0]["message"]["content"].as_str().unwrap_or("");
     assert!(content.contains("after tool"));
+}
+
+#[test]
+fn test_cchat_send_with_tools_persists_semantic_artifact_per_iteration() {
+    let mut cfg = crate::spearlet::config::SpearletConfig::default();
+    cfg.ai.enable_stub_backend = true;
+    cfg.ai
+        .backends
+        .push(crate::spearlet::config::AiBackendConfig {
+            name: "stub".to_string(),
+            kind: KIND_STUB.to_string(),
+            base_url: String::new(),
+            hosting: Some("local".to_string()),
+            model: None,
+            credential_ref: None,
+            provider: None,
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["chat_completions".to_string()],
+            features: vec![
+                "supports_tools".to_string(),
+                "supports_json_schema".to_string(),
+                "supports_stream".to_string(),
+            ],
+            transports: vec!["in_process".to_string()],
+        });
+    let writer = Arc::new(RecordingArchiveWriter::default());
+    let mut api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: HashMap::new(),
+        spearlet_config: Some(cfg),
+        resource_pool: ResourcePoolConfig::default(),
+    })
+    .with_archive_writer(writer.clone())
+    .with_instance_id("inst-1".to_string());
+    api.set_execution_id(Some("exec-cchat-2".to_string()));
+
+    let fd = api.cchat_create();
+    assert_eq!(
+        api.cchat_write_msg(fd, "user".to_string(), "sum 7 35".to_string()),
+        0
+    );
+    assert_eq!(
+        api.cchat_write_fn(
+            fd,
+            123,
+            serde_json::json!({
+                "type": "function",
+                "function": {"name": "sum", "parameters": {"type": "object"}}
+            })
+            .to_string(),
+        ),
+        0
+    );
+
+    let _ = api
+        .cchat_send_with_tools(fd, 2, |_off, _args| Ok("tool_ok".to_string()))
+        .expect("cchat_send_with_tools");
+
+    let artifacts = writer.artifacts.lock().clone();
+    let semantic = artifacts
+        .iter()
+        .filter(|(_, artifact)| artifact.path.ends_with("/semantic.json"))
+        .collect::<Vec<_>>();
+    assert!(semantic.len() >= 2);
+    assert_eq!(artifacts[0].0, "exec-cchat-2");
+    assert_eq!(semantic[0].1.path, "backend_calls/capture-1/semantic.json");
+    assert_eq!(semantic[1].1.path, "backend_calls/capture-2/semantic.json");
+    assert_eq!(
+        semantic[0]
+            .1
+            .metadata
+            .get("capture_index")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        semantic[1]
+            .1
+            .metadata
+            .get("capture_index")
+            .map(String::as_str),
+        Some("2")
+    );
+    assert!(semantic[0].1.metadata.contains_key("captured_at_ms"));
+    assert!(semantic[1].1.metadata.contains_key("captured_at_ms"));
+}
+
+#[test]
+fn test_cchat_send_allocates_monotonic_capture_paths_across_repeated_calls() {
+    let mut cfg = crate::spearlet::config::SpearletConfig::default();
+    cfg.ai.enable_stub_backend = true;
+    cfg.ai
+        .backends
+        .push(crate::spearlet::config::AiBackendConfig {
+            name: "stub".to_string(),
+            kind: KIND_STUB.to_string(),
+            base_url: String::new(),
+            hosting: Some("local".to_string()),
+            model: None,
+            credential_ref: None,
+            provider: None,
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["chat_completions".to_string()],
+            features: vec!["supports_tools".to_string()],
+            transports: vec!["in_process".to_string()],
+        });
+    let writer = Arc::new(RecordingArchiveWriter::default());
+    let mut api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: HashMap::new(),
+        spearlet_config: Some(cfg),
+        resource_pool: ResourcePoolConfig::default(),
+    })
+    .with_archive_writer(writer.clone())
+    .with_instance_id("inst-1".to_string());
+    api.set_execution_id(Some("exec-cchat-3".to_string()));
+
+    let fd1 = api.cchat_create();
+    assert_eq!(
+        api.cchat_write_msg(fd1, "user".to_string(), "hello one".to_string()),
+        0
+    );
+    let _ = api.cchat_send(fd1, 0).expect("first cchat_send");
+
+    let fd2 = api.cchat_create();
+    assert_eq!(
+        api.cchat_write_msg(fd2, "user".to_string(), "hello two".to_string()),
+        0
+    );
+    let _ = api.cchat_send(fd2, 0).expect("second cchat_send");
+
+    let artifacts = writer.artifacts.lock().clone();
+    let semantic = artifacts
+        .iter()
+        .filter(|(_, artifact)| artifact.path.ends_with("/semantic.json"))
+        .collect::<Vec<_>>();
+    assert_eq!(semantic.len(), 2);
+    assert_eq!(semantic[0].1.path, "backend_calls/capture-1/semantic.json");
+    assert_eq!(semantic[1].1.path, "backend_calls/capture-2/semantic.json");
+    assert_eq!(
+        semantic[1]
+            .1
+            .metadata
+            .get("capture_index")
+            .map(String::as_str),
+        Some("2")
+    );
 }
 
 #[test]

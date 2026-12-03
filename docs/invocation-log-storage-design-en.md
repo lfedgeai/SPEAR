@@ -80,6 +80,52 @@ Related docs:
 3. Collector flushes chunk files + metadata updates to SMS Log Storage.
 4. UI reads history via SMS BFF; follow mode uses short polling for incremental reads (later: SSE/WebSocket).
 
+## Current Refactor Step
+
+- Spearlet now benefits from an explicit `ExecutionArchiveWriter` boundary between the execution manager and the concrete SMS log ingest transport.
+- `TaskExecutionManager` writes execution-scoped logs through the archive writer instead of calling the SMS append/finalize RPCs directly.
+- Runtime-specific log draining is now delegated through the `Runtime` trait, so the manager no longer contains WASM-named flush branches in the execution completion path.
+- Process runtime stdout/stderr now follows the same runtime hook path by buffering child output and flushing it through `Runtime::flush_execution_logs(...)`.
+- The first backend implementation remains SMS-backed, so the storage format and Web Admin read path stay unchanged while the orchestration boundary becomes runtime-agnostic.
+- Artifact persistence is now live end to end: Spearlet can upload execution-scoped artifacts through the same archive abstraction, SMS persists them, and Web Admin can list metadata or download content.
+
+## Phase 2 Status
+
+- SMS now exposes a dedicated [`ExecutionArtifactService`](../proto/sms/execution_artifact.proto) contract for put/list/get/download flows instead of overloading the execution log APIs.
+- The SMS storage split is now explicit: artifact metadata is indexed in KV and artifact bytes are stored in the configured `BlobStore`, implemented in [`src/sms/execution_artifacts.rs`](../src/sms/execution_artifacts.rs).
+- Artifact paths are sanitized before persistence, so execution-scoped blobs cannot escape their namespace by using empty segments, `..`, or backslashes.
+- Web Admin now reads artifacts through dedicated admin routes in [`src/sms/web_admin/router.rs`](../src/sms/web_admin/router.rs): list at `/artifacts`, metadata at `/artifacts/meta/{*artifact_path}`, and content download at `/artifacts/content/{*artifact_path}`.
+- `SmsExecutionArchiveWriter::put_artifact(...)` is no longer a placeholder; it calls the SMS artifact RPC and is bound into runtimes through the archive-writer injection path.
+- `cchat_send(...)` and `cchat_send_with_tools(...)` now persist `backend_calls/capture-{seq}/semantic.json`, where `seq` is allocated monotonically within one execution so repeated backend calls do not overwrite earlier captures inside the same execution.
+- Each semantic capture also carries `captured_at_ms` in both artifact metadata and the JSON `capture` envelope, keeping wall-clock timing separate from the execution-local sequence key.
+
+## Phase 3-4 Status
+
+- The chat HTTP adapter now records one redacted transport capture per backend invocation, including the final request URL, redacted request headers, request JSON body, response status/headers/body, and structured upstream errors.
+- `cchat_send(...)` and `cchat_send_with_tools(...)` now turn each backend-call capture into layered execution artifacts under `backend_calls/capture-{seq}/`, including `semantic.json`, `transport.json`, `request.json`, `response.json|response.bin`, and `error.json` when the upstream call fails.
+- Failed upstream calls no longer disappear into a plain guest-visible error string only; the transport/error layers are archived even when the backend invocation returns an error to the guest.
+- SMS now builds the authoritative capture read model directly from persisted artifact metadata under `backend_calls/capture-*`, so admin reads no longer depend on any separately exported manifest artifact.
+- Web Admin now exposes `GET /admin/api/executions/{execution_id}/captures`, which groups capture layers from the SMS artifact index instead of reparsing a stored manifest file.
+
+## Current Capture UX Status
+
+- `src/sms/execution_artifacts.rs` now defines `ExecutionCaptureArtifact`, `ExecutionCapture`, and `ExecutionCaptureManifest` as the admin-facing capture projection derived from stored execution artifacts.
+- The SMS handler in `src/sms/handlers/execution_captures.rs` lists artifact metadata with the prefix `backend_calls/capture-` and rebuilds grouped captures on read, which follows the industry-standard pattern of immutable per-capture blobs plus an aggregated read view.
+- Web Admin's execution detail page now includes a dedicated `Captures` card instead of hiding backend dumps inside the log dialog.
+- Each capture row shows `capture_index`, `captured_at_ms`, capture metadata, and ordered artifact layers such as `semantic`, `transport`, `request`, `response`, and `error`.
+- Text and JSON artifacts support in-page preview, while every artifact also exposes a direct download action from the same execution detail view.
+- JSON artifact previews are rendered through a lightweight CodeMirror viewer in Web Admin, so single-line payloads are pretty-printed and syntax-highlighted without changing the persisted artifact bytes.
+
+## Global Artifact Upload Setting
+
+- SMS now persists a global execution-archive setting in the admin KV store under a dedicated key, with `execution_artifacts_enabled=true` as the default safe value for backward compatibility.
+- A new [`GlobalSettingsService`](../proto/sms/global_settings.proto) gRPC contract exposes get/update operations for this setting, so SMS, Spearlet, and Web Admin share one control-plane source of truth.
+- Web Admin now exposes `GET` and `PUT /admin/api/settings/execution-archive`, and the Settings page lets operators toggle `Enable execution artifact uploads` without editing node-local config files.
+- `SmsExecutionArchiveWriter` now refreshes that global setting through SMS with a short TTL cache before calling `put_artifact(...)`; when the setting is disabled, artifact uploads are skipped while execution logs continue to flow normally.
+- This switch only affects execution artifact uploads such as backend captures. It does not disable execution log persistence, so operators can reduce artifact storage cost without losing run logs.
+- SMS now also exposes `DeleteExecution` for terminal executions, and the deletion path removes the archived execution record, execution-history indexes, persisted log directory, artifact metadata rows, and artifact blob bodies together so execution history cleanup is complete instead of UI-only.
+- Web Admin now surfaces that capability as `Delete history` on execution detail/history views; it is intentionally separate from `Terminate`, because stopping a running execution and deleting archived history are different lifecycle operations.
+
 ## Async Execution & Log Lifecycle (Key)
 
 ### Problem
@@ -272,6 +318,12 @@ Target codebase: `web-admin/` (React + TanStack Query). The UI already calls `PO
   - search-in-view (client-side)
   - download button
   - copy selected lines
+- Capture viewer:
+  - dedicated `Captures` card on the execution detail page
+  - one expandable section per backend call capture
+  - layer-oriented metadata for semantic/transport/request/response/error artifacts
+  - inline preview for text and JSON artifacts
+  - per-artifact download links
 
 ### API client additions
 

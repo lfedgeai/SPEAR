@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import McpEditDialog from '@/features/mcp/McpEditDialog'
 import { formatMcpTransportLabel } from '@/features/mcp/mcpTransport'
+import StructuredDataPreview from '@/features/shared/StructuredDataPreview'
 
 export default function McpServerDetailPage() {
   const { serverId } = useParams()
@@ -159,9 +160,7 @@ export default function McpServerDetailPage() {
               <CardTitle>Raw JSON</CardTitle>
             </CardHeader>
             <CardContent>
-              <pre className="max-h-[620px] overflow-auto rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-3 text-xs">
-                {JSON.stringify(server, null, 2)}
-              </pre>
+              <StructuredDataPreview className="max-h-[620px]" value={server} />
             </CardContent>
           </Card>
         </div>

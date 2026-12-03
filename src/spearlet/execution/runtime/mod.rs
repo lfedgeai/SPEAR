@@ -15,6 +15,7 @@
 //! - Health checks and metrics collection / 健康检查和指标收集
 //! - Dynamic scaling and configuration / 动态扩缩容和配置
 
+use crate::spearlet::execution::archive::ExecutionArchiveWriter;
 use crate::spearlet::execution::communication::{
     ConnectionManager, ConnectionManagerConfig, MessageType, SpearMessage,
 };
@@ -472,6 +473,33 @@ pub trait Runtime: Send + Sync {
     ) {
     }
 
+    /// Bind the shared execution archive writer owned by the manager.
+    /// 绑定由 manager 持有的共享 execution archive writer。
+    fn bind_archive_writer(&mut self, _archive_writer: Arc<dyn ExecutionArchiveWriter>) {}
+
+    /// Prepare runtime-owned execution log state before one execution starts.
+    /// 在单次 execution 启动前准备 runtime 自己持有的日志状态。
+    async fn prepare_execution_logs(
+        &self,
+        _instance: &Arc<TaskInstance>,
+        _execution_id: &str,
+    ) -> ExecutionResult<()> {
+        Ok(())
+    }
+
+    /// Flush runtime-owned execution logs into the shared execution archive.
+    /// 将 runtime 持有的 execution 日志刷新到共享 execution archive。
+    async fn flush_execution_logs(
+        &self,
+        _instance: &Arc<TaskInstance>,
+        _execution_id: &str,
+        _runtime_log_cursor: &mut u64,
+        _archive_next_seq: &mut u64,
+        _archive_writer: &dyn ExecutionArchiveWriter,
+    ) -> ExecutionResult<()> {
+        Ok(())
+    }
+
     // 监听模式相关方法 / Listening mode related methods
 
     /// Check if runtime supports listening mode / 检查运行时是否支持监听模式
@@ -727,6 +755,14 @@ impl RuntimeManager {
     ) {
         for runtime in self.runtimes.values_mut() {
             runtime.bind_instance_lifecycle_sender(sender.clone());
+        }
+    }
+
+    /// Bind one shared archive writer into all registered runtimes.
+    /// 为所有已注册运行时绑定一个共享 archive writer。
+    pub fn bind_archive_writer(&mut self, archive_writer: Arc<dyn ExecutionArchiveWriter>) {
+        for runtime in self.runtimes.values_mut() {
+            runtime.bind_archive_writer(archive_writer.clone());
         }
     }
 

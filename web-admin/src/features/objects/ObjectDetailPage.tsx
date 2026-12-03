@@ -16,6 +16,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { formatObjectSize, formatObjectTs } from '@/features/objects/object-format'
+import StructuredDataPreview from '@/features/shared/StructuredDataPreview'
 
 /**
  * Object detail page backed by metadata-first loading.
@@ -164,12 +165,28 @@ export default function ObjectDetailPage() {
                 </div>
               </div>
               <div>
+                <div className="text-xs text-[hsl(var(--muted-foreground))]">Source</div>
+                <div className="mt-1">{detail.classification?.source || '-'}</div>
+              </div>
+              <div>
+                <div className="text-xs text-[hsl(var(--muted-foreground))]">Kind</div>
+                <div className="mt-1">{detail.classification?.kind || '-'}</div>
+              </div>
+              <div>
                 <div className="text-xs text-[hsl(var(--muted-foreground))]">Checksum</div>
                 <div className="mt-1 font-mono text-xs">{detail.checksum || '-'}</div>
               </div>
               <div>
                 <div className="text-xs text-[hsl(var(--muted-foreground))]">Reference Count</div>
                 <div className="mt-1">{detail.refCount ?? '-'}</div>
+              </div>
+              <div>
+                <div className="text-xs text-[hsl(var(--muted-foreground))]">Executable Types</div>
+                <div className="mt-1">
+                  {detail.classification?.taskExecutableTypes?.length
+                    ? detail.classification.taskExecutableTypes.join(', ')
+                    : '-'}
+                </div>
               </div>
               <div>
                 <div className="text-xs text-[hsl(var(--muted-foreground))]">Pinned</div>
@@ -200,9 +217,7 @@ export default function ObjectDetailPage() {
               Failed to load metadata.
             </div>
           ) : detail.metadata && Object.keys(detail.metadata).length > 0 ? (
-            <pre className="max-h-[360px] overflow-auto rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-3 text-xs">
-              {JSON.stringify(detail.metadata, null, 2)}
-            </pre>
+            <StructuredDataPreview className="max-h-[360px]" value={detail.metadata} />
           ) : (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">No metadata</div>
           )}

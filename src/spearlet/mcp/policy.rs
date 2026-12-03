@@ -377,7 +377,6 @@ mod tests {
         let session = McpSessionParams {
             enabled: true,
             server_ids: vec!["fs".to_string()],
-            ..Default::default()
         };
 
         let mut params = std::collections::HashMap::new();
@@ -411,7 +410,6 @@ mod tests {
         let session = McpSessionParams {
             enabled: true,
             server_ids: vec!["fs".to_string()],
-            ..Default::default()
         };
 
         let params = std::collections::HashMap::new();
@@ -435,7 +433,6 @@ mod tests {
         let session = McpSessionParams {
             enabled: true,
             server_ids: vec!["fs".to_string()],
-            ..Default::default()
         };
 
         let mut params = std::collections::HashMap::new();

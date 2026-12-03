@@ -4,13 +4,15 @@ use tonic::Request;
 use crate::config::base::StorageConfig;
 use crate::proto::sms::{
     execution_index_service_server::ExecutionIndexService as ExecutionIndexServiceTrait,
+    execution_registry_service_server::ExecutionRegistryService as ExecutionRegistryServiceTrait,
     instance_registry_service_server::InstanceRegistryService as InstanceRegistryServiceTrait,
     node_service_server::NodeService as NodeServiceTrait,
     task_placement_assignment_service_server::TaskPlacementAssignmentService as TaskPlacementAssignmentServiceTrait,
     task_service_server::TaskService as TaskServiceTrait, CompleteTaskDeletionRequest,
-    DeleteTaskRequest, GetTaskRequest, Instance, InstanceStatus, ListNodeTaskAssignmentsRequest,
-    ListTaskInstancesRequest, Node, RegisterNodeRequest, RegisterTaskRequest,
-    ResolveEndpointRequest, TaskPriority, TaskStatus, UpdateTaskStatusRequest,
+    DeleteExecutionRequest, DeleteTaskRequest, GetExecutionRequest, GetTaskRequest, Instance,
+    InstanceStatus, ListNodeTaskAssignmentsRequest, ListTaskInstancesRequest, Node,
+    RegisterNodeRequest, RegisterTaskRequest, ResolveEndpointRequest, TaskPriority, TaskStatus,
+    UpdateTaskStatusRequest,
 };
 use crate::sms::service::SmsServiceImpl;
 use uuid::Uuid;
@@ -470,6 +472,116 @@ async fn test_deleting_task_preserves_status_on_runtime_updates() {
     .await
     .unwrap();
     assert!(complete_resp.get_ref().success);
+}
+
+#[tokio::test]
+async fn complete_task_deletion_reconciles_running_executions_and_allows_archive_delete() {
+    let sms_service = create_test_sms_service().await;
+    let register_resp = TaskServiceTrait::register_task(
+        &sms_service,
+        Request::new(RegisterTaskRequest {
+            name: "task-delete-execution".to_string(),
+            description: "task-delete-execution".to_string(),
+            priority: TaskPriority::Normal as i32,
+            endpoint: "task-delete-execution".to_string(),
+            version: "v1".to_string(),
+            capabilities: vec!["echo".to_string()],
+            metadata: std::collections::HashMap::new(),
+            config: std::collections::HashMap::new(),
+            executable: None,
+            desired_replicas: 1,
+            scheduling_strategy: crate::proto::sms::TaskSchedulingStrategy::Spread as i32,
+        }),
+    )
+    .await
+    .unwrap();
+    let task_id = register_resp.get_ref().task_id.clone();
+    let execution_id = Uuid::new_v4().to_string();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    ExecutionRegistryServiceTrait::report_execution(
+        &sms_service,
+        Request::new(crate::proto::sms::Execution {
+            execution_id: execution_id.clone(),
+            invocation_id: Uuid::new_v4().to_string(),
+            task_id: task_id.clone(),
+            function_name: "main".to_string(),
+            node_uuid: "node-delete".to_string(),
+            instance_id: "inst-delete".to_string(),
+            status: crate::proto::sms::ExecutionStatus::Running as i32,
+            started_at_ms: now_ms,
+            completed_at_ms: 0,
+            log_ref: None,
+            metadata: std::collections::HashMap::new(),
+            updated_at_ms: now_ms,
+        }),
+    )
+    .await
+    .unwrap();
+
+    TaskServiceTrait::delete_task(
+        &sms_service,
+        Request::new(DeleteTaskRequest {
+            task_id: task_id.clone(),
+            reason: "cleanup".to_string(),
+            force: true,
+        }),
+    )
+    .await
+    .unwrap();
+
+    let complete_resp = TaskServiceTrait::complete_task_deletion(
+        &sms_service,
+        Request::new(CompleteTaskDeletionRequest {
+            task_id: task_id.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(complete_resp.get_ref().success);
+
+    let execution = ExecutionIndexServiceTrait::get_execution(
+        &sms_service,
+        Request::new(GetExecutionRequest {
+            execution_id: execution_id.clone(),
+        }),
+    )
+    .await
+    .unwrap()
+    .into_inner()
+    .execution
+    .expect("execution should still exist before archive delete");
+    assert_eq!(
+        execution.status,
+        crate::proto::sms::ExecutionStatus::Failed as i32
+    );
+    assert_eq!(
+        execution
+            .metadata
+            .get("stale_running_reason")
+            .map(String::as_str),
+        Some("task_deleted")
+    );
+
+    let delete_execution_resp = ExecutionIndexServiceTrait::delete_execution(
+        &sms_service,
+        Request::new(DeleteExecutionRequest {
+            execution_id: execution_id.clone(),
+        }),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(delete_execution_resp.deleted);
+
+    let deleted = ExecutionIndexServiceTrait::get_execution(
+        &sms_service,
+        Request::new(GetExecutionRequest { execution_id }),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(!deleted.found);
 }
 
 #[tokio::test]

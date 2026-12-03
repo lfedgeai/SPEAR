@@ -1,4 +1,5 @@
 pub mod backends;
+pub mod debug_capture;
 pub mod engine_holder;
 pub mod ir;
 pub mod media_ref;

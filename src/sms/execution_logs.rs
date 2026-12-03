@@ -459,17 +459,46 @@ pub async fn read_logs_download_text(
     Ok((out, meta.truncated))
 }
 
+/// Delete one execution's persisted log directory if it exists.
+/// 删除某个 execution 已持久化的日志目录（如果存在）。
+pub async fn delete_execution_logs(execution_id: &str) -> Result<bool, std::io::Error> {
+    let Some(execution_id) = sanitize_execution_id(execution_id) else {
+        return Ok(false);
+    };
+    let lock = execution_locks()
+        .entry(execution_id.to_string())
+        .or_insert_with(|| std::sync::Arc::new(Mutex::new(())))
+        .clone();
+    let _g = lock.lock().await;
+    let dir = exec_dir(execution_id);
+    match tokio::fs::remove_dir_all(&dir).await {
+        Ok(()) => {
+            let _ = execution_locks().remove(execution_id);
+            Ok(true)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serial_test::serial;
-    use std::path::Path;
+    use std::{path::Path, sync::OnceLock};
+
+    fn test_logs_dir() -> &'static str {
+        static TEST_LOGS_DIR: OnceLock<String> = OnceLock::new();
+        TEST_LOGS_DIR.get_or_init(|| {
+            let dir = tempfile::tempdir().unwrap();
+            dir.keep().to_string_lossy().into_owned()
+        })
+    }
 
     #[tokio::test]
     #[serial]
     async fn logs_are_written_under_sms_execution_logs_dir() {
-        let dir = tempfile::tempdir().unwrap();
-        init_execution_logs_dir(dir.path().to_string_lossy().as_ref());
+        init_execution_logs_dir(test_logs_dir());
 
         let execution_id = "exec-test-1";
         let _ = append_logs(
@@ -488,6 +517,30 @@ mod tests {
         let out = read_logs_page(execution_id, None, 200).await.unwrap();
         assert_eq!(out.lines.len(), 1);
         assert_eq!(out.lines[0].message, "hello");
-        assert!(Path::new(dir.path()).join(execution_id).exists());
+        assert!(Path::new(test_logs_dir()).join(execution_id).exists());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn delete_execution_logs_removes_execution_directory() {
+        init_execution_logs_dir(test_logs_dir());
+
+        let execution_id = "exec-test-delete";
+        let _ = append_logs(
+            execution_id,
+            vec![AppendLogLine {
+                ts_ms: Some(2),
+                stream: Some("stdout".to_string()),
+                level: Some("info".to_string()),
+                message: "bye".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+        let _ = finalize_execution_logs(execution_id).await.unwrap();
+
+        assert!(Path::new(test_logs_dir()).join(execution_id).exists());
+        assert!(delete_execution_logs(execution_id).await.unwrap());
+        assert!(!Path::new(test_logs_dir()).join(execution_id).exists());
     }
 }

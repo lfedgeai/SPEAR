@@ -86,6 +86,10 @@ mod http_test_utils {
             spear_next::proto::sms::execution_index_service_client::ExecutionIndexServiceClient::new(
                 channel.clone(),
             );
+        let execution_artifact_client =
+            spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(
+                channel.clone(),
+            );
         let mcp_registry_client =
             spear_next::proto::sms::mcp_registry_service_client::McpRegistryServiceClient::new(
                 channel.clone(),
@@ -115,6 +119,11 @@ mod http_test_utils {
             instance_registry_client,
             execution_registry_client,
             execution_index_client,
+            execution_artifact_client,
+            global_settings_client:
+                spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                    channel.clone(),
+                ),
             mcp_registry_client,
             backend_registry_client,
             ai_backend_control_plane_client,
@@ -282,6 +291,10 @@ async fn test_http_node_lifecycle() {
         spear_next::proto::sms::execution_index_service_client::ExecutionIndexServiceClient::new(
             channel_filter.clone(),
         );
+    let execution_artifact_client_filter =
+        spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(
+            channel_filter.clone(),
+        );
     let mcp_registry_client_filter =
         spear_next::proto::sms::mcp_registry_service_client::McpRegistryServiceClient::new(
             channel_filter.clone(),
@@ -311,6 +324,11 @@ async fn test_http_node_lifecycle() {
         instance_registry_client: instance_registry_client_filter,
         execution_registry_client: execution_registry_client_filter,
         execution_index_client: execution_index_client_filter,
+        execution_artifact_client: execution_artifact_client_filter,
+        global_settings_client:
+            spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                channel_filter.clone(),
+            ),
         mcp_registry_client: mcp_registry_client_filter,
         backend_registry_client: backend_registry_client_filter,
         ai_backend_control_plane_client: ai_backend_control_plane_client_filter,
@@ -437,6 +455,10 @@ async fn test_http_resource_management() {
         spear_next::proto::sms::execution_index_service_client::ExecutionIndexServiceClient::new(
             channel_filter.clone(),
         );
+    let execution_artifact_client_filter =
+        spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(
+            channel_filter.clone(),
+        );
     let mcp_registry_client_filter =
         spear_next::proto::sms::mcp_registry_service_client::McpRegistryServiceClient::new(
             channel_filter.clone(),
@@ -466,6 +488,11 @@ async fn test_http_resource_management() {
         instance_registry_client: instance_registry_client_filter,
         execution_registry_client: execution_registry_client_filter,
         execution_index_client: execution_index_client_filter,
+        execution_artifact_client: execution_artifact_client_filter,
+        global_settings_client:
+            spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                channel_filter.clone(),
+            ),
         mcp_registry_client: mcp_registry_client_filter,
         backend_registry_client: backend_registry_client_filter,
         ai_backend_control_plane_client: ai_backend_control_plane_client_filter,

@@ -19,6 +19,7 @@
 - 底层仍复用现有文件存储目录
 - `key` 当前等于兼容层文件 ID
 - `state/ref_count/pinned` 目前提供的是兼容默认值
+- 每个对象现在都会携带稳定的 `classification` 元数据，因此即使底层继续复用同一 blob backend，也能把上传对象与 execution artifacts 分层
 
 ## 路由
 
@@ -29,6 +30,10 @@
 查询参数：
 
 - `prefix`
+- `source`
+- `kind`
+- `usage`
+- `executable_type`
 - `limit`
 - `page_token`
 
@@ -44,7 +49,12 @@
       "updated_at": 1756656000,
       "state": "ready",
       "ref_count": 1,
-      "pinned": false
+      "pinned": false,
+      "classification": {
+        "source": "user_uploaded",
+        "kind": "executable_wasm",
+        "task_executable_types": ["wasm"]
+      }
     }
   ],
   "total_count": 1,
@@ -68,7 +78,12 @@
   "pinned": false,
   "name": "tool.wasm",
   "created_at": 1756656000,
-  "updated_at": 1756656000
+  "updated_at": 1756656000,
+  "classification": {
+    "source": "user_uploaded",
+    "kind": "executable_wasm",
+    "task_executable_types": ["wasm"]
+  }
 }
 ```
 
@@ -88,6 +103,7 @@
 - 可通过 header 传递：
   - `Content-Type`
   - `x-file-name`
+- 管理台上传路径会把 WASM 文件分类为 `executable_wasm`，其它文件分类为 `generic_file`
 
 响应示例：
 

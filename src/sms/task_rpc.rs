@@ -9,6 +9,7 @@ use crate::proto::sms::{
     UnregisterTaskRequest, UnregisterTaskResponse, UpdateTaskResultRequest,
     UpdateTaskResultResponse, UpdateTaskStatusRequest, UpdateTaskStatusResponse,
 };
+use crate::sms::running_execution_reconciler::reconcile_running_executions_for_task;
 use crate::sms::service::SmsServiceImpl;
 
 impl SmsServiceImpl {
@@ -315,6 +316,36 @@ impl TaskServiceTrait for SmsServiceImpl {
                 ),
                 task_id: req.task_id,
             }));
+        }
+
+        match reconcile_running_executions_for_task(
+            &self.instance_execution_index,
+            &self.unified_events,
+            &req.task_id,
+            "task_deleted",
+            now_ms,
+        )
+        .await
+        {
+            Ok(result) if result.reconciled > 0 => {
+                warn!(
+                    task_id = %req.task_id,
+                    scanned_running = result.scanned_running,
+                    reconciled = result.reconciled,
+                    "reconciled running executions before completing task deletion"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                return Ok(Response::new(CompleteTaskDeletionResponse {
+                    success: false,
+                    message: format!(
+                        "Failed to reconcile running executions before task deletion: {}",
+                        error
+                    ),
+                    task_id: req.task_id,
+                }));
+            }
         }
 
         let mut task_service = self.task_service.write().await;

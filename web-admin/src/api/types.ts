@@ -242,6 +242,46 @@ export type ExecutionDetail = {
   log_ref?: LogRef | null
 }
 
+export type ExecutionCaptureArtifact = {
+  layer: string
+  path: string
+  file_name: string
+  content_type?: string | null
+  content_encoding?: string | null
+  size_bytes: number
+  created_at_ms: number
+  metadata: Record<string, string>
+}
+
+export type ExecutionCapture = {
+  execution_id: string
+  capture_index: number
+  captured_at_ms: number
+  metadata: Record<string, string>
+  artifacts: ExecutionCaptureArtifact[]
+}
+
+export type ExecutionCaptureManifest = {
+  execution_id: string
+  next_capture_index: number
+  captures: ExecutionCapture[]
+}
+
+export type GetExecutionCapturesResponse = {
+  found: boolean
+  execution_id: string
+  manifest: ExecutionCaptureManifest
+}
+
+export type ExecutionArchiveSettings = {
+  execution_artifacts_enabled: boolean
+  updated_at_ms: number
+}
+
+export type GetExecutionArchiveSettingsResponse = {
+  settings: ExecutionArchiveSettings
+}
+
 export type InstanceDetail = {
   instance_id: string
   task_id: string

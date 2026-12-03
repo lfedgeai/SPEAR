@@ -1,4 +1,7 @@
-use crate::sms::blob_store::{BlobMetadata, BlobStoreError, PutBlobRequest};
+use crate::sms::blob_store::{
+    BlobClassification, BlobExecutableType, BlobKind, BlobMetadata, BlobSource, BlobStoreError,
+    BlobUsage, ListBlobsRequest, PutBlobRequest,
+};
 use crate::sms::gateway::GatewayState;
 use axum::body::Body;
 use axum::extract::Query;
@@ -21,6 +24,10 @@ pub struct ListObjectsQuery {
     pub prefix: Option<String>,
     pub limit: Option<usize>,
     pub page_token: Option<String>,
+    pub source: Option<BlobSource>,
+    pub kind: Option<BlobKind>,
+    pub usage: Option<BlobUsage>,
+    pub executable_type: Option<BlobExecutableType>,
 }
 
 /// Upload an object through the admin object API.
@@ -45,11 +52,13 @@ async fn upload_blob(
         .await
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     let store = state.blob_store.clone();
+    let classification = classify_uploaded_object(&headers.file_name, &headers.content_type);
     let created = store
         .put_blob(PutBlobRequest {
             name: Some(headers.file_name.clone()),
             content_type: Some(headers.content_type),
             bytes: bytes.to_vec(),
+            classification,
         })
         .await
         .map_err(blob_store_error_to_status)?;
@@ -199,7 +208,15 @@ pub async fn list_objects(
         .and_then(|value| value.parse::<usize>().ok());
     let store = state.blob_store.clone();
     let page = store
-        .list_blobs(params.prefix.as_deref(), params.limit, offset)
+        .list_blobs(ListBlobsRequest {
+            query: params.prefix.clone(),
+            source: params.source,
+            kind: params.kind,
+            usage: params.usage,
+            executable_type: params.executable_type,
+            limit: params.limit,
+            offset,
+        })
         .await
         .map_err(blob_store_error_to_status)?;
     let consumed = page.items.len();
@@ -216,6 +233,7 @@ pub async fn list_objects(
                 "state": "ready",
                 "ref_count": item.ref_count,
                 "pinned": item.pinned,
+                "classification": blob_classification_response(&item.classification),
             })
         })
         .collect::<Vec<_>>();
@@ -259,6 +277,7 @@ fn blob_metadata_response(meta: BlobMetadata) -> serde_json::Value {
         "updated_at": meta.updated_at.or(meta.created_at),
         "ref_count": meta.ref_count,
         "pinned": meta.pinned,
+        "classification": blob_classification_response(&meta.classification),
     })
 }
 
@@ -271,7 +290,43 @@ fn lifecycle_response(meta: BlobMetadata) -> serde_json::Value {
         "ref_count": meta.ref_count,
         "pinned": meta.pinned,
         "state": "ready",
+        "classification": blob_classification_response(&meta.classification),
     })
+}
+
+/// Return the classification payload shared by list/detail/lifecycle responses.
+/// 返回列表、详情与生命周期响应共享的分类载荷。
+fn blob_classification_response(classification: &BlobClassification) -> serde_json::Value {
+    json!({
+        "source": classification.source,
+        "kind": classification.kind,
+        "task_executable_types": classification.task_executable_types,
+    })
+}
+
+/// Classify one uploaded object so user assets and system artifacts stop sharing one product bucket.
+/// 对上传对象做分类，避免用户资产与系统产物继续共享同一产品语义桶。
+fn classify_uploaded_object(file_name: &str, content_type: &str) -> BlobClassification {
+    let is_wasm = content_type.eq_ignore_ascii_case("application/wasm")
+        || file_name.to_ascii_lowercase().ends_with(".wasm");
+    BlobClassification {
+        source: BlobSource::UserUploaded,
+        kind: if is_wasm {
+            BlobKind::ExecutableWasm
+        } else {
+            BlobKind::GenericFile
+        },
+        task_executable_types: if is_wasm {
+            vec![BlobExecutableType::Wasm]
+        } else {
+            vec![
+                BlobExecutableType::Binary,
+                BlobExecutableType::Script,
+                BlobExecutableType::Container,
+                BlobExecutableType::Process,
+            ]
+        },
+    }
 }
 
 /// Translate storage errors into HTTP status codes.
@@ -332,5 +387,26 @@ mod tests {
     #[test]
     fn parse_blob_id_rejects_invalid_keys() {
         assert_eq!(parse_blob_id("not-a-uuid"), Err(StatusCode::NOT_FOUND));
+    }
+
+    #[test]
+    fn classify_uploaded_object_marks_wasm_as_task_executable() {
+        let wasm = classify_uploaded_object("demo.wasm", "application/wasm");
+        let text = classify_uploaded_object("notes.txt", "text/plain");
+
+        assert_eq!(wasm.source, BlobSource::UserUploaded);
+        assert_eq!(wasm.kind, BlobKind::ExecutableWasm);
+        assert_eq!(wasm.task_executable_types, vec![BlobExecutableType::Wasm]);
+
+        assert_eq!(text.kind, BlobKind::GenericFile);
+        assert_eq!(
+            text.task_executable_types,
+            vec![
+                BlobExecutableType::Binary,
+                BlobExecutableType::Script,
+                BlobExecutableType::Container,
+                BlobExecutableType::Process,
+            ]
+        );
     }
 }

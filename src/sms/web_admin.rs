@@ -1,6 +1,6 @@
 use anyhow::Result;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{Request, StatusCode};
 use axum::middleware;
 use axum::middleware::Next;
 use axum::response::IntoResponse;
@@ -10,6 +10,7 @@ use axum::{
     Router,
 };
 use futures::StreamExt;
+use include_dir::{include_dir, Dir};
 use serde_json::json;
 use std::convert::Infallible;
 use std::net::SocketAddr;
@@ -55,12 +56,15 @@ use crate::proto::spearlet::{
 
 mod ai_backend_admin;
 mod credential_mcp_admin;
+mod global_settings_admin;
 mod invocation_flow;
 mod node_rpc;
 mod presenter;
 mod router;
 mod task_admin;
 mod types;
+
+static ADMIN_ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/assets/admin");
 
 pub(crate) use ai_backend_admin::{
     create_ai_backend_admin, delete_ai_backend_admin, delete_ai_backend_placement_admin,
@@ -74,6 +78,10 @@ pub(crate) use credential_mcp_admin::{
     delete_credential_admin, delete_mcp_server, get_mcp_server, list_credentials_admin,
     list_mcp_servers, preview_mcp_server, upsert_credential_admin, upsert_mcp_server,
     McpServerPreviewBody, McpServerUpsertBody, UpsertCredentialBody,
+};
+pub(crate) use global_settings_admin::{
+    get_execution_archive_settings_admin, update_execution_archive_settings_admin,
+    UpdateExecutionArchiveSettingsBody,
 };
 pub(crate) use task_admin::{
     create_task, delete_task_admin, get_task_detail, list_tasks, CreateTaskBody, DeleteTaskBody,
@@ -148,6 +156,14 @@ impl WebAdminServer {
             crate::proto::sms::execution_index_service_client::ExecutionIndexServiceClient::new(
                 channel.clone(),
             );
+        let execution_artifact_client =
+            crate::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(
+                channel.clone(),
+            );
+        let global_settings_client =
+            crate::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                channel.clone(),
+            );
         let mcp_registry_client = McpRegistryServiceClient::new(channel.clone());
         let backend_registry_client = BackendRegistryServiceClient::new(channel.clone());
         let ai_backend_control_plane_client =
@@ -162,6 +178,8 @@ impl WebAdminServer {
             instance_registry_client,
             execution_registry_client,
             execution_index_client,
+            execution_artifact_client,
+            global_settings_client,
             mcp_registry_client,
             backend_registry_client,
             ai_backend_control_plane_client,
@@ -864,6 +882,51 @@ async fn get_execution_admin(
     }
 }
 
+async fn delete_execution_admin(
+    state: GatewayState,
+    Path(execution_id): Path<String>,
+) -> Json<AdminExecutionMutationResponse> {
+    use crate::proto::sms::DeleteExecutionRequest;
+    if execution_id.trim().is_empty() {
+        return Json(AdminExecutionMutationResponse {
+            success: false,
+            node_uuid: None,
+            execution_id: None,
+            final_status: None,
+            message: "execution_id is required".to_string(),
+        });
+    }
+    let mut client = state.execution_index_client.clone();
+    match client
+        .delete_execution(tonic::Request::new(DeleteExecutionRequest {
+            execution_id: execution_id.clone(),
+        }))
+        .await
+    {
+        Ok(response) => {
+            let inner = response.into_inner();
+            Json(AdminExecutionMutationResponse {
+                success: inner.deleted || !inner.found,
+                node_uuid: None,
+                execution_id: Some(execution_id),
+                final_status: None,
+                message: if inner.deleted {
+                    "execution history deleted".to_string()
+                } else {
+                    "execution history already absent".to_string()
+                },
+            })
+        }
+        Err(error) => Json(AdminExecutionMutationResponse {
+            success: false,
+            node_uuid: None,
+            execution_id: Some(execution_id),
+            final_status: None,
+            message: error.to_string(),
+        }),
+    }
+}
+
 async fn get_node_detail(
     state: GatewayState,
     Path(uuid): Path<String>,
@@ -953,81 +1016,105 @@ async fn get_stats(state: GatewayState) -> Json<serde_json::Value> {
 }
 
 async fn admin_index() -> Html<&'static str> {
-    Html(include_str!("../../assets/admin/index.html"))
+    Html(
+        ADMIN_ASSETS
+            .get_file("index.html")
+            .and_then(|file| file.contents_utf8())
+            .expect("embedded admin index.html"),
+    )
 }
 
-async fn admin_static(headers: HeaderMap, Path(path): Path<String>) -> impl IntoResponse {
+/// Map embedded admin asset paths to HTTP content types.
+/// 将内嵌 admin 静态资源路径映射到 HTTP content type。
+fn admin_asset_content_type(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or_default() {
+        "js" => "application/javascript",
+        "css" => "text/css",
+        "html" => "text/html",
+        "json" => "application/json",
+        "map" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Stable entry assets should revalidate, while hashed chunks can be cached aggressively.
+/// 稳定入口资源需要强制重新校验，而带 hash 的 chunk 可以积极缓存。
+fn admin_asset_cache_control(path: &str) -> &'static str {
+    match path {
+        "index.html" | "main.js" | "main.css" => "no-cache, no-store, must-revalidate",
+        _ => "public, max-age=31536000, immutable",
+    }
+}
+
+/// Reject suspicious path traversal input before looking up embedded assets.
+/// 在查找内嵌静态资源前拒绝可疑的路径穿越输入。
+fn normalize_admin_asset_path(path: &str) -> Option<&str> {
     let path = path.trim_start_matches('/');
-    let enc = headers
-        .get(axum::http::header::ACCEPT_ENCODING)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_lowercase();
-    let (bytes, mime, content_encoding) = match (path, enc.as_str()) {
-        ("main.js", enc) if enc.contains("br") => (
-            include_bytes!(concat!(env!("OUT_DIR"), "/main.js.br")).as_ref(),
-            "application/javascript",
-            Some("br"),
-        ),
-        ("main.js", enc) if enc.contains("gzip") => (
-            include_bytes!(concat!(env!("OUT_DIR"), "/main.js.gz")).as_ref(),
-            "application/javascript",
-            Some("gzip"),
-        ),
-        ("main.css", enc) if enc.contains("br") => (
-            include_bytes!(concat!(env!("OUT_DIR"), "/main.css.br")).as_ref(),
-            "text/css",
-            Some("br"),
-        ),
-        ("main.css", enc) if enc.contains("gzip") => (
-            include_bytes!(concat!(env!("OUT_DIR"), "/main.css.gz")).as_ref(),
-            "text/css",
-            Some("gzip"),
-        ),
-        ("index.html", enc) if enc.contains("br") => (
-            include_bytes!(concat!(env!("OUT_DIR"), "/index.html.br")).as_ref(),
-            "text/html",
-            Some("br"),
-        ),
-        ("index.html", enc) if enc.contains("gzip") => (
-            include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz")).as_ref(),
-            "text/html",
-            Some("gzip"),
-        ),
-        ("main.js", _) => (
-            include_bytes!("../../assets/admin/main.js").as_ref(),
-            "application/javascript",
-            None,
-        ),
-        ("main.css", _) => (
-            include_bytes!("../../assets/admin/main.css").as_ref(),
-            "text/css",
-            None,
-        ),
-        ("index.html", _) => (
-            include_bytes!("../../assets/admin/index.html").as_ref(),
-            "text/html",
-            None,
-        ),
-        _ => return axum::http::StatusCode::NOT_FOUND.into_response(),
+    if path.is_empty()
+        || path.split('/').any(|segment| {
+            segment.is_empty() || segment == "." || segment == ".." || segment.contains('\\')
+        })
+    {
+        return None;
+    }
+    Some(path)
+}
+
+async fn admin_static(Path(path): Path<String>) -> impl IntoResponse {
+    let Some(path) = normalize_admin_asset_path(&path) else {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
     };
+    let Some(file) = ADMIN_ASSETS.get_file(path) else {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    };
+    let bytes = file.contents();
+    let mime = admin_asset_content_type(path);
     let mut resp = axum::response::Response::new(bytes.into());
     resp.headers_mut()
         .insert(CONTENT_TYPE, mime.parse().unwrap());
-    // Reduce caching to ensure UI updates are visible / 减少缓存以确保前端更新可见
-    let cache = match path {
-        "index.html" | "main.js" | "main.css" => "no-cache, no-store, must-revalidate",
-        _ => "public, max-age=31536000",
-    };
-    resp.headers_mut()
-        .insert(CACHE_CONTROL, cache.parse().unwrap());
-    resp.headers_mut()
-        .insert(axum::http::header::VARY, "Accept-Encoding".parse().unwrap());
-    if let Some(ce) = content_encoding {
-        resp.headers_mut()
-            .insert(axum::http::header::CONTENT_ENCODING, ce.parse().unwrap());
-    }
+    resp.headers_mut().insert(
+        CACHE_CONTROL,
+        admin_asset_cache_control(path).parse().unwrap(),
+    );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{admin_asset_cache_control, admin_asset_content_type, normalize_admin_asset_path};
+
+    #[test]
+    fn admin_asset_helpers_cover_chunk_paths() {
+        assert_eq!(
+            normalize_admin_asset_path("chunks/editor-abc123.js"),
+            Some("chunks/editor-abc123.js")
+        );
+        assert_eq!(
+            admin_asset_content_type("chunks/editor-abc123.js"),
+            "application/javascript"
+        );
+        assert_eq!(
+            admin_asset_cache_control("chunks/editor-abc123.js"),
+            "public, max-age=31536000, immutable"
+        );
+    }
+
+    #[test]
+    fn admin_asset_helpers_reject_path_traversal_and_keep_entry_uncached() {
+        assert_eq!(normalize_admin_asset_path("../main.js"), None);
+        assert_eq!(normalize_admin_asset_path("chunks/../main.js"), None);
+        assert_eq!(
+            admin_asset_cache_control("index.html"),
+            "no-cache, no-store, must-revalidate"
+        );
+    }
 }
 
 async fn nodes_stream(

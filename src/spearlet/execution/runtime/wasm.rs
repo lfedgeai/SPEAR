@@ -12,6 +12,7 @@ use super::{
 };
 use crate::spearlet::execution::artifact_fetch;
 use crate::spearlet::execution::{
+    archive::{ArchiveLogLine, ExecutionArchiveWriter},
     instance::{InstanceConfig, InstanceResourceLimits, TaskInstance},
     ExecutionError, ExecutionResult, InstanceStatus, DEFAULT_ENTRY_FUNCTION_NAME,
 };
@@ -243,6 +244,9 @@ pub struct WasmRuntime {
     instance_lifecycle_sender: Arc<
         parking_lot::RwLock<Option<tokio::sync::mpsc::UnboundedSender<InstanceLifecycleEvent>>>,
     >,
+    /// Shared execution archive writer injected by the manager.
+    /// 由 manager 注入的共享 execution archive writer。
+    archive_writer: Arc<parking_lot::RwLock<Option<Arc<dyn ExecutionArchiveWriter>>>>,
 }
 
 impl WasmRuntime {
@@ -268,6 +272,7 @@ impl WasmRuntime {
             runtime_config: runtime_config.clone(),
             module_cache: Arc::new(Mutex::new(HashMap::new())),
             instance_lifecycle_sender: Arc::new(parking_lot::RwLock::new(None)),
+            archive_writer: Arc::new(parking_lot::RwLock::new(None)),
         })
     }
 
@@ -304,6 +309,7 @@ impl WasmRuntime {
 
     /// Convert a panic payload into a readable string.
     /// 将 panic 载荷转换为可读字符串。
+    #[cfg(feature = "wasmedge")]
     fn panic_payload_to_string(payload: Box<dyn std::any::Any + Send>) -> String {
         if let Some(message) = payload.downcast_ref::<&'static str>() {
             return (*message).to_string();
@@ -511,6 +517,7 @@ impl WasmRuntime {
         let task_policy = std::sync::Arc::new(
             crate::spearlet::mcp::task_subset::parse_task_config(&instance.config.task_config),
         );
+        let archive_writer = self.archive_writer.read().clone();
         let lifecycle_sender = self.lifecycle_sender();
         let instance_for_events = instance.clone();
         let startup_wait_ms = self
@@ -560,6 +567,7 @@ impl WasmRuntime {
                     task_id.clone(),
                     task_policy.clone(),
                     instance_id.clone(),
+                    archive_writer.clone(),
                 ) {
                     Ok(import) => import,
                     Err(error) => {
@@ -828,7 +836,7 @@ impl WasmRuntime {
             tokio::runtime::Handle::try_current().map_err(|_| ExecutionError::RuntimeError {
                 message: "tokio runtime is required to start wasm worker".to_string(),
             })?;
-        let _ = handle.spawn_blocking(worker);
+        std::mem::drop(handle.spawn_blocking(worker));
         let startup = tokio::time::timeout(
             Duration::from_millis(startup_wait_ms),
             tokio::task::spawn_blocking(move || startup_rx.recv()),
@@ -860,6 +868,8 @@ impl WasmRuntime {
 
         #[cfg(feature = "wasmedge")]
         let _ = input_data;
+        #[cfg(not(feature = "wasmedge"))]
+        let _ = (execution_id, timeout_ms, context_data);
 
         #[cfg(feature = "wasmedge")]
         let output = {
@@ -1042,6 +1052,88 @@ impl Runtime for WasmRuntime {
         *self.instance_lifecycle_sender.write() = Some(sender);
     }
 
+    /// Bind the shared archive writer so host-side cchat calls can persist execution artifacts.
+    /// 绑定共享 archive writer，使 host 侧 cchat 调用能够持久化 execution artifacts。
+    fn bind_archive_writer(&mut self, archive_writer: Arc<dyn ExecutionArchiveWriter>) {
+        *self.archive_writer.write() = Some(archive_writer);
+    }
+
+    /// Reset the host-side per-execution WASM log ring before a new execution starts.
+    /// 在新的 execution 开始前重置 host 侧按 execution 维度维护的 WASM 日志 ring。
+    async fn prepare_execution_logs(
+        &self,
+        _instance: &Arc<TaskInstance>,
+        execution_id: &str,
+    ) -> ExecutionResult<()> {
+        crate::spearlet::execution::host_api::clear_wasm_logs_by_execution(execution_id);
+        Ok(())
+    }
+
+    /// Flush WASM guest logs captured in the host-side ring into the shared archive.
+    /// 将 host 侧 ring 中缓存的 WASM guest 日志刷新到共享 archive。
+    async fn flush_execution_logs(
+        &self,
+        _instance: &Arc<TaskInstance>,
+        execution_id: &str,
+        runtime_log_cursor: &mut u64,
+        archive_next_seq: &mut u64,
+        archive_writer: &dyn ExecutionArchiveWriter,
+    ) -> ExecutionResult<()> {
+        let logs = crate::spearlet::execution::host_api::get_wasm_logs_by_execution(
+            execution_id,
+            Some(*runtime_log_cursor),
+            4096,
+        );
+        debug!(
+            execution_id = %execution_id,
+            count = logs.len(),
+            "wasm_runtime.flush_execution_logs.called"
+        );
+        if logs.is_empty() {
+            return Ok(());
+        }
+
+        if let Some(last) = logs.last() {
+            *runtime_log_cursor = (*runtime_log_cursor).max(last.seq);
+        }
+
+        debug!(
+            execution_id = %execution_id,
+            count = logs.len(),
+            logs = ?logs,
+            "wasm_runtime.flush_execution_logs"
+        );
+
+        let mut batch = Vec::new();
+        for entry in logs {
+            batch.push(ArchiveLogLine {
+                ts_ms: Some(entry.ts_ms),
+                stream: Some("wasm".to_string()),
+                level: Some(entry.level),
+                message: entry.message,
+            });
+            if batch.len() >= 200 {
+                let result = archive_writer
+                    .append_logs(execution_id, *archive_next_seq, std::mem::take(&mut batch))
+                    .await
+                    .map_err(ExecutionError::from)?;
+                if result.next_seq > 0 {
+                    *archive_next_seq = (*archive_next_seq).max(result.next_seq);
+                }
+            }
+        }
+        if !batch.is_empty() {
+            let result = archive_writer
+                .append_logs(execution_id, *archive_next_seq, batch)
+                .await
+                .map_err(ExecutionError::from)?;
+            if result.next_seq > 0 {
+                *archive_next_seq = (*archive_next_seq).max(result.next_seq);
+            }
+        }
+        Ok(())
+    }
+
     async fn create_instance(&self, config: &InstanceConfig) -> ExecutionResult<Arc<TaskInstance>> {
         debug!("WasmRuntime::create_instance task_id={}", config.task_id);
         let instance = Arc::new(TaskInstance::new(config.task_id.clone(), config.clone()));
@@ -1147,62 +1239,57 @@ impl Runtime for WasmRuntime {
 
         #[cfg(not(feature = "wasmedge"))]
         {
-            instance.set_status(InstanceStatus::Stopped);
-            Self::emit_instance_lifecycle_event(
-                self.lifecycle_sender().as_ref(),
-                instance,
-                InstanceLifecycleState::Stopped,
-                None,
-                Some("stop"),
-                HashMap::new(),
-            );
-            return Ok(());
+            // Fall through to the shared stopped-state epilogue below.
+            // 这里直接落到下面统一的 stopped 收尾逻辑，避免不同 feature 分支重复状态更新。
         }
 
-        let wasm_handle = instance
-            .get_runtime_handle::<WasmInstanceHandle>()
-            .ok_or_else(|| ExecutionError::RuntimeError {
-                message: "No WASM instance handle found".to_string(),
-            })?;
+        #[cfg(feature = "wasmedge")]
+        {
+            let wasm_handle = instance
+                .get_runtime_handle::<WasmInstanceHandle>()
+                .ok_or_else(|| ExecutionError::RuntimeError {
+                    message: "No WASM instance handle found".to_string(),
+                })?;
 
-        let mut rx_guard = wasm_handle.req_rx.lock().await;
-        if rx_guard.is_some() {
-            let _ = rx_guard.take();
+            let mut rx_guard = wasm_handle.req_rx.lock().await;
+            if rx_guard.is_some() {
+                let _ = rx_guard.take();
+                drop(rx_guard);
+                {
+                    let mut state = wasm_handle.state.lock().await;
+                    state.is_running = false;
+                    state.current_function = None;
+                }
+                instance.set_status(InstanceStatus::Stopped);
+                Self::emit_instance_lifecycle_event(
+                    self.lifecycle_sender().as_ref(),
+                    instance,
+                    InstanceLifecycleState::Stopped,
+                    None,
+                    Some("stop"),
+                    HashMap::new(),
+                );
+                return Ok(());
+            }
             drop(rx_guard);
+
+            let _g = wasm_handle.exec_lock.lock().await;
+            let (tx, rx) = std::sync::mpsc::channel::<ExecutionResult<Vec<u8>>>();
+            let req = WasmWorkerRequest::Stop { reply_tx: tx };
+            if let Err(error) = wasm_handle.req_tx.send(req) {
+                tracing::warn!(
+                    instance_id = %instance.id(),
+                    error = %error,
+                    "wasm worker already unavailable during stop; treating as stopped"
+                );
+            } else {
+                let _ = tokio::task::spawn_blocking(move || rx.recv()).await;
+            }
             {
                 let mut state = wasm_handle.state.lock().await;
                 state.is_running = false;
                 state.current_function = None;
             }
-            instance.set_status(InstanceStatus::Stopped);
-            Self::emit_instance_lifecycle_event(
-                self.lifecycle_sender().as_ref(),
-                instance,
-                InstanceLifecycleState::Stopped,
-                None,
-                Some("stop"),
-                HashMap::new(),
-            );
-            return Ok(());
-        }
-        drop(rx_guard);
-
-        let _g = wasm_handle.exec_lock.lock().await;
-        let (tx, rx) = std::sync::mpsc::channel::<ExecutionResult<Vec<u8>>>();
-        let req = WasmWorkerRequest::Stop { reply_tx: tx };
-        if let Err(error) = wasm_handle.req_tx.send(req) {
-            tracing::warn!(
-                instance_id = %instance.id(),
-                error = %error,
-                "wasm worker already unavailable during stop; treating as stopped"
-            );
-        } else {
-            let _ = tokio::task::spawn_blocking(move || rx.recv()).await;
-        }
-        {
-            let mut state = wasm_handle.state.lock().await;
-            state.is_running = false;
-            state.current_function = None;
         }
         instance.set_status(InstanceStatus::Stopped);
         Self::emit_instance_lifecycle_event(
@@ -1930,6 +2017,12 @@ mod wasm_runtime_thread_tests {
 #[cfg(test)]
 mod wasm_runtime_tests {
     use super::*;
+    use crate::spearlet::execution::archive::{
+        ArchiveAppendResult, ArchiveArtifact, ArchiveError, ArchiveLogLine, ExecutionArchiveWriter,
+    };
+    use crate::spearlet::execution::host_api::{
+        clear_wasm_logs_by_execution, set_current_wasm_execution_id, DefaultHostApi,
+    };
     use crate::spearlet::execution::instance::{
         InstanceConfig, InstanceResourceLimits, InstanceStatus, NetworkConfig, TaskInstance,
     };
@@ -1963,6 +2056,119 @@ mod wasm_runtime_tests {
         }
     }
 
+    #[derive(Debug, Default)]
+    struct RecordingArchiveWriter {
+        lines: parking_lot::Mutex<Vec<ArchiveLogLine>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ExecutionArchiveWriter for RecordingArchiveWriter {
+        async fn append_logs(
+            &self,
+            _execution_id: &str,
+            next_seq: u64,
+            lines: Vec<ArchiveLogLine>,
+        ) -> Result<ArchiveAppendResult, ArchiveError> {
+            let accepted = lines.len() as u64;
+            self.lines.lock().extend(lines);
+            Ok(ArchiveAppendResult {
+                acked_seq: next_seq.saturating_add(accepted).saturating_sub(1),
+                next_seq: next_seq.saturating_add(accepted),
+                truncated: false,
+                accepted,
+            })
+        }
+
+        async fn put_artifact(
+            &self,
+            _execution_id: &str,
+            _artifact: ArchiveArtifact,
+        ) -> Result<(), ArchiveError> {
+            Ok(())
+        }
+
+        async fn finalize(&self, _execution_id: &str) -> Result<(), ArchiveError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_flush_execution_logs_delegates_wasm_buffer_through_runtime_trait() {
+        let runtime = WasmRuntime::new(&rt_cfg()).unwrap();
+        let instance = Arc::new(TaskInstance::new(
+            "task-1".to_string(),
+            dummy_instance_config(),
+        ));
+        let writer = RecordingArchiveWriter::default();
+        let execution_id = "exec-flush-runtime-trait";
+        clear_wasm_logs_by_execution(execution_id);
+
+        let api = DefaultHostApi::new(rt_cfg()).with_instance_id("inst-1".to_string());
+        set_current_wasm_execution_id(Some(execution_id.to_string()));
+        api.wasm_log_write("info", "hello-from-wasm");
+        set_current_wasm_execution_id(None);
+
+        let mut runtime_log_cursor = 0;
+        let mut archive_next_seq = 1;
+        runtime
+            .flush_execution_logs(
+                &instance,
+                execution_id,
+                &mut runtime_log_cursor,
+                &mut archive_next_seq,
+                &writer,
+            )
+            .await
+            .unwrap();
+
+        let lines = writer.lines.lock().clone();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].stream.as_deref(), Some("wasm"));
+        assert_eq!(lines[0].message, "hello-from-wasm");
+        assert!(runtime_log_cursor >= 1);
+        assert_eq!(archive_next_seq, 2);
+
+        clear_wasm_logs_by_execution(execution_id);
+    }
+
+    #[tokio::test]
+    async fn test_prepare_execution_logs_clears_previous_wasm_buffer() {
+        let runtime = WasmRuntime::new(&rt_cfg()).unwrap();
+        let instance = Arc::new(TaskInstance::new(
+            "task-1".to_string(),
+            dummy_instance_config(),
+        ));
+        let execution_id = "exec-prepare-runtime-trait";
+        clear_wasm_logs_by_execution(execution_id);
+
+        let api = DefaultHostApi::new(rt_cfg()).with_instance_id("inst-1".to_string());
+        set_current_wasm_execution_id(Some(execution_id.to_string()));
+        api.wasm_log_write("info", "stale-log");
+        set_current_wasm_execution_id(None);
+        assert!(
+            !crate::spearlet::execution::host_api::get_wasm_logs_by_execution(
+                execution_id,
+                None,
+                10
+            )
+            .is_empty()
+        );
+
+        runtime
+            .prepare_execution_logs(&instance, execution_id)
+            .await
+            .unwrap();
+
+        assert!(
+            crate::spearlet::execution::host_api::get_wasm_logs_by_execution(
+                execution_id,
+                None,
+                10
+            )
+            .is_empty()
+        );
+    }
+
     #[tokio::test]
     async fn test_execute_updates_state_and_stats() {
         let rt = WasmRuntime::new(&rt_cfg()).unwrap();
@@ -1987,9 +2193,9 @@ mod wasm_runtime_tests {
         };
 
         let (tx, rx) = std::sync::mpsc::channel::<WasmWorkerRequest>();
-        std::thread::spawn(move || loop {
-            match rx.recv() {
-                Ok(r) => match r {
+        std::thread::spawn(move || {
+            while let Ok(r) = rx.recv() {
+                match r {
                     WasmWorkerRequest::Stop { reply_tx } => {
                         let _ = reply_tx.send(Ok(Vec::new()));
                         break;
@@ -1997,8 +2203,7 @@ mod wasm_runtime_tests {
                     WasmWorkerRequest::Invoke { reply_tx, .. } => {
                         let _ = reply_tx.send(Ok(b"[]".to_vec()));
                     }
-                },
-                Err(_) => break,
+                }
             }
         });
 
@@ -2056,9 +2261,9 @@ mod wasm_runtime_tests {
         };
 
         let (tx, rx) = std::sync::mpsc::channel::<WasmWorkerRequest>();
-        std::thread::spawn(move || loop {
-            match rx.recv() {
-                Ok(r) => match r {
+        std::thread::spawn(move || {
+            while let Ok(r) = rx.recv() {
+                match r {
                     WasmWorkerRequest::Stop { reply_tx } => {
                         let _ = reply_tx.send(Ok(Vec::new()));
                         break;
@@ -2067,8 +2272,7 @@ mod wasm_runtime_tests {
                         std::thread::sleep(Duration::from_millis(150));
                         let _ = reply_tx.send(Ok(Vec::new()));
                     }
-                },
-                Err(_) => break,
+                }
             }
         });
 
@@ -2132,9 +2336,9 @@ mod wasm_runtime_tests {
             current_function: None,
         };
         let (tx, rx) = std::sync::mpsc::channel::<WasmWorkerRequest>();
-        std::thread::spawn(move || loop {
-            match rx.recv() {
-                Ok(r) => match r {
+        std::thread::spawn(move || {
+            while let Ok(r) = rx.recv() {
+                match r {
                     WasmWorkerRequest::Stop { reply_tx } => {
                         let _ = reply_tx.send(Ok(Vec::new()));
                         break;
@@ -2142,8 +2346,7 @@ mod wasm_runtime_tests {
                     WasmWorkerRequest::Invoke { reply_tx, .. } => {
                         let _ = reply_tx.send(Ok(Vec::new()));
                     }
-                },
-                Err(_) => break,
+                }
             }
         });
         let handle = WasmInstanceHandle {

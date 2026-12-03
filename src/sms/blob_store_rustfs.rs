@@ -1,6 +1,7 @@
 use crate::sms::blob_store::{
-    BlobContent, BlobListPage, BlobMetadata, BlobStore, BlobStoreError, BlobStoreStatus,
-    BlobSummary, PutBlobRequest, SharedBlobStore,
+    filter_blob_summaries, infer_blob_classification, BlobContent, BlobExecutableType, BlobKind,
+    BlobListPage, BlobMetadata, BlobSource, BlobStore, BlobStoreError, BlobStoreStatus,
+    BlobSummary, ListBlobsRequest, PutBlobRequest, SharedBlobStore,
 };
 use crate::sms::config::RustfsObjectStorageConfig;
 use async_trait::async_trait;
@@ -192,6 +193,10 @@ impl BlobStore for RustFsBlobStore {
             updated_at: Some(created_at),
             ref_count: 0,
             pinned: false,
+            task_executable_types: Some(request.classification.task_executable_types.clone()),
+            source: Some(request.classification.source),
+            kind: Some(request.classification.kind),
+            selectable_for_task_executable: None,
         };
         self.write_sidecar_metadata(&meta).await?;
         Ok(meta.into_blob_metadata())
@@ -241,12 +246,7 @@ impl BlobStore for RustFsBlobStore {
         Ok(())
     }
 
-    async fn list_blobs(
-        &self,
-        prefix: Option<&str>,
-        limit: Option<usize>,
-        offset: Option<usize>,
-    ) -> Result<BlobListPage, BlobStoreError> {
+    async fn list_blobs(&self, request: ListBlobsRequest) -> Result<BlobListPage, BlobStoreError> {
         self.ensure_bucket_ready().await?;
 
         let metadata_keys = self
@@ -271,26 +271,16 @@ impl BlobStore for RustFsBlobStore {
                 updated_at: meta.updated_at.or(meta.created_at).unwrap_or(0),
                 ref_count: meta.ref_count,
                 pinned: meta.pinned,
+                classification: meta.classification(),
             });
         }
 
         items.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-
-        if let Some(prefix) = prefix.map(str::trim).filter(|value| !value.is_empty()) {
-            let needle = prefix.to_lowercase();
-            items.retain(|item| {
-                item.key.to_lowercase().contains(&needle)
-                    || item
-                        .name
-                        .as_ref()
-                        .map(|name| name.to_lowercase().contains(&needle))
-                        .unwrap_or(false)
-            });
-        }
+        filter_blob_summaries(&mut items, &request);
 
         let total_count = items.len();
-        let limit = limit.unwrap_or(100);
-        let offset = offset.unwrap_or(0);
+        let limit = request.limit.unwrap_or(100);
+        let offset = request.offset.unwrap_or(0);
         let items = if offset >= items.len() {
             Vec::new()
         } else {
@@ -588,6 +578,14 @@ struct RustfsBlobMeta {
     ref_count: u32,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    task_executable_types: Option<Vec<BlobExecutableType>>,
+    #[serde(default)]
+    source: Option<BlobSource>,
+    #[serde(default)]
+    kind: Option<BlobKind>,
+    #[serde(default)]
+    selectable_for_task_executable: Option<bool>,
 }
 
 impl RustfsBlobMeta {
@@ -601,10 +599,26 @@ impl RustfsBlobMeta {
             updated_at: meta.updated_at,
             ref_count: meta.ref_count,
             pinned: meta.pinned,
+            task_executable_types: Some(meta.classification.task_executable_types.clone()),
+            source: Some(meta.classification.source),
+            kind: Some(meta.classification.kind),
+            selectable_for_task_executable: None,
         }
     }
 
+    fn classification(&self) -> crate::sms::blob_store::BlobClassification {
+        infer_blob_classification(
+            self.name.as_deref(),
+            self.content_type.as_deref(),
+            self.source,
+            self.kind,
+            self.task_executable_types.clone(),
+            self.selectable_for_task_executable,
+        )
+    }
+
     fn into_blob_metadata(self) -> BlobMetadata {
+        let classification = self.classification();
         BlobMetadata {
             key: self.id,
             name: self.name,
@@ -614,6 +628,7 @@ impl RustfsBlobMeta {
             updated_at: self.updated_at,
             ref_count: self.ref_count,
             pinned: self.pinned,
+            classification,
         }
     }
 }
@@ -624,16 +639,20 @@ fn blob_metadata_from_rustfs(
     sidecar: Option<RustfsBlobMeta>,
 ) -> BlobMetadata {
     match sidecar {
-        Some(meta) => BlobMetadata {
-            size: meta.len.unwrap_or(head.size),
-            key: key.to_string(),
-            name: meta.name,
-            content_type: meta.content_type.or(head.content_type),
-            created_at: meta.created_at,
-            updated_at: meta.updated_at.or(meta.created_at),
-            ref_count: meta.ref_count,
-            pinned: meta.pinned,
-        },
+        Some(meta) => {
+            let classification = meta.classification();
+            BlobMetadata {
+                size: meta.len.unwrap_or(head.size),
+                key: key.to_string(),
+                name: meta.name,
+                content_type: meta.content_type.or(head.content_type),
+                created_at: meta.created_at,
+                updated_at: meta.updated_at.or(meta.created_at),
+                ref_count: meta.ref_count,
+                pinned: meta.pinned,
+                classification,
+            }
+        }
         None => BlobMetadata {
             key: key.to_string(),
             name: None,
@@ -643,6 +662,7 @@ fn blob_metadata_from_rustfs(
             updated_at: None,
             ref_count: 0,
             pinned: false,
+            classification: infer_blob_classification(None, None, None, None, None, None),
         },
     }
 }
@@ -886,6 +906,11 @@ mod tests {
                 name: Some("demo.wasm".to_string()),
                 content_type: Some("application/wasm".to_string()),
                 bytes: vec![1, 2, 3, 4],
+                classification: crate::sms::blob_store::BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::ExecutableWasm,
+                    task_executable_types: vec![BlobExecutableType::Wasm],
+                },
             })
             .await
             .expect("put should succeed");
@@ -905,6 +930,11 @@ mod tests {
         assert_eq!(metadata.size, 4);
         assert_eq!(metadata.ref_count, 0);
         assert!(!metadata.pinned);
+        assert_eq!(metadata.classification.source, BlobSource::UserUploaded);
+        assert_eq!(
+            metadata.classification.task_executable_types,
+            vec![BlobExecutableType::Wasm]
+        );
     }
 
     #[tokio::test]
@@ -916,6 +946,16 @@ mod tests {
                 name: Some("artifact.bin".to_string()),
                 content_type: Some("application/octet-stream".to_string()),
                 bytes: vec![7; 8],
+                classification: crate::sms::blob_store::BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::GenericFile,
+                    task_executable_types: vec![
+                        BlobExecutableType::Binary,
+                        BlobExecutableType::Script,
+                        BlobExecutableType::Container,
+                        BlobExecutableType::Process,
+                    ],
+                },
             })
             .await
             .expect("put should succeed");
@@ -972,6 +1012,16 @@ mod tests {
                 name: Some("alpha.txt".to_string()),
                 content_type: Some("text/plain".to_string()),
                 bytes: b"alpha".to_vec(),
+                classification: crate::sms::blob_store::BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::GenericFile,
+                    task_executable_types: vec![
+                        BlobExecutableType::Binary,
+                        BlobExecutableType::Script,
+                        BlobExecutableType::Container,
+                        BlobExecutableType::Process,
+                    ],
+                },
             })
             .await
             .expect("first put should succeed");
@@ -980,12 +1030,27 @@ mod tests {
                 name: Some("beta.txt".to_string()),
                 content_type: Some("text/plain".to_string()),
                 bytes: b"beta".to_vec(),
+                classification: crate::sms::blob_store::BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::GenericFile,
+                    task_executable_types: vec![
+                        BlobExecutableType::Binary,
+                        BlobExecutableType::Script,
+                        BlobExecutableType::Container,
+                        BlobExecutableType::Process,
+                    ],
+                },
             })
             .await
             .expect("second put should succeed");
 
         let page = store
-            .list_blobs(Some("beta"), Some(10), Some(0))
+            .list_blobs(ListBlobsRequest {
+                query: Some("beta".to_string()),
+                limit: Some(10),
+                offset: Some(0),
+                ..Default::default()
+            })
             .await
             .expect("list should succeed");
         let status = store.status().await.expect("status should succeed");
@@ -997,5 +1062,57 @@ mod tests {
         assert!(status.healthy);
         assert_eq!(guard.ensure_bucket_calls, 1);
         assert_ne!(first.key, second.key);
+    }
+
+    #[tokio::test]
+    async fn rustfs_store_list_filters_by_usage_and_source() {
+        let client = Arc::new(InMemoryRustfsClient::default());
+        let store = test_store(client);
+
+        let _ = store
+            .put_blob(PutBlobRequest {
+                name: Some("tool.wasm".to_string()),
+                content_type: Some("application/wasm".to_string()),
+                bytes: vec![1],
+                classification: crate::sms::blob_store::BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::ExecutableWasm,
+                    task_executable_types: vec![BlobExecutableType::Wasm],
+                },
+            })
+            .await
+            .expect("put wasm should succeed");
+        let artifact = store
+            .put_blob(PutBlobRequest {
+                name: Some("semantic.json".to_string()),
+                content_type: Some("application/json".to_string()),
+                bytes: br#"{"ok":true}"#.to_vec(),
+                classification: crate::sms::blob_store::BlobClassification {
+                    source: BlobSource::ExecutionArtifact,
+                    kind: BlobKind::CaptureArtifact,
+                    task_executable_types: Vec::new(),
+                },
+            })
+            .await
+            .expect("put artifact should succeed");
+
+        let executable_page = store
+            .list_blobs(ListBlobsRequest {
+                usage: Some(crate::sms::blob_store::BlobUsage::TaskExecutable),
+                ..Default::default()
+            })
+            .await
+            .expect("usage list should succeed");
+        let artifact_page = store
+            .list_blobs(ListBlobsRequest {
+                source: Some(BlobSource::ExecutionArtifact),
+                ..Default::default()
+            })
+            .await
+            .expect("source list should succeed");
+
+        assert_eq!(executable_page.total_count, 1);
+        assert_eq!(artifact_page.total_count, 1);
+        assert_eq!(artifact_page.items[0].key, artifact.key);
     }
 }

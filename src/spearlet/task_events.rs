@@ -387,9 +387,11 @@ mod tests {
         .await
         .unwrap();
 
-        let mut cfg = SpearletConfig::default();
-        cfg.node_name = uuid::Uuid::new_v4().to_string();
-        let sub = TaskEventSubscriber::new(Arc::new(cfg.clone()), None, mgr.clone());
+        let cfg = SpearletConfig {
+            node_name: uuid::Uuid::new_v4().to_string(),
+            ..Default::default()
+        };
+        let sub = TaskEventSubscriber::new(Arc::new(cfg), None, mgr.clone());
 
         let mut meta = std::collections::HashMap::new();
         meta.insert("version".to_string(), "v1".to_string());
@@ -455,9 +457,11 @@ mod tests {
         .await
         .unwrap();
 
-        let mut cfg = SpearletConfig::default();
-        cfg.node_name = uuid::Uuid::new_v4().to_string();
-        let sub = TaskEventSubscriber::new(Arc::new(cfg.clone()), None, mgr.clone());
+        let cfg = SpearletConfig {
+            node_name: uuid::Uuid::new_v4().to_string(),
+            ..Default::default()
+        };
+        let sub = TaskEventSubscriber::new(Arc::new(cfg), None, mgr.clone());
 
         let uri = "http://example/abc";
         let sms_task = Task {
@@ -520,9 +524,11 @@ mod tests {
         .await
         .unwrap();
 
-        let mut cfg = SpearletConfig::default();
-        cfg.node_name = uuid::Uuid::new_v4().to_string();
-        let sub = TaskEventSubscriber::new(Arc::new(cfg.clone()), None, mgr.clone());
+        let cfg = SpearletConfig {
+            node_name: uuid::Uuid::new_v4().to_string(),
+            ..Default::default()
+        };
+        let sub = TaskEventSubscriber::new(Arc::new(cfg), None, mgr.clone());
         let sms_task = Task {
             task_id: "task-z".to_string(),
             name: "t".to_string(),
@@ -585,8 +591,10 @@ mod tests {
             }),
         )
         .unwrap();
-        let mut cfg = SpearletConfig::default();
-        cfg.sms_grpc_addr = sms_addr;
+        let cfg = SpearletConfig {
+            sms_grpc_addr: sms_addr,
+            ..Default::default()
+        };
         let mgr = TaskExecutionManager::new(
             TaskExecutionManagerConfig::default(),
             Arc::new(rm),

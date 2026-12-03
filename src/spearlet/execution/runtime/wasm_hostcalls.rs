@@ -560,7 +560,7 @@ fn call_wasm_tool_by_offset(
         .call_func(&mut func, args)
         .map_err(|_| SPEAR_ERR_INTERNAL)?;
     Ok(returns
-        .get(0)
+        .first()
         .map(|v| v.to_i32())
         .unwrap_or(SPEAR_ERR_INTERNAL))
 }
@@ -1115,7 +1115,7 @@ pub fn spear_log(
     let ptr = get_i32_arg(&input, 1).unwrap_or(-1);
     let len = get_i32_arg(&input, 2).unwrap_or(-1);
 
-    if len < 0 || len > SPEAR_LOG_MAX_BYTES {
+    if !(0..=SPEAR_LOG_MAX_BYTES).contains(&len) {
         return Ok(vec![WasmValue::from_i32(SPEAR_ERR_INVALID_CMD)]);
     }
 
@@ -1326,10 +1326,16 @@ pub fn build_spear_import_with_api(
     task_id: String,
     mcp_task_policy: std::sync::Arc<McpTaskPolicy>,
     instance_id: String,
+    archive_writer: Option<
+        std::sync::Arc<dyn crate::spearlet::execution::archive::ExecutionArchiveWriter>,
+    >,
 ) -> Result<ImportObject<DefaultHostApi>, ExecutionError> {
-    let api = DefaultHostApi::new(runtime_config)
+    let mut api = DefaultHostApi::new(runtime_config)
         .with_task_policy(task_id, mcp_task_policy)
         .with_instance_id(instance_id);
+    if let Some(archive_writer) = archive_writer {
+        api = api.with_archive_writer(archive_writer);
+    }
     let mut builder =
         ImportObjectBuilder::new("spear", api).map_err(|e| ExecutionError::RuntimeError {
             message: format!("create import builder error: {}", e),
@@ -1642,6 +1648,7 @@ mod tests {
             task_id,
             Arc::new(McpTaskPolicy::default()),
             instance_id.clone(),
+            None,
         )
         .unwrap();
         let spear_static = Box::leak(Box::new(spear_import));

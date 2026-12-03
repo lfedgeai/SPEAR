@@ -581,7 +581,7 @@ async fn test_scan_operations_edge_cases() {
             reverse: false,
         };
         let range_result = store.range(&range_options).await.unwrap();
-        assert!(range_result.len() > 0);
+        assert!(!range_result.is_empty());
 
         // Test range with same start and end
         // 测试相同开始和结束的范围

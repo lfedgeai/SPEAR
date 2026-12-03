@@ -40,6 +40,12 @@ fn create_mock_gateway_state() -> GatewayState {
         instance_registry_client: InstanceRegistryServiceClient::new(channel.clone()),
         execution_registry_client: ExecutionRegistryServiceClient::new(channel.clone()),
         execution_index_client: ExecutionIndexServiceClient::new(channel.clone()),
+        execution_artifact_client:
+            crate::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(channel.clone()),
+        global_settings_client:
+            crate::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                channel.clone(),
+            ),
         mcp_registry_client: McpRegistryServiceClient::new(channel.clone()),
         backend_registry_client: BackendRegistryServiceClient::new(channel.clone()),
         ai_backend_control_plane_client:

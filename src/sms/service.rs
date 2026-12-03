@@ -6,7 +6,10 @@ use tonic::{Request, Response, Status};
 
 use uuid::Uuid;
 
+use crate::sms::blob_store::{build_blob_store, BlobStoreError, SharedBlobStore};
 use crate::sms::config::SmsConfig;
+use crate::sms::execution_artifacts::ExecutionArtifactIndex;
+use crate::sms::global_settings::GlobalSettingsState;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
 use crate::sms::orphan_instance_cleanup::{
     cleanup_orphan_instances, task_exists, tombstone_orphan_instance,
@@ -18,6 +21,7 @@ use crate::sms::registry::mcp::{
     delete_mcp_record, list_mcp_records, restore_persisted_mcp_records, upsert_mcp_record,
 };
 use crate::sms::registry::state::{BackendRegistryState, McpRegistryState};
+use crate::sms::running_execution_reconciler::reconcile_stale_running_executions;
 use crate::sms::runtime::{
     build_runtime_stores, start_assignment_reconcile_loop, start_cleanup_loop,
 };
@@ -39,9 +43,11 @@ use crate::proto::sms::{
     admin_credential_service_server::AdminCredentialService as AdminCredentialServiceTrait,
     backend_registry_service_server::BackendRegistryService as BackendRegistryServiceTrait,
     events_service_server::EventsService as EventsServiceTrait,
+    execution_artifact_service_server::ExecutionArtifactService as ExecutionArtifactServiceTrait,
     execution_index_service_server::ExecutionIndexService as ExecutionIndexServiceTrait,
     execution_log_ingest_service_server::ExecutionLogIngestService as ExecutionLogIngestServiceTrait,
     execution_registry_service_server::ExecutionRegistryService as ExecutionRegistryServiceTrait,
+    global_settings_service_server::GlobalSettingsService as GlobalSettingsServiceTrait,
     instance_registry_service_server::InstanceRegistryService as InstanceRegistryServiceTrait,
     mcp_registry_service_server::McpRegistryService as McpRegistryServiceTrait,
     node_service_server::NodeService as NodeServiceTrait,
@@ -52,19 +58,28 @@ use crate::proto::sms::{
     BackendStatus,
     DeleteCredentialRequest,
     DeleteCredentialResponse,
+    DeleteExecutionRequest,
+    DeleteExecutionResponse,
     DeleteInstanceRequest,
     DeleteInstanceResponse,
     DeleteMcpServerRequest,
     DeleteMcpServerResponse,
     DeleteNodeRequest,
     DeleteNodeResponse,
+    DownloadExecutionArtifactRequest,
+    DownloadExecutionArtifactResponse,
     EventEnvelope,
     EventOp,
     Execution,
+    ExecutionArtifactMetadata,
     FinalizeExecutionLogsRequest,
     FinalizeExecutionLogsResponse,
+    GetExecutionArtifactRequest,
+    GetExecutionArtifactResponse,
     GetExecutionRequest,
     GetExecutionResponse,
+    GetGlobalExecutionArchiveSettingsRequest,
+    GetGlobalExecutionArchiveSettingsResponse,
     GetInstanceRequest,
     GetInstanceResponse,
     GetNodeBackendsRequest,
@@ -82,6 +97,8 @@ use crate::proto::sms::{
     ListCredentialMaterialsResponse,
     ListCredentialsRequest,
     ListCredentialsResponse,
+    ListExecutionArtifactsRequest,
+    ListExecutionArtifactsResponse,
     ListExecutionsRequest,
     ListExecutionsResponse,
     ListInstanceExecutionsRequest,
@@ -101,6 +118,8 @@ use crate::proto::sms::{
     NodeBackendSnapshot,
     PlaceInvocationRequest,
     PlaceInvocationResponse,
+    PutExecutionArtifactRequest,
+    PutExecutionArtifactResponse,
     // Node service messages / 节点服务消息
     RegisterNodeRequest,
     RegisterNodeResponse,
@@ -111,6 +130,8 @@ use crate::proto::sms::{
     ReportNodeBackendsRequest,
     ReportNodeBackendsResponse,
     SubscribeEventsRequest,
+    UpdateGlobalExecutionArchiveSettingsRequest,
+    UpdateGlobalExecutionArchiveSettingsResponse,
     UpdateNodeRequest,
     UpdateNodeResourceRequest,
     UpdateNodeResourceResponse,
@@ -140,22 +161,33 @@ use crate::proto::spearlet::{
 //     UnregisterSpearletRequest, UnregisterSpearletResponse,
 // };
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SmsServiceImpl {
     pub(crate) node_service: Arc<RwLock<NodeService>>,
     pub(crate) resource_service: Arc<ResourceService>,
-    #[allow(dead_code)]
     pub(crate) config: Arc<SmsConfig>,
     pub(crate) task_service: Arc<RwLock<TaskServiceImpl>>,
     pub(crate) task_assignment_service: Arc<TaskAssignmentServiceImpl>,
     pub(crate) unified_events: Arc<UnifiedEventBus>,
     pub(crate) instance_execution_index: Arc<InstanceExecutionIndex>,
+    pub(crate) execution_artifact_index: Arc<ExecutionArtifactIndex>,
+    pub(crate) blob_store: SharedBlobStore,
     pub(crate) placement_state: Arc<PlacementState>,
     mcp_registry: Arc<McpRegistryState>,
     backend_registry: Arc<BackendRegistryState>,
     admin_credentials: Arc<AdminCredentialsState>,
     pub(crate) ai_backend_repository: Arc<KvAiBackendRepository>,
+    global_settings: Arc<GlobalSettingsState>,
     router_filter_engine: Arc<RouterFilterEngine>,
+}
+
+impl std::fmt::Debug for SmsServiceImpl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmsServiceImpl")
+            .field("config", &self.config)
+            .field("placement_state", &self.placement_state)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -338,9 +370,14 @@ impl SmsServiceImpl {
         let runtime = build_runtime_stores(config.clone()).await;
         let unified_events = runtime.unified_events.clone();
         let instance_execution_index = runtime.instance_execution_index.clone();
+        let execution_artifact_index = runtime.execution_artifact_index.clone();
         let admin_credentials = runtime.admin_credentials.clone();
         let ai_backend_repository = runtime.ai_backend_repository.clone();
         let mcp_registry_repository = runtime.mcp_registry_repository.clone();
+        let global_settings = runtime.global_settings.clone();
+        let blob_store = build_blob_store(&config)
+            .await
+            .expect("Failed to build SMS blob store");
 
         {
             crate::sms::projectors::start_index_projectors(
@@ -352,7 +389,9 @@ impl SmsServiceImpl {
         start_cleanup_loop(
             node_service.clone(),
             resource_service.clone(),
+            task_service.clone(),
             config.clone(),
+            instance_execution_index.clone(),
             unified_events.clone(),
         );
 
@@ -364,6 +403,8 @@ impl SmsServiceImpl {
             task_assignment_service,
             unified_events,
             instance_execution_index,
+            execution_artifact_index,
+            blob_store,
             placement_state: Arc::new(PlacementState::new()),
             mcp_registry: Arc::new(McpRegistryState::new(
                 Some(mcp_registry_repository),
@@ -373,6 +414,7 @@ impl SmsServiceImpl {
             backend_registry: Arc::new(BackendRegistryState::new()),
             admin_credentials,
             ai_backend_repository,
+            global_settings,
             router_filter_engine: Arc::new(RouterFilterEngine::Builtin(
                 BuiltinRouterFilterEngine::default(),
             )),
@@ -406,6 +448,27 @@ impl SmsServiceImpl {
             Ok(_) => {}
             Err(error) => {
                 warn!(error = %error, "failed to clean orphan instances during sms startup");
+            }
+        }
+
+        match reconcile_stale_running_executions(
+            &service.instance_execution_index,
+            &service.task_service,
+            &service.unified_events,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+        {
+            Ok(result) if result.reconciled > 0 => {
+                warn!(
+                    scanned_running = result.scanned_running,
+                    reconciled = result.reconciled,
+                    "reconciled stale running executions during sms startup"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                warn!(error = %error, "failed to reconcile stale running executions during sms startup");
             }
         }
 
@@ -722,6 +785,44 @@ impl AdminCredentialServiceTrait for SmsServiceImpl {
             .watch_materials(req.since_revision)
             .await?;
         Ok(Response::new(stream))
+    }
+}
+
+#[tonic::async_trait]
+impl GlobalSettingsServiceTrait for SmsServiceImpl {
+    async fn get_global_execution_archive_settings(
+        &self,
+        _request: Request<GetGlobalExecutionArchiveSettingsRequest>,
+    ) -> Result<Response<GetGlobalExecutionArchiveSettingsResponse>, Status> {
+        let settings = self
+            .global_settings
+            .get_execution_archive_settings()
+            .await?;
+        Ok(Response::new(GetGlobalExecutionArchiveSettingsResponse {
+            settings: Some(crate::proto::sms::GlobalExecutionArchiveSettings {
+                execution_artifacts_enabled: settings.execution_artifacts_enabled,
+                updated_at_ms: settings.updated_at_ms,
+            }),
+        }))
+    }
+
+    async fn update_global_execution_archive_settings(
+        &self,
+        request: Request<UpdateGlobalExecutionArchiveSettingsRequest>,
+    ) -> Result<Response<UpdateGlobalExecutionArchiveSettingsResponse>, Status> {
+        let request = request.into_inner();
+        let settings = self
+            .global_settings
+            .update_execution_archive_settings(request.execution_artifacts_enabled)
+            .await?;
+        Ok(Response::new(
+            UpdateGlobalExecutionArchiveSettingsResponse {
+                settings: Some(crate::proto::sms::GlobalExecutionArchiveSettings {
+                    execution_artifacts_enabled: settings.execution_artifacts_enabled,
+                    updated_at_ms: settings.updated_at_ms,
+                }),
+            },
+        ))
     }
 }
 
@@ -1408,6 +1509,38 @@ impl ExecutionIndexServiceTrait for SmsServiceImpl {
             execution: exe,
         }))
     }
+
+    async fn delete_execution(
+        &self,
+        request: Request<DeleteExecutionRequest>,
+    ) -> Result<Response<DeleteExecutionResponse>, Status> {
+        let req = request.into_inner();
+        let result = crate::sms::execution_archive_delete::delete_execution_archive(
+            &self.instance_execution_index,
+            &self.execution_artifact_index,
+            &self.blob_store,
+            &req.execution_id,
+        )
+        .await
+        .map_err(map_delete_execution_archive_error_to_status)?;
+        if let Some(execution) = result.deleted_execution.clone() {
+            if let Err(error) = self
+                .unified_events
+                .publish_execution_event(&execution, EventOp::Delete)
+                .await
+            {
+                warn!(
+                    error = %error,
+                    execution_id = %execution.execution_id,
+                    "Publish unified execution delete event failed"
+                );
+            }
+        }
+        Ok(Response::new(DeleteExecutionResponse {
+            found: result.deleted_execution.is_some(),
+            deleted: result.deleted_execution.is_some(),
+        }))
+    }
 }
 
 #[tonic::async_trait]
@@ -1492,6 +1625,192 @@ impl ExecutionLogIngestServiceTrait for SmsServiceImpl {
             next_seq: meta.next_seq,
             updated_at_ms: meta.updated_at_ms as i64,
         }))
+    }
+}
+
+fn proto_execution_artifact_metadata(
+    artifact: crate::sms::execution_artifacts::StoredExecutionArtifact,
+) -> ExecutionArtifactMetadata {
+    ExecutionArtifactMetadata {
+        execution_id: artifact.execution_id,
+        path: artifact.path,
+        content_type: artifact.content_type.unwrap_or_default(),
+        content_encoding: artifact.content_encoding.unwrap_or_default(),
+        size_bytes: artifact.size_bytes,
+        created_at_ms: artifact.created_at_ms as i64,
+        metadata: artifact.metadata,
+    }
+}
+
+#[tonic::async_trait]
+impl ExecutionArtifactServiceTrait for SmsServiceImpl {
+    async fn put_execution_artifact(
+        &self,
+        request: Request<PutExecutionArtifactRequest>,
+    ) -> Result<Response<PutExecutionArtifactResponse>, Status> {
+        let req = request.into_inner();
+        let artifact = crate::sms::execution_artifacts::put_execution_artifact(
+            &self.execution_artifact_index,
+            self.blob_store.as_ref(),
+            crate::sms::execution_artifacts::PutExecutionArtifactInput {
+                execution_id: req.execution_id,
+                path: req.path,
+                content_type: if req.content_type.trim().is_empty() {
+                    None
+                } else {
+                    Some(req.content_type)
+                },
+                content_encoding: if req.content_encoding.trim().is_empty() {
+                    None
+                } else {
+                    Some(req.content_encoding)
+                },
+                metadata: req.metadata,
+                body: req.body,
+            },
+        )
+        .await
+        .map_err(map_execution_artifact_error_to_status)?;
+        Ok(Response::new(PutExecutionArtifactResponse {
+            accepted: true,
+            artifact: Some(proto_execution_artifact_metadata(artifact)),
+        }))
+    }
+
+    async fn list_execution_artifacts(
+        &self,
+        request: Request<ListExecutionArtifactsRequest>,
+    ) -> Result<Response<ListExecutionArtifactsResponse>, Status> {
+        let req = request.into_inner();
+        let page = self
+            .execution_artifact_index
+            .list(
+                &req.execution_id,
+                if req.prefix.trim().is_empty() {
+                    None
+                } else {
+                    Some(req.prefix.as_str())
+                },
+                req.limit.max(1) as usize,
+                if req.page_token.trim().is_empty() {
+                    None
+                } else {
+                    Some(req.page_token.as_str())
+                },
+            )
+            .await
+            .map_err(map_execution_artifact_error_to_status)?;
+        Ok(Response::new(ListExecutionArtifactsResponse {
+            artifacts: page
+                .artifacts
+                .into_iter()
+                .map(proto_execution_artifact_metadata)
+                .collect(),
+            next_page_token: page.next_page_token,
+        }))
+    }
+
+    async fn get_execution_artifact(
+        &self,
+        request: Request<GetExecutionArtifactRequest>,
+    ) -> Result<Response<GetExecutionArtifactResponse>, Status> {
+        let req = request.into_inner();
+        let artifact = self
+            .execution_artifact_index
+            .get(&req.execution_id, &req.path)
+            .await
+            .map_err(map_execution_artifact_error_to_status)?;
+        Ok(Response::new(GetExecutionArtifactResponse {
+            found: artifact.is_some(),
+            artifact: artifact.map(proto_execution_artifact_metadata),
+        }))
+    }
+
+    async fn download_execution_artifact(
+        &self,
+        request: Request<DownloadExecutionArtifactRequest>,
+    ) -> Result<Response<DownloadExecutionArtifactResponse>, Status> {
+        let req = request.into_inner();
+        let downloaded = crate::sms::execution_artifacts::download_execution_artifact(
+            &self.execution_artifact_index,
+            self.blob_store.as_ref(),
+            &req.execution_id,
+            &req.path,
+        )
+        .await
+        .map_err(map_execution_artifact_error_to_status)?;
+        let Some(downloaded) = downloaded else {
+            return Ok(Response::new(DownloadExecutionArtifactResponse {
+                found: false,
+                execution_id: req.execution_id,
+                path: req.path,
+                content_type: String::new(),
+                content_encoding: String::new(),
+                body: Vec::new(),
+                size_bytes: 0,
+                created_at_ms: 0,
+                metadata: std::collections::HashMap::new(),
+            }));
+        };
+        Ok(Response::new(DownloadExecutionArtifactResponse {
+            found: true,
+            execution_id: downloaded.artifact.execution_id,
+            path: downloaded.artifact.path,
+            content_type: downloaded.artifact.content_type.unwrap_or_default(),
+            content_encoding: downloaded.artifact.content_encoding.unwrap_or_default(),
+            body: downloaded.body,
+            size_bytes: downloaded.artifact.size_bytes,
+            created_at_ms: downloaded.artifact.created_at_ms as i64,
+            metadata: downloaded.artifact.metadata,
+        }))
+    }
+}
+
+fn map_execution_artifact_error_to_status(
+    error: crate::sms::execution_artifacts::ExecutionArtifactError,
+) -> Status {
+    match error {
+        crate::sms::execution_artifacts::ExecutionArtifactError::InvalidExecutionId
+        | crate::sms::execution_artifacts::ExecutionArtifactError::InvalidPath
+        | crate::sms::execution_artifacts::ExecutionArtifactError::InvalidPageToken => {
+            Status::invalid_argument(error.to_string())
+        }
+        crate::sms::execution_artifacts::ExecutionArtifactError::CorruptedMetadata
+        | crate::sms::execution_artifacts::ExecutionArtifactError::Metadata(_)
+        | crate::sms::execution_artifacts::ExecutionArtifactError::Serialization(_) => {
+            Status::internal(error.to_string())
+        }
+        crate::sms::execution_artifacts::ExecutionArtifactError::Blob(BlobStoreError::NotFound) => {
+            Status::not_found("artifact blob not found")
+        }
+        crate::sms::execution_artifacts::ExecutionArtifactError::Blob(
+            BlobStoreError::Conflict(message),
+        ) => Status::failed_precondition(message),
+        crate::sms::execution_artifacts::ExecutionArtifactError::Blob(BlobStoreError::Internal) => {
+            Status::internal("artifact blob store internal error")
+        }
+    }
+}
+
+fn map_delete_execution_archive_error_to_status(
+    error: crate::sms::execution_archive_delete::DeleteExecutionArchiveError,
+) -> Status {
+    match error {
+        crate::sms::execution_archive_delete::DeleteExecutionArchiveError::InvalidExecutionId => {
+            Status::invalid_argument("execution_id is required")
+        }
+        crate::sms::execution_archive_delete::DeleteExecutionArchiveError::ExecutionNotTerminal => {
+            Status::failed_precondition("execution must be terminal before archive deletion")
+        }
+        crate::sms::execution_archive_delete::DeleteExecutionArchiveError::Index(error) => {
+            Status::internal(error.to_string())
+        }
+        crate::sms::execution_archive_delete::DeleteExecutionArchiveError::Artifact(error) => {
+            map_execution_artifact_error_to_status(error)
+        }
+        crate::sms::execution_archive_delete::DeleteExecutionArchiveError::LogIo(error) => {
+            Status::internal(error)
+        }
     }
 }
 

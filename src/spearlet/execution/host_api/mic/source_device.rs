@@ -4,7 +4,7 @@ use crate::spearlet::execution::hostcall::types::MicConfig;
 #[cfg(feature = "mic-device")]
 use crate::spearlet::execution::hostcall::types::{FdInner, PollEvents};
 
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "mic-device"), allow(dead_code))]
 pub(super) struct DeviceMicStartRequest {
     pub fd: i32,
     pub config: MicConfig,
@@ -12,7 +12,7 @@ pub(super) struct DeviceMicStartRequest {
     pub generation: u64,
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(feature = "mic-device"), allow(dead_code))]
 pub(super) enum DeviceMicStartError {
     NotImplemented,
     Failed(String),
@@ -20,7 +20,7 @@ pub(super) enum DeviceMicStartError {
 
 impl DefaultHostApi {
     #[cfg(not(feature = "mic-device"))]
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "mic-device"), allow(dead_code))]
     pub(super) fn spawn_mic_device_task(
         &self,
         req: DeviceMicStartRequest,
@@ -30,7 +30,7 @@ impl DefaultHostApi {
     }
 
     #[cfg(feature = "mic-device")]
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "mic-device"), allow(dead_code))]
     pub(super) fn spawn_mic_device_task(
         &self,
         req: DeviceMicStartRequest,

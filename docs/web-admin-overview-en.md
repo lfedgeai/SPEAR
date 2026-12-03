@@ -31,6 +31,8 @@ This document summarizes the current Web Admin in `spear-next`.
   - pre-fills `base_url = https://tokenrhythm.studio/v1` from the published `/v1/chat/completions` endpoint shape
   - reuses the standard OpenAI-compatible bearer-token credential flow through `credential_ref`
 - Execution history page
+  - execution detail pages can now `Delete history` for terminal runs, which permanently removes the archived record, logs, captures, and artifacts
+  - history table rows also expose a delete action so operators can clean archive entries without opening each run first
 - Dashboard overview page with stats cards (total, online, offline, recent 60s)
 - SSE stream `GET /admin/api/nodes/stream`
   - For testing: `?once=true` returns a single snapshot event
@@ -45,7 +47,7 @@ This document summarizes the current Web Admin in `spear-next`.
 
 ## Implementation Notes
 
-- UI is delivered via embedded static files (`index.html`, `main.js`, `main.css`)
+- UI is delivered via embedded static files rooted at `assets/admin/`, with stable entry assets (`index.html`, `main.js`, `main.css`) plus optional hashed chunks for on-demand features
 - UI source lives in `web-admin/` and build output overwrites `assets/admin/*`
 - UI stack: Radix primitives + Tailwind (shadcn/ui style), enterprise console look
 - SSE cancellation uses a `CancellationToken` to allow graceful shutdown
@@ -62,6 +64,7 @@ This document summarizes the current Web Admin in `spear-next`.
   - `taskTemplateStrategies.ts` owns default form state and create-payload assembly
 - Dialog editors that need a fresh draft on reopen remount their form body instead of using synchronous `useEffect` state resets
 - Shared page helpers that are not React components live in adjacent `*.ts` utility modules so Fast Refresh lint rules stay compatible
+- Raw JSON panels and JSON/text preview blocks now share one structured preview component backed by a lightweight CodeMirror viewer, so stored single-line JSON payloads are pretty-printed and syntax-highlighted consistently across detail pages and execution capture previews; long artifact previews keep their own scrollbar instead of clipping the viewer body
 - MCP server management now follows the same modular direction:
   - `src/api/mcp.ts` normalizes backend transport enums into UI-friendly transport names
   - `features/mcp/mcpTransport.ts` owns transport labels and target formatting

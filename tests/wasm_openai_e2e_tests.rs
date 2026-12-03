@@ -24,7 +24,7 @@ fn test_wasm_to_openai_chat_completion_e2e() {
     let model = std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-4o-mini".to_string());
     let model_param_json = format!(r#"{{"key":"model","value":"{}"}}"#, model);
     let model_param_wat = model_param_json.replace('"', "\\\"");
-    let model_param_len = model_param_json.as_bytes().len();
+    let model_param_len = model_param_json.len();
 
     let mut cfg = SpearletConfig::default();
     cfg.ai.credentials.push(AiCredentialConfig {
@@ -172,6 +172,7 @@ fn test_wasm_to_openai_chat_completion_e2e() {
         "task-e2e".to_string(),
         mcp_task_policy,
         "inst-e2e".to_string(),
+        None,
     )
     .unwrap();
     let spear_inst: &mut dyn SyncInst = &mut spear_import;
@@ -183,6 +184,6 @@ fn test_wasm_to_openai_chat_completion_e2e() {
     vm.register_module(Some("extern"), module).unwrap();
 
     let values = vm.run_func(Some("extern"), "run", params!()).unwrap();
-    let rc = values.get(0).map(|v| v.to_i32()).unwrap_or(-999);
+    let rc = values.first().map(|v| v.to_i32()).unwrap_or(-999);
     assert_eq!(rc, 0);
 }

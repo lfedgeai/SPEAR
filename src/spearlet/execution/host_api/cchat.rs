@@ -1,10 +1,16 @@
 use super::errno::{EACCES, EBADF, EINVAL, EIO};
 use crate::proto::sms::{McpServerRecord, McpTransport};
+use crate::spearlet::execution::ai::debug_capture::{
+    drain_backend_invocation_debug_captures, BackendInvocationDebugCapture,
+    DEBUG_CAPTURE_SCOPE_META_KEY,
+};
 use crate::spearlet::execution::ai::ir::{
     BackendResponseMetadata, CanonicalRequestEnvelope, Payload, ResultPayload,
 };
 use crate::spearlet::execution::ai::ir::{ChatMessage, ToolCall};
 use crate::spearlet::execution::ai::normalize::chat::normalize_cchat_session;
+use crate::spearlet::execution::archive::ArchiveArtifact;
+use crate::spearlet::execution::host_api::iface::SpearHostApi;
 use crate::spearlet::execution::host_api::DefaultHostApi;
 use crate::spearlet::execution::hostcall::types::{
     ChatResponseState, ChatSessionState, FdEntry, FdFlags, FdInner, FdKind, PollEvents,
@@ -25,6 +31,13 @@ use crate::spearlet::param_keys::{chat as chat_keys, mcp as mcp_keys};
 /// Default max auto tool-call loop iterations when the caller does not provide one.
 /// 当调用方未显式提供时，自动 tool-call 循环使用的默认最大迭代次数。
 const DEFAULT_CCHAT_MAX_ITERATIONS: u64 = 32;
+
+#[derive(Clone, Debug)]
+struct ExecutionCaptureContext {
+    execution_id: String,
+    capture_seq: u64,
+    metadata: HashMap<String, String>,
+}
 
 fn redact_canonical_request_for_log(req: &CanonicalRequestEnvelope) -> CanonicalRequestEnvelope {
     let mut out = req.clone();
@@ -314,6 +327,362 @@ impl DefaultHostApi {
         attach_response_metadata(value, backend, requested_model, backend_meta)
     }
 
+    /// Allocate one execution-local capture context shared by all artifacts of the same backend call.
+    /// 为同一次 backend 调用分配一个 execution 内 capture 上下文，供所有 artifact 共享。
+    fn cchat_begin_capture(
+        &self,
+        mut capture_metadata: HashMap<String, String>,
+    ) -> Option<ExecutionCaptureContext> {
+        let execution_id = self
+            .execution_id
+            .clone()
+            .or_else(super::core::current_wasm_execution_id)?;
+        let capture_seq = self.next_execution_artifact_capture_seq(&execution_id);
+        let captured_at_ms = self.time_now_ms();
+        capture_metadata.insert("capture_index".to_string(), capture_seq.to_string());
+        capture_metadata.insert("captured_at_ms".to_string(), captured_at_ms.to_string());
+        Some(ExecutionCaptureContext {
+            execution_id,
+            capture_seq,
+            metadata: capture_metadata,
+        })
+    }
+
+    /// Persist one execution capture artifact through the archive writer.
+    /// 通过 archive writer 持久化一份 execution capture artifact。
+    fn cchat_put_capture_artifact(
+        &self,
+        context: &ExecutionCaptureContext,
+        layer: &str,
+        file_name: &str,
+        content_type: Option<String>,
+        content_encoding: Option<String>,
+        mut artifact_metadata: HashMap<String, String>,
+        body: Vec<u8>,
+    ) {
+        let Some(archive_writer) = self.archive_writer.as_ref() else {
+            return;
+        };
+        artifact_metadata.extend(context.metadata.clone());
+        artifact_metadata.insert("layer".to_string(), layer.to_string());
+        let artifact = ArchiveArtifact {
+            path: format!(
+                "backend_calls/capture-{}/{}",
+                context.capture_seq, file_name
+            ),
+            content_type,
+            content_encoding,
+            metadata: artifact_metadata,
+            body,
+        };
+        if let Err(error) =
+            self.block_on(archive_writer.put_artifact(&context.execution_id, artifact.clone()))
+        {
+            tracing::warn!(
+                execution_id = %context.execution_id,
+                capture_seq = context.capture_seq,
+                layer,
+                error = %error,
+                "cchat capture artifact persistence failed"
+            );
+        }
+    }
+
+    /// Persist one semantic backend-call artifact for the current execution when archive storage
+    /// is available.
+    /// 当 archive 存储可用时，为当前 execution 持久化一份 backend call 的 semantic artifact。
+    fn cchat_put_semantic_artifact(
+        &self,
+        context: &ExecutionCaptureContext,
+        req: &CanonicalRequestEnvelope,
+        backend: &str,
+        backend_meta: Option<&BackendResponseMetadata>,
+        result: &ResultPayload,
+    ) {
+        let body = match serde_json::to_vec(&json!({
+            "request": redact_canonical_request_for_log(req),
+            "response": {
+                "backend": backend,
+                "backend_meta": backend_meta,
+                "result": result,
+            },
+            "capture": &context.metadata,
+        })) {
+            Ok(body) => body,
+            Err(error) => {
+                tracing::warn!(error = %error, "cchat semantic artifact serialization failed");
+                return;
+            }
+        };
+        self.cchat_put_capture_artifact(
+            context,
+            "semantic",
+            "semantic.json",
+            Some("application/json".to_string()),
+            None,
+            HashMap::new(),
+            body,
+        );
+    }
+
+    /// Persist transport/request/response/error artifacts for one backend invocation debug capture.
+    /// 为一次 backend 调用的 debug capture 持久化 transport/request/response/error 分层 artifact。
+    fn cchat_put_transport_capture_artifacts(
+        &self,
+        context: &ExecutionCaptureContext,
+        capture: &BackendInvocationDebugCapture,
+    ) {
+        let request_path = format!("backend_calls/capture-{}/request.json", context.capture_seq);
+        let response_path_json = format!(
+            "backend_calls/capture-{}/response.json",
+            context.capture_seq
+        );
+        let response_path_bin =
+            format!("backend_calls/capture-{}/response.bin", context.capture_seq);
+        if let Some(body) = capture.request.json_body.as_ref() {
+            if let Ok(bytes) = serde_json::to_vec(body) {
+                self.cchat_put_capture_artifact(
+                    context,
+                    "request",
+                    "request.json",
+                    Some("application/json".to_string()),
+                    None,
+                    HashMap::new(),
+                    bytes,
+                );
+            }
+        }
+
+        let mut transport_json = json!({
+            "backend": {
+                "backend_name": &capture.backend_name,
+                "provider": &capture.provider,
+                "adapter_kind": &capture.adapter_kind,
+                "model": &capture.model,
+                "endpoint": &capture.endpoint,
+            },
+            "request": {
+                "method": &capture.request.method,
+                "url": &capture.request.url,
+                "headers": &capture.request.headers,
+                "body_artifact_path": request_path,
+            },
+            "capture": &context.metadata,
+        });
+
+        if let Some(response) = capture.response.as_ref() {
+            let response_content_type = response.headers.get("content-type").cloned();
+            let response_is_json = response_content_type
+                .as_deref()
+                .map(|value| value.contains("json"))
+                .unwrap_or(false)
+                || serde_json::from_slice::<Value>(&response.body).is_ok();
+            let response_artifact_path = if response_is_json {
+                response_path_json.clone()
+            } else {
+                response_path_bin.clone()
+            };
+            if let Some(obj) = transport_json.as_object_mut() {
+                obj.insert(
+                    "response".to_string(),
+                    json!({
+                        "status": response.status,
+                        "headers": response.headers,
+                        "body_artifact_path": response_artifact_path,
+                        "size_bytes": response.body.len(),
+                    }),
+                );
+            }
+            self.cchat_put_capture_artifact(
+                context,
+                "response",
+                if response_is_json {
+                    "response.json"
+                } else {
+                    "response.bin"
+                },
+                if response_is_json {
+                    Some(response_content_type.unwrap_or_else(|| "application/json".to_string()))
+                } else {
+                    Some(
+                        response_content_type
+                            .unwrap_or_else(|| "application/octet-stream".to_string()),
+                    )
+                },
+                None,
+                HashMap::new(),
+                response.body.clone(),
+            );
+        }
+
+        if let Some(error) = capture.error.as_ref() {
+            if let Some(obj) = transport_json.as_object_mut() {
+                obj.insert("error".to_string(), json!(error));
+            }
+            let error_body = match serde_json::to_vec(&json!({
+                "backend": {
+                    "backend_name": &capture.backend_name,
+                    "provider": &capture.provider,
+                    "adapter_kind": &capture.adapter_kind,
+                    "model": &capture.model,
+                    "endpoint": &capture.endpoint,
+                },
+                "error": error,
+                "capture": &context.metadata,
+            })) {
+                Ok(body) => body,
+                Err(_) => Vec::new(),
+            };
+            if !error_body.is_empty() {
+                self.cchat_put_capture_artifact(
+                    context,
+                    "error",
+                    "error.json",
+                    Some("application/json".to_string()),
+                    None,
+                    HashMap::new(),
+                    error_body,
+                );
+            }
+        }
+
+        if let Ok(transport_body) = serde_json::to_vec(&transport_json) {
+            self.cchat_put_capture_artifact(
+                context,
+                "transport",
+                "transport.json",
+                Some("application/json".to_string()),
+                None,
+                HashMap::new(),
+                transport_body,
+            );
+        }
+    }
+
+    /// Persist a best-effort error artifact even when no adapter transport capture is available.
+    /// 即使没有 adapter transport capture，也尽力持久化一份 error artifact。
+    fn cchat_put_error_artifact(
+        &self,
+        context: &ExecutionCaptureContext,
+        req: &CanonicalRequestEnvelope,
+        backend: Option<&str>,
+        message: &str,
+    ) {
+        let Ok(body) = serde_json::to_vec(&json!({
+            "request": redact_canonical_request_for_log(req),
+            "backend": backend,
+            "error": {
+                "message": message,
+            },
+            "capture": &context.metadata,
+        })) else {
+            return;
+        };
+        self.cchat_put_capture_artifact(
+            context,
+            "error",
+            "error.json",
+            Some("application/json".to_string()),
+            None,
+            HashMap::new(),
+            body,
+        );
+    }
+
+    /// Persist all capture layers for one successful backend invocation.
+    /// 为一次成功的 backend 调用持久化所有 capture 分层 artifact。
+    fn cchat_persist_success_capture_layers(
+        &self,
+        req: &CanonicalRequestEnvelope,
+        backend: &str,
+        backend_meta: Option<&BackendResponseMetadata>,
+        result: &ResultPayload,
+        capture_metadata: HashMap<String, String>,
+    ) {
+        let captures = drain_backend_invocation_debug_captures(req);
+        if captures.is_empty() {
+            let Some(context) = self.cchat_begin_capture(capture_metadata) else {
+                return;
+            };
+            self.cchat_put_semantic_artifact(&context, req, backend, backend_meta, result);
+            return;
+        }
+
+        for (ordinal, capture) in captures.iter().enumerate() {
+            let mut context_metadata = capture_metadata.clone();
+            if ordinal > 0 {
+                context_metadata.insert(
+                    "transport_capture_ordinal".to_string(),
+                    (ordinal + 1).to_string(),
+                );
+            }
+            let Some(context) = self.cchat_begin_capture(context_metadata) else {
+                continue;
+            };
+            self.cchat_put_transport_capture_artifacts(&context, capture);
+            if ordinal == 0 {
+                self.cchat_put_semantic_artifact(&context, req, backend, backend_meta, result);
+            }
+        }
+    }
+
+    /// Persist all capture layers for one failed backend invocation.
+    /// 为一次失败的 backend 调用持久化所有 capture 分层 artifact。
+    fn cchat_persist_error_capture_layers(
+        &self,
+        req: &CanonicalRequestEnvelope,
+        error_message: &str,
+        capture_metadata: HashMap<String, String>,
+    ) {
+        let captures = drain_backend_invocation_debug_captures(req);
+        if captures.is_empty() {
+            let Some(context) = self.cchat_begin_capture(capture_metadata) else {
+                return;
+            };
+            self.cchat_put_error_artifact(&context, req, None, error_message);
+            return;
+        }
+
+        for capture in captures.iter() {
+            let Some(context) = self.cchat_begin_capture(capture_metadata.clone()) else {
+                continue;
+            };
+            self.cchat_put_transport_capture_artifacts(&context, capture);
+            self.cchat_put_error_artifact(
+                &context,
+                req,
+                Some(capture.backend_name.as_str()),
+                error_message,
+            );
+        }
+    }
+
+    /// Attach a unique debug-capture scope key so transport captures do not collide across requests.
+    /// 挂上一条唯一的 debug-capture scope key，避免不同请求之间的 transport capture 冲突。
+    fn cchat_set_capture_scope_meta(
+        &self,
+        req: &mut CanonicalRequestEnvelope,
+        fd: i32,
+        response_fd: i32,
+        iteration: Option<u32>,
+    ) {
+        let scope_owner = self
+            .execution_id
+            .as_deref()
+            .or(self.instance_id.as_deref())
+            .unwrap_or("local");
+        let iteration_suffix = iteration
+            .map(|value| format!("iter-{value}"))
+            .unwrap_or_else(|| "single".to_string());
+        req.meta.insert(
+            DEBUG_CAPTURE_SCOPE_META_KEY.to_string(),
+            format!(
+                "{scope_owner}:{fd}:{response_fd}:{iteration_suffix}:{}",
+                self.time_now_ms()
+            ),
+        );
+    }
+
     pub fn cchat_create(&self) -> i32 {
         let fd = self.fd_table.alloc(FdEntry {
             kind: FdKind::ChatSession,
@@ -549,7 +918,8 @@ impl DefaultHostApi {
         });
 
         let request_has_tools = !injected.snapshot.tools.is_empty();
-        let req = normalize_cchat_session(&injected.snapshot);
+        let mut req = normalize_cchat_session(&injected.snapshot);
+        self.cchat_set_capture_scope_meta(&mut req, fd, resp_fd, None);
         tracing::debug!(
             chat_fd = fd,
             response_fd = resp_fd,
@@ -557,9 +927,15 @@ impl DefaultHostApi {
             req = ?redact_canonical_request_for_log(&req),
             "cchat_send canonical request"
         );
+        let _ = drain_backend_invocation_debug_captures(&req);
         let resp = match self.ai_engine_holder.get().invoke(&req) {
             Ok(r) => r,
             Err(e) => {
+                self.cchat_persist_error_capture_layers(
+                    &req,
+                    &e.to_string(),
+                    HashMap::from([("mode".to_string(), "single".to_string())]),
+                );
                 let body = json!({"error": {"message": e.to_string()}});
                 let bytes = serde_json::to_vec(&body).map_err(|_| -EIO)?;
                 let metrics_bytes = if metrics_enabled {
@@ -572,6 +948,13 @@ impl DefaultHostApi {
                 return Ok(resp_fd);
             }
         };
+        self.cchat_persist_success_capture_layers(
+            &req,
+            &resp.backend,
+            resp.backend_meta.as_ref(),
+            &resp.result,
+            HashMap::from([("mode".to_string(), "single".to_string())]),
+        );
 
         let req_model = match &req.payload {
             Payload::ChatCompletions(p) => p.model.as_str(),
@@ -698,6 +1081,7 @@ impl DefaultHostApi {
             let request_has_tools = !injected.snapshot.tools.is_empty();
             let mut req = normalize_cchat_session(&injected.snapshot);
             routing_continuation.apply(&mut req);
+            self.cchat_set_capture_scope_meta(&mut req, fd, resp_fd, Some(iter));
             tracing::debug!(
                 chat_fd = fd,
                 response_fd = resp_fd,
@@ -709,9 +1093,18 @@ impl DefaultHostApi {
                 req = ?redact_canonical_request_for_log(&req),
                 "cchat_send canonical request"
             );
+            let _ = drain_backend_invocation_debug_captures(&req);
             let resp = match self.ai_engine_holder.get().invoke(&req) {
                 Ok(r) => r,
                 Err(e) => {
+                    self.cchat_persist_error_capture_layers(
+                        &req,
+                        &e.to_string(),
+                        HashMap::from([
+                            ("loop_iteration".to_string(), iter.to_string()),
+                            ("mode".to_string(), "tool_loop".to_string()),
+                        ]),
+                    );
                     let body = json!({"error": {"message": e.to_string()}});
                     let bytes = serde_json::to_vec(&body).map_err(|_| -EIO)?;
                     let metrics_bytes = if metrics_enabled {
@@ -724,6 +1117,16 @@ impl DefaultHostApi {
                     return Ok(resp_fd);
                 }
             };
+            self.cchat_persist_success_capture_layers(
+                &req,
+                &resp.backend,
+                resp.backend_meta.as_ref(),
+                &resp.result,
+                HashMap::from([
+                    ("loop_iteration".to_string(), iter.to_string()),
+                    ("mode".to_string(), "tool_loop".to_string()),
+                ]),
+            );
             routing_continuation.observe_backend(request_has_tools, &resp.backend);
 
             let req_model = match &req.payload {
@@ -1092,11 +1495,131 @@ impl DefaultHostApi {
             Err(_) => return Err("mcp tool timeout".to_string()),
         };
         let mut s = serde_json::to_string(&v).map_err(|e| e.to_string())?;
-        if s.as_bytes().len() > decision.max_tool_output_bytes as usize {
+        if s.len() > decision.max_tool_output_bytes as usize {
             s.truncate(decision.max_tool_output_bytes as usize);
         }
         Ok(s)
     }
+}
+
+fn build_tool_name_to_offset(tools: &[(i32, String)]) -> HashMap<String, i32> {
+    let mut m: HashMap<String, i32> = HashMap::new();
+    for (off, s) in tools.iter() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(s) else {
+            continue;
+        };
+        let name = v
+            .get("function")
+            .and_then(|x| x.get("name"))
+            .and_then(|x| x.as_str())
+            .or_else(|| v.get("name").and_then(|x| x.as_str()));
+        let Some(name) = name else {
+            continue;
+        };
+        if name.is_empty() {
+            continue;
+        }
+        m.entry(name.to_string()).or_insert(*off);
+    }
+    m
+}
+
+/// Reject tool-call-only responses when the request did not advertise any tools.
+/// 当请求未声明任何工具时，拒绝返回仅包含 tool_calls 的响应。
+fn parse_and_validate_openai_tool_calls(
+    v: &serde_json::Value,
+    request_has_tools: bool,
+    backend: &str,
+) -> Result<Option<(ChatMessage, Vec<ToolCall>)>, serde_json::Value> {
+    let parsed = parse_openai_tool_calls(v);
+    if request_has_tools || parsed.is_none() {
+        return Ok(parsed);
+    }
+
+    let tool_names = parsed
+        .as_ref()
+        .map(|(_, calls)| {
+            calls
+                .iter()
+                .map(|call| call.function.name.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    Err(json!({
+        "error": {
+            "code": "unexpected_tool_calls",
+            "message": format!(
+                "backend '{}' returned tool_calls even though the request did not advertise any tools",
+                backend
+            ),
+            "details": {
+                "backend": backend,
+                "tool_names": tool_names,
+            }
+        }
+    }))
+}
+
+fn parse_openai_tool_calls(v: &serde_json::Value) -> Option<(ChatMessage, Vec<ToolCall>)> {
+    let msg = v
+        .get("choices")
+        .and_then(|x| x.as_array())
+        .and_then(|x| x.first())
+        .and_then(|x| x.get("message"))?;
+    let tool_calls_val = msg.get("tool_calls")?;
+    let calls: Vec<ToolCall> = serde_json::from_value(tool_calls_val.clone()).ok()?;
+    if calls.is_empty() {
+        return None;
+    }
+    let content = msg
+        .get("content")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    let role = msg
+        .get("role")
+        .and_then(|x| x.as_str())
+        .unwrap_or("assistant")
+        .to_string();
+    Some((
+        ChatMessage {
+            role,
+            content,
+            tool_call_id: None,
+            tool_calls: Some(calls.clone()),
+            name: msg
+                .get("name")
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string()),
+        },
+        calls,
+    ))
+}
+
+fn extract_openai_assistant_message(v: &serde_json::Value) -> Option<ChatMessage> {
+    let msg = v
+        .get("choices")
+        .and_then(|x| x.as_array())
+        .and_then(|x| x.first())
+        .and_then(|x| x.get("message"))?;
+    let role = msg
+        .get("role")
+        .and_then(|x| x.as_str())
+        .unwrap_or("assistant")
+        .to_string();
+    let content = msg
+        .get("content")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    Some(ChatMessage {
+        role,
+        content,
+        tool_call_id: None,
+        tool_calls: None,
+        name: msg
+            .get("name")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string()),
+    })
 }
 
 #[cfg(test)]
@@ -1136,7 +1659,6 @@ mod tests {
         let session = McpSessionParams {
             enabled: true,
             server_ids: vec!["gitlab".to_string()],
-            ..Default::default()
         };
 
         let value = available_mcp_servers_json(true, &servers, Some(&task_policy), &session);
@@ -1191,7 +1713,6 @@ mod tests {
         let session = McpSessionParams {
             enabled: false,
             server_ids: vec!["fs".to_string()],
-            ..Default::default()
         };
 
         let value = available_mcp_servers_json(true, &servers, None, &session);
@@ -1344,122 +1865,4 @@ mod tests {
         assert_eq!(req.routing.backend.as_deref(), Some("ollama"));
         assert!(req.routing.pinned_backend.is_none());
     }
-}
-
-fn build_tool_name_to_offset(tools: &[(i32, String)]) -> HashMap<String, i32> {
-    let mut m: HashMap<String, i32> = HashMap::new();
-    for (off, s) in tools.iter() {
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(s) else {
-            continue;
-        };
-        let name = v
-            .get("function")
-            .and_then(|x| x.get("name"))
-            .and_then(|x| x.as_str())
-            .or_else(|| v.get("name").and_then(|x| x.as_str()));
-        let Some(name) = name else {
-            continue;
-        };
-        if name.is_empty() {
-            continue;
-        }
-        m.entry(name.to_string()).or_insert(*off);
-    }
-    m
-}
-
-/// Reject tool-call-only responses when the request did not advertise any tools.
-/// 当请求未声明任何工具时，拒绝返回仅包含 tool_calls 的响应。
-fn parse_and_validate_openai_tool_calls(
-    v: &serde_json::Value,
-    request_has_tools: bool,
-    backend: &str,
-) -> Result<Option<(ChatMessage, Vec<ToolCall>)>, serde_json::Value> {
-    let parsed = parse_openai_tool_calls(v);
-    if request_has_tools || parsed.is_none() {
-        return Ok(parsed);
-    }
-
-    let tool_names = parsed
-        .as_ref()
-        .map(|(_, calls)| {
-            calls
-                .iter()
-                .map(|call| call.function.name.clone())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    Err(json!({
-        "error": {
-            "code": "unexpected_tool_calls",
-            "message": format!(
-                "backend '{}' returned tool_calls even though the request did not advertise any tools",
-                backend
-            ),
-            "details": {
-                "backend": backend,
-                "tool_names": tool_names,
-            }
-        }
-    }))
-}
-
-fn parse_openai_tool_calls(v: &serde_json::Value) -> Option<(ChatMessage, Vec<ToolCall>)> {
-    let msg = v
-        .get("choices")
-        .and_then(|x| x.get(0))
-        .and_then(|x| x.get("message"))?;
-    let tool_calls_val = msg.get("tool_calls")?;
-    let calls: Vec<ToolCall> = serde_json::from_value(tool_calls_val.clone()).ok()?;
-    if calls.is_empty() {
-        return None;
-    }
-    let content = msg
-        .get("content")
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
-    let role = msg
-        .get("role")
-        .and_then(|x| x.as_str())
-        .unwrap_or("assistant")
-        .to_string();
-    Some((
-        ChatMessage {
-            role,
-            content,
-            tool_call_id: None,
-            tool_calls: Some(calls.clone()),
-            name: msg
-                .get("name")
-                .and_then(|x| x.as_str())
-                .map(|s| s.to_string()),
-        },
-        calls,
-    ))
-}
-
-fn extract_openai_assistant_message(v: &serde_json::Value) -> Option<ChatMessage> {
-    let msg = v
-        .get("choices")
-        .and_then(|x| x.get(0))
-        .and_then(|x| x.get("message"))?;
-    let role = msg
-        .get("role")
-        .and_then(|x| x.as_str())
-        .unwrap_or("assistant")
-        .to_string();
-    let content = msg
-        .get("content")
-        .cloned()
-        .unwrap_or(serde_json::Value::Null);
-    Some(ChatMessage {
-        role,
-        content,
-        tool_call_id: None,
-        tool_calls: None,
-        name: msg
-            .get("name")
-            .and_then(|x| x.as_str())
-            .map(|s| s.to_string()),
-    })
 }

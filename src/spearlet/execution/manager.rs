@@ -7,6 +7,7 @@
 
 use super::runtime::RuntimeType;
 use super::{
+    archive::{ArchiveLogLine, ExecutionArchiveWriter},
     artifact::{Artifact, ArtifactId},
     execution_finalize::{
         build_completion_log_line, enrich_final_metadata, stringify_runtime_metadata,
@@ -19,7 +20,7 @@ use super::{
         InstanceLifecycleEvent, InstanceLifecycleState, RuntimeManager,
     },
     scheduler::{InstanceScheduler, SchedulingPolicy},
-    sms_reporter::{SmsAppendLogLine, SmsReporter},
+    sms_reporter::{SmsExecutionArchiveWriter, SmsReporter},
     sms_status_adapter::{
         local_instance_status_to_sms, local_task_status_to_sms, observed_instance_status_to_sms,
         runtime_execution_status_to_sms,
@@ -53,7 +54,7 @@ struct InflightAsyncExecution {
     instance_id: String,
     started_at_ms: i64,
     log_next_seq: u64,
-    wasm_last_seq: u64,
+    runtime_log_cursor: u64,
 }
 
 /// Task execution manager configuration / 任务执行管理器配置
@@ -209,6 +210,8 @@ pub struct TaskExecutionManager {
     inflight_async_executions: Arc<DashMap<String, InflightAsyncExecution>>,
     sms_channel: Option<Channel>,
     sms_reporter: SmsReporter,
+    /// Execution archive writer / execution archive 写入器
+    archive_writer: Arc<dyn ExecutionArchiveWriter>,
     /// Shutdown signal / 关闭信号
     shutdown_sender: Option<oneshot::Sender<()>>,
 }
@@ -358,10 +361,20 @@ impl TaskExecutionManager {
                 })?,
             )
         };
+        let archive_writer: Arc<dyn ExecutionArchiveWriter> = Arc::new(
+            SmsExecutionArchiveWriter::new(spearlet_config.clone(), sms_channel.clone()),
+        );
+        Arc::get_mut(&mut runtime_manager)
+            .ok_or_else(|| ExecutionError::InvalidConfiguration {
+                message: "runtime manager must not be shared before TaskExecutionManager::new"
+                    .to_string(),
+            })?
+            .bind_archive_writer(archive_writer.clone());
 
         let manager = Arc::new(Self {
             config: config.clone(),
             sms_reporter: SmsReporter::new(spearlet_config.clone(), sms_channel.clone()),
+            archive_writer,
             spearlet_config,
             runtime_manager,
             scheduler,
@@ -1140,41 +1153,66 @@ impl TaskExecutionManager {
             0,
             std::collections::HashMap::new(),
         );
-        let _ = self
-            .sms_reporter
-            .append_execution_logs(
-                execution_id,
-                log_next_seq,
-                vec![SmsAppendLogLine {
-                    ts_ms: Some(started_at_ms as u64),
-                    stream: Some("system".to_string()),
-                    level: Some("info".to_string()),
-                    message: format!(
-                        "execution_started invocation_id={} task_id={} instance_id={} function_name={}",
-                        invocation_id,
-                        instance.task_id.clone(),
-                        instance.id(),
-                        function_name
-                    ),
-                }],
-            )
-            .await;
+        self.append_archive_logs(
+            execution_id,
+            log_next_seq,
+            vec![ArchiveLogLine {
+                ts_ms: Some(started_at_ms as u64),
+                stream: Some("system".to_string()),
+                level: Some("info".to_string()),
+                message: format!(
+                    "execution_started invocation_id={} task_id={} instance_id={} function_name={}",
+                    invocation_id,
+                    instance.task_id.clone(),
+                    instance.id(),
+                    function_name
+                ),
+            }],
+        )
+        .await;
         Ok(())
     }
 
-    /// Flush WASM logs when the backing instance uses the WASM runtime. / 当实例使用 WASM 运行时时刷新日志。
-    async fn flush_wasm_logs_if_needed(
+    /// Let the selected runtime prepare execution-scoped log state before start.
+    /// 让当前 runtime 在执行开始前准备 execution 作用域日志状态。
+    async fn prepare_runtime_logs_for_execution(
+        &self,
+        instance: &Arc<TaskInstance>,
+        execution_id: &str,
+    ) {
+        let Some(runtime) = self
+            .runtime_manager
+            .get_runtime(&instance.config.runtime_type)
+        else {
+            return;
+        };
+        let _ = runtime.prepare_execution_logs(instance, execution_id).await;
+    }
+
+    /// Let the selected runtime flush any execution-scoped logs it still owns.
+    /// 让当前 runtime 刷新其仍持有的 execution 作用域日志。
+    async fn flush_runtime_logs_if_needed(
         &self,
         instance: &Arc<TaskInstance>,
         execution_id: &str,
         log_next_seq: &mut u64,
-        wasm_last_seq: &mut u64,
+        runtime_log_cursor: &mut u64,
     ) {
-        if instance.config.runtime_type == super::RuntimeType::Wasm {
-            let _ = self
-                .flush_wasm_logs_to_sms(execution_id, log_next_seq, wasm_last_seq)
-                .await;
-        }
+        let Some(runtime) = self
+            .runtime_manager
+            .get_runtime(&instance.config.runtime_type)
+        else {
+            return;
+        };
+        let _ = runtime
+            .flush_execution_logs(
+                instance,
+                execution_id,
+                runtime_log_cursor,
+                log_next_seq,
+                self.archive_writer.as_ref(),
+            )
+            .await;
     }
 
     /// Write the final completion log line and finalize log ingestion. / 写入最终完成日志并结束日志摄取。
@@ -1186,22 +1224,17 @@ impl TaskExecutionManager {
         duration_ms: u64,
         log_next_seq: &mut u64,
     ) {
-        let _ = self
-            .sms_reporter
-            .append_execution_logs(
-                execution_id,
-                log_next_seq,
-                vec![build_completion_log_line(
-                    completed_at_ms,
-                    final_state,
-                    duration_ms,
-                )],
-            )
-            .await;
-        let _ = self
-            .sms_reporter
-            .finalize_execution_logs(execution_id)
-            .await;
+        self.append_archive_logs(
+            execution_id,
+            log_next_seq,
+            vec![build_completion_log_line(
+                completed_at_ms,
+                final_state,
+                duration_ms,
+            )],
+        )
+        .await;
+        let _ = self.archive_writer.finalize(execution_id).await;
     }
 
     /// Report the final execution and instance state after completion. / 在完成后上报最终执行态与实例态。
@@ -1261,7 +1294,7 @@ impl TaskExecutionManager {
                 instance_id: instance_id.clone(),
                 started_at_ms,
                 log_next_seq,
-                wasm_last_seq: 0,
+                runtime_log_cursor: 0,
             },
         );
 
@@ -1318,30 +1351,25 @@ impl TaskExecutionManager {
         execution_id: &str,
         started_at_ms: i64,
         log_next_seq: &mut u64,
-        wasm_last_seq: &mut u64,
+        runtime_log_cursor: &mut u64,
         error_message: &str,
     ) {
         let completed_at_ms = chrono::Utc::now().timestamp_millis();
-        let _ = self
-            .sms_reporter
-            .append_execution_logs(
-                execution_id,
-                log_next_seq,
-                vec![SmsAppendLogLine {
-                    ts_ms: Some(completed_at_ms as u64),
-                    stream: Some("system".to_string()),
-                    level: Some("error".to_string()),
-                    message: format!("execution_failed error={}", error_message),
-                }],
-            )
-            .await;
+        self.append_archive_logs(
+            execution_id,
+            log_next_seq,
+            vec![ArchiveLogLine {
+                ts_ms: Some(completed_at_ms as u64),
+                stream: Some("system".to_string()),
+                level: Some("error".to_string()),
+                message: format!("execution_failed error={}", error_message),
+            }],
+        )
+        .await;
 
-        self.flush_wasm_logs_if_needed(instance, execution_id, log_next_seq, wasm_last_seq)
+        self.flush_runtime_logs_if_needed(instance, execution_id, log_next_seq, runtime_log_cursor)
             .await;
-        let _ = self
-            .sms_reporter
-            .finalize_execution_logs(execution_id)
-            .await;
+        let _ = self.archive_writer.finalize(execution_id).await;
 
         let mut metadata = std::collections::HashMap::new();
         metadata.insert("error_message".to_string(), error_message.to_string());
@@ -1390,11 +1418,10 @@ impl TaskExecutionManager {
         let execution_id = execution_context.execution_id.clone();
         let started_at_ms = chrono::Utc::now().timestamp_millis();
         let mut log_next_seq: u64 = 1;
-        let mut wasm_last_seq: u64 = 0;
+        let mut runtime_log_cursor: u64 = 0;
 
-        if instance.config.runtime_type == super::RuntimeType::Wasm {
-            crate::spearlet::execution::host_api::clear_wasm_logs_by_execution(&execution_id);
-        }
+        self.prepare_runtime_logs_for_execution(&instance, &execution_id)
+            .await;
 
         self.begin_execution_tracking(
             &instance,
@@ -1417,7 +1444,7 @@ impl TaskExecutionManager {
                     &execution_id,
                     started_at_ms,
                     &mut log_next_seq,
-                    &mut wasm_last_seq,
+                    &mut runtime_log_cursor,
                     &msg,
                 )
                 .await;
@@ -1484,11 +1511,11 @@ impl TaskExecutionManager {
             final_meta,
         );
 
-        self.flush_wasm_logs_if_needed(
+        self.flush_runtime_logs_if_needed(
             &instance,
             &execution_id,
             &mut log_next_seq,
-            &mut wasm_last_seq,
+            &mut runtime_log_cursor,
         )
         .await;
         debug!(
@@ -1521,59 +1548,24 @@ impl TaskExecutionManager {
         ))
     }
 
-    async fn flush_wasm_logs_to_sms(
+    /// Append execution log lines through the configured archive backend.
+    /// 通过当前配置的 archive backend 追加 execution 日志行。
+    async fn append_archive_logs(
         &self,
         execution_id: &str,
         next_seq: &mut u64,
-        wasm_last_seq: &mut u64,
-    ) -> ExecutionResult<()> {
-        let logs = crate::spearlet::execution::host_api::get_wasm_logs_by_execution(
-            execution_id,
-            Some(*wasm_last_seq),
-            4096,
-        );
-        debug!(
-            execution_id = %execution_id,
-            count = logs.len(),
-            "wasm_logs.flush_to_sms.called"
-        );
-        if logs.is_empty() {
-            return Ok(());
+        lines: Vec<ArchiveLogLine>,
+    ) {
+        let Ok(result) = self
+            .archive_writer
+            .append_logs(execution_id, *next_seq, lines)
+            .await
+        else {
+            return;
+        };
+        if result.next_seq > 0 {
+            *next_seq = (*next_seq).max(result.next_seq);
         }
-
-        if let Some(last) = logs.last() {
-            *wasm_last_seq = (*wasm_last_seq).max(last.seq);
-        }
-
-        debug!(
-            execution_id = %execution_id,
-            count = logs.len(),
-            logs = ?logs,
-            "wasm_logs.flush_to_sms"
-        );
-
-        let mut batch = Vec::new();
-        for e in logs {
-            batch.push(SmsAppendLogLine {
-                ts_ms: Some(e.ts_ms),
-                stream: Some("wasm".to_string()),
-                level: Some(e.level),
-                message: e.message,
-            });
-            if batch.len() >= 200 {
-                let _ = self
-                    .sms_reporter
-                    .append_execution_logs(execution_id, next_seq, std::mem::take(&mut batch))
-                    .await;
-            }
-        }
-        if !batch.is_empty() {
-            let _ = self
-                .sms_reporter
-                .append_execution_logs(execution_id, next_seq, batch)
-                .await;
-        }
-        Ok(())
     }
 
     pub fn get_artifact_by_id(&self, artifact_id: &str) -> Option<Arc<Artifact>> {
@@ -2106,16 +2098,19 @@ impl TaskExecutionManager {
     ) -> std::collections::HashMap<String, String> {
         let completed_at_ms = ev.completed_at_ms;
         let mut log_next_seq = inflight_execution.log_next_seq;
-        let mut wasm_last_seq = inflight_execution.wasm_last_seq;
-        if self
+        let mut runtime_log_cursor = inflight_execution.runtime_log_cursor;
+        if let Some(instance) = self
             .instances
             .get(&inflight_execution.instance_id)
-            .map(|instance| instance.value().config.runtime_type == super::RuntimeType::Wasm)
-            .unwrap_or(false)
+            .map(|instance| instance.clone())
         {
-            let _ = self
-                .flush_wasm_logs_to_sms(&ev.execution_id, &mut log_next_seq, &mut wasm_last_seq)
-                .await;
+            self.flush_runtime_logs_if_needed(
+                &instance,
+                &ev.execution_id,
+                &mut log_next_seq,
+                &mut runtime_log_cursor,
+            )
+            .await;
         }
 
         self.finalize_execution_logs_after_completion(
@@ -2199,7 +2194,7 @@ impl TaskExecutionManager {
 
         self.release_inflight_execution_runtime_state(&ev.execution_id, &inflight_execution)
             .await;
-        let final_state = FinalExecutionState::from_runtime_status(ev.execution_status.clone());
+        let final_state = FinalExecutionState::from_runtime_status(ev.execution_status);
         self.record_inflight_execution_completion_metrics(
             &inflight_execution,
             final_state,
@@ -2493,6 +2488,7 @@ impl Clone for TaskExecutionManager {
             inflight_async_executions: self.inflight_async_executions.clone(),
             sms_channel: self.sms_channel.clone(),
             sms_reporter: self.sms_reporter.clone(),
+            archive_writer: self.archive_writer.clone(),
             shutdown_sender: None, // Clone doesn't get shutdown sender / 克隆不获取关闭发送器
         }
     }

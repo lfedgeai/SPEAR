@@ -68,13 +68,13 @@ fn generate_test_data(count: usize, key_size: usize, value_size: usize) -> Vec<(
             let key = format!(
                 "{:0width$}_{}",
                 i,
-                Uuid::new_v4().to_string(),
+                Uuid::new_v4(),
                 width = key_size.saturating_sub(37)
             );
             let value = format!(
                 "{}{}",
                 "x".repeat(value_size.saturating_sub(10)),
-                Uuid::new_v4().to_string()
+                Uuid::new_v4()
             );
             (key, value)
         })
@@ -112,7 +112,8 @@ fn bench_single_operations(c: &mut Criterion) {
                         let key = format!("bench_key_{}", id);
                         let value = format!("bench_value_{}", id);
                         let vb = value.into_bytes();
-                        black_box(store.put(&key, &vb).await.unwrap());
+                        store.put(&key, &vb).await.unwrap();
+                        black_box(());
                     }
                 });
             },
@@ -237,7 +238,8 @@ fn bench_batch_operations(c: &mut Criterion) {
                             for (key, value) in &test_data {
                                 let unique_key = format!("{}_{}", key, id);
                                 let vb = value.as_bytes().to_vec();
-                                black_box(store.put(&unique_key, &vb).await.unwrap());
+                                store.put(&unique_key, &vb).await.unwrap();
+                                black_box(());
                             }
                         }
                     });
@@ -422,7 +424,8 @@ fn bench_large_value_operations(c: &mut Criterion) {
                         async move {
                             let id = counter.fetch_add(1, Ordering::Relaxed);
                             let key = format!("large_key_{}", id);
-                            black_box(store.put(&key, &lv).await.unwrap());
+                            store.put(&key, &lv).await.unwrap();
+                            black_box(());
                         }
                     });
                 },

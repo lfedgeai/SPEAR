@@ -28,6 +28,55 @@ pub struct PutBlobRequest {
     pub name: Option<String>,
     pub content_type: Option<String>,
     pub bytes: Vec<u8>,
+    pub classification: BlobClassification,
+}
+
+/// Logical source of one blob object.
+/// 一个 blob 对象的逻辑来源。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlobSource {
+    UserUploaded,
+    ExecutionArtifact,
+}
+
+/// Logical kind of one blob object.
+/// 一个 blob 对象的逻辑类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlobKind {
+    GenericFile,
+    ExecutableWasm,
+    CaptureArtifact,
+}
+
+/// Supported usage filters for blob listings.
+/// blob 列表支持的用途过滤语义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlobUsage {
+    TaskExecutable,
+}
+
+/// Task executable types that one blob may support as an object-backed artifact.
+/// 一个 blob 在 object-backed artifact 场景下可支持的任务可执行类型。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlobExecutableType {
+    Binary,
+    Script,
+    Container,
+    Wasm,
+    Process,
+}
+
+/// Stable classification metadata stored next to each blob.
+/// 与每个 blob 一起持久化的稳定分类元数据。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlobClassification {
+    pub source: BlobSource,
+    pub kind: BlobKind,
+    pub task_executable_types: Vec<BlobExecutableType>,
 }
 
 /// Content returned by a blob download.
@@ -50,6 +99,7 @@ pub struct BlobMetadata {
     pub updated_at: Option<u64>,
     pub ref_count: u32,
     pub pinned: bool,
+    pub classification: BlobClassification,
 }
 
 /// Summary row returned by object listing APIs.
@@ -62,6 +112,7 @@ pub struct BlobSummary {
     pub updated_at: u64,
     pub ref_count: u32,
     pub pinned: bool,
+    pub classification: BlobClassification,
 }
 
 /// Paginated listing page for object summaries.
@@ -70,6 +121,19 @@ pub struct BlobSummary {
 pub struct BlobListPage {
     pub items: Vec<BlobSummary>,
     pub total_count: usize,
+}
+
+/// Canonical blob list request shared by object APIs and future callers.
+/// 对象 API 与未来调用方共享的标准 blob 列表请求。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListBlobsRequest {
+    pub query: Option<String>,
+    pub source: Option<BlobSource>,
+    pub kind: Option<BlobKind>,
+    pub usage: Option<BlobUsage>,
+    pub executable_type: Option<BlobExecutableType>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
 }
 
 /// Health and implementation metadata for the current blob backend.
@@ -93,17 +157,95 @@ pub trait BlobStore: Send + Sync {
     async fn get_blob(&self, key: &str) -> Result<BlobContent, BlobStoreError>;
     async fn get_blob_metadata(&self, key: &str) -> Result<BlobMetadata, BlobStoreError>;
     async fn delete_blob(&self, key: &str) -> Result<(), BlobStoreError>;
-    async fn list_blobs(
-        &self,
-        prefix: Option<&str>,
-        limit: Option<usize>,
-        offset: Option<usize>,
-    ) -> Result<BlobListPage, BlobStoreError>;
+    async fn list_blobs(&self, request: ListBlobsRequest) -> Result<BlobListPage, BlobStoreError>;
     async fn retain_blob(&self, key: &str) -> Result<BlobMetadata, BlobStoreError>;
     async fn release_blob(&self, key: &str) -> Result<BlobMetadata, BlobStoreError>;
     async fn pin_blob(&self, key: &str) -> Result<BlobMetadata, BlobStoreError>;
     async fn unpin_blob(&self, key: &str) -> Result<BlobMetadata, BlobStoreError>;
     async fn status(&self) -> Result<BlobStoreStatus, BlobStoreError>;
+}
+
+/// Infer a compatibility classification when older sidecars do not yet store explicit type data.
+/// 当旧 sidecar 尚未持久化显式类型字段时，推断兼容分类。
+pub fn infer_blob_classification(
+    name: Option<&str>,
+    content_type: Option<&str>,
+    source: Option<BlobSource>,
+    kind: Option<BlobKind>,
+    task_executable_types: Option<Vec<BlobExecutableType>>,
+    selectable_for_task_executable: Option<bool>,
+) -> BlobClassification {
+    let inferred_kind = kind.unwrap_or_else(|| {
+        if content_type
+            .map(|value| value.eq_ignore_ascii_case("application/wasm"))
+            .unwrap_or(false)
+            || name
+                .map(|value| value.to_ascii_lowercase().ends_with(".wasm"))
+                .unwrap_or(false)
+        {
+            BlobKind::ExecutableWasm
+        } else {
+            BlobKind::GenericFile
+        }
+    });
+    let explicit_targets = task_executable_types.unwrap_or_else(|| {
+        if matches!(inferred_kind, BlobKind::ExecutableWasm) {
+            vec![BlobExecutableType::Wasm]
+        } else if selectable_for_task_executable == Some(true) {
+            vec![BlobExecutableType::Wasm]
+        } else {
+            Vec::new()
+        }
+    });
+    BlobClassification {
+        source: source.unwrap_or(BlobSource::UserUploaded),
+        kind: inferred_kind,
+        task_executable_types: explicit_targets,
+    }
+}
+
+fn blob_matches_usage(classification: &BlobClassification, usage: BlobUsage) -> bool {
+    match usage {
+        BlobUsage::TaskExecutable => !classification.task_executable_types.is_empty(),
+    }
+}
+
+/// Apply query and classification filters after one backend has enumerated blob summaries.
+/// 在后端枚举出 blob 摘要之后，统一应用查询与分类过滤规则。
+pub fn filter_blob_summaries(items: &mut Vec<BlobSummary>, request: &ListBlobsRequest) {
+    if let Some(query) = request
+        .query
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let needle = query.to_lowercase();
+        items.retain(|item| {
+            item.key.to_lowercase().contains(&needle)
+                || item
+                    .name
+                    .as_ref()
+                    .map(|name| name.to_lowercase().contains(&needle))
+                    .unwrap_or(false)
+        });
+    }
+
+    if let Some(source) = request.source {
+        items.retain(|item| item.classification.source == source);
+    }
+    if let Some(kind) = request.kind {
+        items.retain(|item| item.classification.kind == kind);
+    }
+    if let Some(usage) = request.usage {
+        items.retain(|item| blob_matches_usage(&item.classification, usage));
+    }
+    if let Some(executable_type) = request.executable_type {
+        items.retain(|item| {
+            item.classification
+                .task_executable_types
+                .contains(&executable_type)
+        });
+    }
 }
 
 /// Build the configured blob store implementation for SMS runtime wiring.
@@ -192,6 +334,10 @@ impl LocalFsBlobStore {
                 updated_at: None,
                 ref_count: 0,
                 pinned: false,
+                task_executable_types: None,
+                source: None,
+                kind: None,
+                selectable_for_task_executable: None,
             });
         meta.id = key.to_string();
         if meta.len.is_none() {
@@ -249,6 +395,10 @@ impl BlobStore for LocalFsBlobStore {
             updated_at: Some(created_at),
             ref_count: 0,
             pinned: false,
+            task_executable_types: Some(request.classification.task_executable_types.clone()),
+            source: Some(request.classification.source),
+            kind: Some(request.classification.kind),
+            selectable_for_task_executable: None,
         };
         self.write_blob_metadata(&meta).await?;
         Ok(blob_metadata_from_compat(meta))
@@ -270,6 +420,10 @@ impl BlobStore for LocalFsBlobStore {
                 updated_at: None,
                 ref_count: 0,
                 pinned: false,
+                task_executable_types: None,
+                source: None,
+                kind: None,
+                selectable_for_task_executable: None,
             });
         Ok(BlobContent {
             bytes,
@@ -302,12 +456,7 @@ impl BlobStore for LocalFsBlobStore {
         Ok(())
     }
 
-    async fn list_blobs(
-        &self,
-        prefix: Option<&str>,
-        limit: Option<usize>,
-        offset: Option<usize>,
-    ) -> Result<BlobListPage, BlobStoreError> {
+    async fn list_blobs(&self, request: ListBlobsRequest) -> Result<BlobListPage, BlobStoreError> {
         self.ensure_root_dir().await?;
         let mut rd = fs::read_dir(&self.root_dir)
             .await
@@ -330,6 +479,7 @@ impl BlobStore for LocalFsBlobStore {
                         .map(|duration| duration.as_secs())
                         .unwrap_or(0);
                     let compat = self.load_blob_metadata(file_name, Some(meta.len())).await?;
+                    let classification = compat.classification();
                     items.push(BlobSummary {
                         key: file_name.to_string(),
                         name: compat.name,
@@ -340,27 +490,17 @@ impl BlobStore for LocalFsBlobStore {
                             .unwrap_or(modified_at),
                         ref_count: compat.ref_count,
                         pinned: compat.pinned,
+                        classification,
                     });
                 }
             }
         }
         items.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-
-        if let Some(prefix) = prefix.map(str::trim).filter(|value| !value.is_empty()) {
-            let needle = prefix.to_lowercase();
-            items.retain(|item| {
-                item.key.to_lowercase().contains(&needle)
-                    || item
-                        .name
-                        .as_ref()
-                        .map(|name| name.to_lowercase().contains(&needle))
-                        .unwrap_or(false)
-            });
-        }
+        filter_blob_summaries(&mut items, &request);
 
         let total_count = items.len();
-        let limit = limit.unwrap_or(100);
-        let offset = offset.unwrap_or(0);
+        let limit = request.limit.unwrap_or(100);
+        let offset = request.offset.unwrap_or(0);
         let items = if offset >= items.len() {
             Vec::new()
         } else {
@@ -436,9 +576,31 @@ struct CompatObjectMeta {
     ref_count: u32,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    task_executable_types: Option<Vec<BlobExecutableType>>,
+    #[serde(default)]
+    source: Option<BlobSource>,
+    #[serde(default)]
+    kind: Option<BlobKind>,
+    #[serde(default)]
+    selectable_for_task_executable: Option<bool>,
+}
+
+impl CompatObjectMeta {
+    fn classification(&self) -> BlobClassification {
+        infer_blob_classification(
+            self.name.as_deref(),
+            self.content_type.as_deref(),
+            self.source,
+            self.kind,
+            self.task_executable_types.clone(),
+            self.selectable_for_task_executable,
+        )
+    }
 }
 
 fn blob_metadata_from_compat(meta: CompatObjectMeta) -> BlobMetadata {
+    let classification = meta.classification();
     BlobMetadata {
         size: meta.len.unwrap_or(0),
         key: meta.id,
@@ -448,6 +610,7 @@ fn blob_metadata_from_compat(meta: CompatObjectMeta) -> BlobMetadata {
         updated_at: meta.updated_at,
         ref_count: meta.ref_count,
         pinned: meta.pinned,
+        classification,
     }
 }
 
@@ -479,6 +642,11 @@ mod tests {
                 name: Some("demo.wasm".to_string()),
                 content_type: Some("application/wasm".to_string()),
                 bytes: vec![1, 2, 3],
+                classification: BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::ExecutableWasm,
+                    task_executable_types: vec![BlobExecutableType::Wasm],
+                },
             })
             .await
             .expect("put should succeed");
@@ -496,6 +664,12 @@ mod tests {
         assert_eq!(content.content_type.as_deref(), Some("application/wasm"));
         assert_eq!(meta.name.as_deref(), Some("demo.wasm"));
         assert_eq!(meta.size, 3);
+        assert_eq!(meta.classification.source, BlobSource::UserUploaded);
+        assert_eq!(meta.classification.kind, BlobKind::ExecutableWasm);
+        assert_eq!(
+            meta.classification.task_executable_types,
+            vec![BlobExecutableType::Wasm]
+        );
     }
 
     #[tokio::test]
@@ -506,6 +680,16 @@ mod tests {
                 name: Some("demo.bin".to_string()),
                 content_type: Some("application/octet-stream".to_string()),
                 bytes: vec![9; 8],
+                classification: BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::GenericFile,
+                    task_executable_types: vec![
+                        BlobExecutableType::Binary,
+                        BlobExecutableType::Script,
+                        BlobExecutableType::Container,
+                        BlobExecutableType::Process,
+                    ],
+                },
             })
             .await
             .expect("put should succeed");
@@ -550,5 +734,59 @@ mod tests {
             store.get_blob_metadata(&created.key).await,
             Err(BlobStoreError::NotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn local_store_list_filters_by_usage_and_source() {
+        let store = temp_store();
+        let _ = store
+            .put_blob(PutBlobRequest {
+                name: Some("tool.wasm".to_string()),
+                content_type: Some("application/wasm".to_string()),
+                bytes: vec![1, 2],
+                classification: BlobClassification {
+                    source: BlobSource::UserUploaded,
+                    kind: BlobKind::ExecutableWasm,
+                    task_executable_types: vec![BlobExecutableType::Wasm],
+                },
+            })
+            .await
+            .expect("put wasm should succeed");
+        let artifact = store
+            .put_blob(PutBlobRequest {
+                name: Some("semantic.json".to_string()),
+                content_type: Some("application/json".to_string()),
+                bytes: br#"{"ok":true}"#.to_vec(),
+                classification: BlobClassification {
+                    source: BlobSource::ExecutionArtifact,
+                    kind: BlobKind::CaptureArtifact,
+                    task_executable_types: Vec::new(),
+                },
+            })
+            .await
+            .expect("put artifact should succeed");
+
+        let executable_page = store
+            .list_blobs(ListBlobsRequest {
+                usage: Some(BlobUsage::TaskExecutable),
+                ..Default::default()
+            })
+            .await
+            .expect("usage list should succeed");
+        let artifact_page = store
+            .list_blobs(ListBlobsRequest {
+                source: Some(BlobSource::ExecutionArtifact),
+                ..Default::default()
+            })
+            .await
+            .expect("source list should succeed");
+
+        assert_eq!(executable_page.total_count, 1);
+        assert_eq!(
+            executable_page.items[0].classification.kind,
+            BlobKind::ExecutableWasm
+        );
+        assert_eq!(artifact_page.total_count, 1);
+        assert_eq!(artifact_page.items[0].key, artifact.key);
     }
 }

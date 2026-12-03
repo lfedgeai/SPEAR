@@ -75,7 +75,7 @@ impl BackendAdapter for StubBackendAdapter {
                 if should_tool_call {
                     let name = p
                         .tools
-                        .get(0)
+                        .first()
                         .and_then(|t| t.get("function"))
                         .and_then(|f| f.get("name"))
                         .and_then(|n| n.as_str())

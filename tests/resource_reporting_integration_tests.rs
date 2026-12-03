@@ -40,14 +40,14 @@ async fn test_spearlet_reports_node_resource_on_heartbeat() {
     let (sms_handle, addr) = start_sms_grpc().await;
     let node_name = uuid::Uuid::new_v4().to_string();
 
-    let mut cfg = SpearletConfig::default();
-    cfg.sms_grpc_addr = addr.to_string();
-    cfg.auto_register = true;
-    cfg.heartbeat_interval = 1;
-    cfg.reconnect_total_timeout_ms = 300_000;
-    cfg.node_name = node_name.clone();
-
-    let cfg = Arc::new(cfg.clone());
+    let cfg = Arc::new(SpearletConfig {
+        sms_grpc_addr: addr.to_string(),
+        auto_register: true,
+        heartbeat_interval: 1,
+        reconnect_total_timeout_ms: 300_000,
+        node_name: node_name.clone(),
+        ..Default::default()
+    });
     let reg = RegistrationService::new(cfg.clone(), sms_channel_lazy(&cfg).ok());
     reg.start().await.unwrap();
 

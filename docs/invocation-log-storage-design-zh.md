@@ -80,6 +80,52 @@
 3. collector 将 chunk + 元数据写入 SMS Log Storage。
 4. UI 通过 SMS BFF 分页拉取历史；follow 模式通过短轮询增量拉取（后续可演进为 SSE/WebSocket）。
 
+## 当前重构阶段
+
+- Spearlet 现在在执行管理器与具体 SMS 日志摄取传输之间显式引入了 `ExecutionArchiveWriter` 边界。
+- `TaskExecutionManager` 通过 archive writer 写入 execution 作用域日志，而不是直接调用 SMS 的 append/finalize RPC。
+- runtime-specific 的日志补刷现在通过 `Runtime` trait 下沉，execution 完成路径里的 manager 不再包含带 `wasm` 命名的 flush 分支。
+- process runtime 的 stdout/stderr 现在也沿着同一条 runtime hook 路径进入归档：先缓冲子进程输出，再通过 `Runtime::flush_execution_logs(...)` 刷入 archive。
+- 第一阶段的具体后端仍然是 SMS，因此存储格式与 Web Admin 读取链路保持不变，但编排层边界已经收口为 runtime-agnostic。
+- Artifact 持久化现在已经端到端打通：Spearlet 可以通过同一个 archive 抽象上传 execution 作用域产物，SMS 负责持久化，Web Admin 也可以读取元数据并下载内容。
+
+## Phase 2 当前状态
+
+- SMS 现在通过专用的 [`ExecutionArtifactService`](../proto/sms/execution_artifact.proto) 暴露 put/list/get/download 合约，而不是继续复用 execution log API。
+- SMS 存储层已经明确拆分：artifact 元数据索引进入 KV，artifact 正文进入配置好的 `BlobStore`，实现位于 [`src/sms/execution_artifacts.rs`](../src/sms/execution_artifacts.rs)。
+- Artifact path 在持久化前会做严格清洗，禁止空 segment、`..` 和反斜杠，避免 execution 作用域的 blob 逃逸命名空间。
+- Web Admin 现在通过 [`src/sms/web_admin/router.rs`](../src/sms/web_admin/router.rs) 中的专用 admin routes 读取 artifacts：`/artifacts` 负责列表，`/artifacts/meta/{*artifact_path}` 返回单个元数据，`/artifacts/content/{*artifact_path}` 负责内容下载。
+- `SmsExecutionArchiveWriter::put_artifact(...)` 已不再是占位实现，而是真正调用 SMS artifact RPC，并通过 archive writer 注入链路绑定到各个 runtime。
+- `cchat_send(...)` 与 `cchat_send_with_tools(...)` 现在会落 `backend_calls/capture-{seq}/semantic.json`，其中 `seq` 在单个 execution 内单调递增，因此同一个 execution 中多次 backend 调用不会覆盖更早的 capture。
+- 每个 semantic capture 还会在 artifact metadata 与 JSON `capture` 包里同时记录 `captured_at_ms`，把墙上时间与 execution 内部序号明确分开。
+
+## Phase 3-4 当前状态
+
+- `chat_http` adapter 现在会为每次 backend 调用记录一份脱敏后的 transport capture，其中包含最终请求 URL、脱敏请求头、请求 JSON 正文、响应状态码/响应头/响应体，以及结构化 upstream 错误。
+- `cchat_send(...)` 与 `cchat_send_with_tools(...)` 现在会把每次 backend capture 落成 `backend_calls/capture-{seq}/` 目录下的分层 artifact，包括 `semantic.json`、`transport.json`、`request.json`、`response.json|response.bin`，以及 upstream 调用失败时的 `error.json`。
+- Upstream 失败路径不再只剩 guest 可见的一条错误字符串；即使 backend 调用报错，transport/error 分层产物也会进入 execution archive。
+- SMS 现在会直接根据 `backend_calls/capture-*` 下已经持久化的 artifact metadata 构建权威 capture 读模型，因此管理端读取不再依赖单独导出的 manifest artifact。
+- Web Admin 现在暴露 `GET /admin/api/executions/{execution_id}/captures`，返回值来自 SMS artifact index 的分组聚合结果，而不是再次解析某个已存储的 manifest 文件。
+
+## 当前 Capture 体验状态
+
+- `src/sms/execution_artifacts.rs` 现在定义了 `ExecutionCaptureArtifact`、`ExecutionCapture` 与 `ExecutionCaptureManifest`，作为面向管理端的 capture 投影视图，并直接从 execution artifact 元数据派生。
+- `src/sms/handlers/execution_captures.rs` 会按 `backend_calls/capture-` 前缀列出 artifact metadata，并在读取时重建 grouped captures，这符合业界常见的“单次 capture 产物尽量不可变 + 读取侧聚合视图”模式。
+- Web Admin 的 execution detail 页面现在新增了独立的 `Captures` 卡片，而不是把 backend dump 混进日志弹窗里。
+- 每条 capture 会展示 `capture_index`、`captured_at_ms`、capture metadata，以及按顺序排列的 `semantic`、`transport`、`request`、`response`、`error` 等 artifact layer。
+- 文本与 JSON artifact 支持页内预览，同时每个 artifact 也都提供直接下载入口，便于排障与归档。
+- 即使底层持久化的是单行 JSON，Web Admin 在预览 JSON artifact 时也会通过轻量 CodeMirror viewer 自动完成 pretty-print 与语法高亮，从而提升 request/response/error capture 的可读性，同时不改变实际落盘的 artifact 正文。
+
+## 全局 Artifact 上传开关
+
+- SMS 现在会把 execution archive 的全局设置持久化到 admin KV 中的独立 key，默认值仍为 `execution_artifacts_enabled=true`，以保持向后兼容和安全默认行为。
+- 新增的 [`GlobalSettingsService`](../proto/sms/global_settings.proto) gRPC 合约提供该设置的读取与更新接口，让 SMS、Spearlet 与 Web Admin 共享同一个控制面真相源。
+- Web Admin 现在暴露 `GET` 与 `PUT /admin/api/settings/execution-archive`，并在 Settings 页面提供 `Enable execution artifact uploads` 开关，运维人员无需改节点本地配置即可控制该全局行为。
+- `SmsExecutionArchiveWriter` 会在调用 `put_artifact(...)` 前通过一个短 TTL 缓存向 SMS 刷新该全局设置；当开关关闭时，仅跳过 artifact 上传，execution logs 仍然按原链路继续持久化。
+- 这个开关只影响 backend capture 等 execution artifact 上传，不会关闭 execution log 持久化，因此可以在保留运行日志的同时降低 artifact 存储成本。
+- SMS 现在还为终态 execution 暴露了 `DeleteExecution` 能力；删除链路会同时清理归档 execution 记录、execution history 索引、持久化日志目录、artifact 元数据行以及 artifact blob 正文，从而真正完成 execution history 清理，而不是只做 UI 隐藏。
+- Web Admin 现在在 execution detail/history 视图里提供 `Delete history` 入口，并且刻意与 `Terminate` 分离，因为“停止一个正在运行的 execution”和“删除已归档的历史”是两种不同的生命周期操作。
+
 ## 异步执行与日志生命周期（关键）
 
 ### 问题背景
@@ -267,6 +313,12 @@ cursor 建议：
   - 视窗内搜索（客户端）
   - 下载按钮
   - 选中复制
+- Capture 查看器：
+  - 在 execution detail 页面提供独立的 `Captures` 卡片
+  - 每次 backend 调用对应一个可展开的 capture 区块
+  - 按 layer 展示 semantic/transport/request/response/error 等产物元数据
+  - 对文本与 JSON artifact 提供页内预览
+  - 每个 artifact 都提供下载入口
 
 ### API client 增补
 

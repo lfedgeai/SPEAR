@@ -101,6 +101,10 @@ mod task_test_utils {
             spear_next::proto::sms::execution_index_service_client::ExecutionIndexServiceClient::new(
                 channel.clone(),
             );
+        let execution_artifact_client =
+            spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(
+                channel.clone(),
+            );
         let mcp_registry_client =
             spear_next::proto::sms::mcp_registry_service_client::McpRegistryServiceClient::new(
                 channel.clone(),
@@ -131,6 +135,11 @@ mod task_test_utils {
             instance_registry_client,
             execution_registry_client,
             execution_index_client,
+            execution_artifact_client,
+            global_settings_client:
+                spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                    channel.clone(),
+                ),
             mcp_registry_client,
             backend_registry_client,
             ai_backend_control_plane_client,

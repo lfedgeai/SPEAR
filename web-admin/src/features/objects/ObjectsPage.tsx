@@ -34,7 +34,12 @@ export default function ObjectsPage() {
 
   const objectsQuery = useQuery({
     queryKey: ['objects', query],
-    queryFn: () => listObjects({ prefix: query || undefined, limit: 200 }),
+    queryFn: () =>
+      listObjects({
+        prefix: query || undefined,
+        source: 'user_uploaded',
+        limit: 200,
+      }),
     staleTime: 5_000,
   })
 
@@ -56,7 +61,7 @@ export default function ObjectsPage() {
         <div>
           <div className="text-lg font-semibold">Objects</div>
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            Browse object metadata and trigger object lifecycle operations.
+            Browse user-uploaded object metadata and trigger object lifecycle operations.
           </div>
         </div>
         <Button variant="secondary" onClick={() => objectsQuery.refetch()}>
@@ -70,7 +75,7 @@ export default function ObjectsPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            Current backend compatibility mode derives the object key from the uploaded file.
+            Uploaded objects are classified at write time so task pickers only offer executable WASM objects.
           </div>
           <input
             ref={inputRef}
@@ -153,7 +158,7 @@ export default function ObjectsPage() {
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search object key"
+                placeholder="Search uploaded object key"
                 className="pl-9"
                 data-testid="objects-search"
               />
@@ -164,7 +169,7 @@ export default function ObjectsPage() {
             <div className="grid grid-cols-12 border-b border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-xs font-medium text-[hsl(var(--muted-foreground))]">
               <div className="col-span-4">Object</div>
               <div className="col-span-2">Size</div>
-              <div className="col-span-2">State</div>
+              <div className="col-span-2">State / Type</div>
               <div className="col-span-1">Refs</div>
               <div className="col-span-3">Updated / Actions</div>
             </div>
@@ -204,6 +209,13 @@ export default function ObjectsPage() {
                           {object.state}
                         </Badge>
                         {object.pinned ? <Badge variant="secondary">Pinned</Badge> : null}
+                        {object.classification?.kind === 'executable_wasm' ? (
+                          <Badge variant="secondary">WASM</Badge>
+                        ) : object.classification?.kind === 'capture_artifact' ? (
+                          <Badge variant="secondary">Artifact</Badge>
+                        ) : (
+                          <Badge variant="secondary">File</Badge>
+                        )}
                       </div>
                     </div>
                     <div className="col-span-1 text-[hsl(var(--muted-foreground))]">

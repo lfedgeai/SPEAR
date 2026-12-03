@@ -404,7 +404,7 @@ impl RegistrationService {
             return (0.0, 0.0, 0.0);
         }
         (
-            loads.get(0).copied().unwrap_or(0.0),
+            loads.first().copied().unwrap_or(0.0),
             loads.get(1).copied().unwrap_or(0.0),
             loads.get(2).copied().unwrap_or(0.0),
         )

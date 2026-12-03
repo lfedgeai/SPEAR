@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package sms;
+
+// Global execution archive settings / 全局 execution archive 设置
+message GlobalExecutionArchiveSettings {
+  // Whether spearlet should upload execution artifacts to SMS.
+  // spearlet 是否应将 execution artifacts 上传到 SMS。
+  bool execution_artifacts_enabled = 1;
+  // Last update timestamp in epoch milliseconds.
+  // 最后更新时间戳（毫秒）。
+  int64 updated_at_ms = 2;
+}
+
+message GetGlobalExecutionArchiveSettingsRequest {}
+
+message GetGlobalExecutionArchiveSettingsResponse {
+  GlobalExecutionArchiveSettings settings = 1;
+}
+
+message UpdateGlobalExecutionArchiveSettingsRequest {
+  bool execution_artifacts_enabled = 1;
+}
+
+message UpdateGlobalExecutionArchiveSettingsResponse {
+  GlobalExecutionArchiveSettings settings = 1;
+}
+
+service GlobalSettingsService {
+  rpc GetGlobalExecutionArchiveSettings(GetGlobalExecutionArchiveSettingsRequest)
+      returns (GetGlobalExecutionArchiveSettingsResponse);
+  rpc UpdateGlobalExecutionArchiveSettings(UpdateGlobalExecutionArchiveSettingsRequest)
+      returns (UpdateGlobalExecutionArchiveSettingsResponse);
+}

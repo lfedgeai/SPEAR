@@ -331,6 +331,14 @@ pub struct GatewayState {
     pub instance_registry_client: InstanceRegistryServiceClient<tonic::transport::Channel>,
     pub execution_registry_client: ExecutionRegistryServiceClient<tonic::transport::Channel>,
     pub execution_index_client: ExecutionIndexServiceClient<tonic::transport::Channel>,
+    pub execution_artifact_client:
+        crate::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient<
+            tonic::transport::Channel,
+        >,
+    pub global_settings_client:
+        crate::proto::sms::global_settings_service_client::GlobalSettingsServiceClient<
+            tonic::transport::Channel,
+        >,
     pub mcp_registry_client: McpRegistryServiceClient<tonic::transport::Channel>,
     pub backend_registry_client: BackendRegistryServiceClient<tonic::transport::Channel>,
     pub ai_backend_control_plane_client:

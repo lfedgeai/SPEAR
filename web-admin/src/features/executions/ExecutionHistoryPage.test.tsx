@@ -4,9 +4,14 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockListExecutionHistory = vi.fn()
+const mockDeleteExecutionHistory = vi.fn()
 
 vi.mock('@/api/instanceExecution', () => ({
   listExecutionHistory: (input: unknown) => mockListExecutionHistory(input),
+}))
+
+vi.mock('@/api/control', () => ({
+  deleteExecutionHistory: (input: unknown) => mockDeleteExecutionHistory(input),
 }))
 
 import ExecutionHistoryPage from '@/features/executions/ExecutionHistoryPage'
@@ -38,6 +43,7 @@ function renderPage(initialPath: string) {
 describe('ExecutionHistoryPage', () => {
   beforeEach(() => {
     mockListExecutionHistory.mockReset()
+    mockDeleteExecutionHistory.mockReset()
     mockListExecutionHistory.mockResolvedValue({
       success: true,
       executions: [
@@ -53,6 +59,10 @@ describe('ExecutionHistoryPage', () => {
         },
       ],
       next_page_token: '',
+    })
+    mockDeleteExecutionHistory.mockResolvedValue({
+      success: true,
+      execution_id: 'e-1',
     })
   })
 
@@ -88,6 +98,22 @@ describe('ExecutionHistoryPage', () => {
       expect(screen.getByTestId('location').textContent).toBe(
         '/executions?task_id=t-1&status=completed',
       )
+    })
+  })
+
+  it('deletes execution history from the table and refreshes the list', async () => {
+    renderPage('/executions')
+
+    await screen.findByRole('link', { name: 'e-1' })
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await screen.findByText('Delete execution history')
+    fireEvent.click(screen.getByRole('button', { name: 'Delete history' }))
+
+    await waitFor(() => {
+      expect(mockDeleteExecutionHistory).toHaveBeenCalledWith({ execution_id: 'e-1' })
+    })
+    await waitFor(() => {
+      expect(mockListExecutionHistory).toHaveBeenCalledTimes(2)
     })
   })
 })

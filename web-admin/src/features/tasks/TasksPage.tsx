@@ -659,6 +659,7 @@ function CreateTaskDialog(props: {
       <ObjectPickerModal
         open={pickerOpen}
         onOpenChange={setPickerOpen}
+        executableType={form.executable_type !== 'no-executable' ? form.executable_type : undefined}
         onSelect={(object) => {
           setForm((current) => ({
             ...current,

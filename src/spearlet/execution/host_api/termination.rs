@@ -61,6 +61,9 @@ impl TerminationRequestRegistry {
         *entry.message.lock() = message;
     }
 
+    /// Clear one previously registered termination request.
+    /// 清理一条先前登记的终止请求。
+    #[cfg_attr(not(any(test, feature = "wasmedge")), allow(dead_code))]
     pub fn clear_termination_request(&self, key: &str) {
         self.inner.remove(key);
     }
@@ -97,6 +100,9 @@ pub fn register_execution_termination_request(
     execution_termination_registry().request_termination(execution_id, errno, reason);
 }
 
+/// Clear an execution-scoped termination request after the runtime consumes it.
+/// 在运行时消费完 execution 级终止请求后清理对应状态。
+#[cfg(feature = "wasmedge")]
 pub fn clear_execution_termination_request(execution_id: &str) {
     execution_termination_registry().clear_termination_request(execution_id);
 }

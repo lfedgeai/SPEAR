@@ -23,18 +23,17 @@ export default defineConfig({
   build: {
     outDir: path.resolve(rootDir, '../assets/admin'),
     emptyOutDir: true,
-    assetsDir: '',
+    assetsDir: 'assets',
     sourcemap: false,
     cssCodeSplit: false,
     rollupOptions: {
       output: {
         entryFileNames: 'main.js',
-        chunkFileNames: 'main.js',
+        chunkFileNames: 'assets/[name]-[hash].js',
         assetFileNames: (assetInfo: { name?: string }) => {
           if (assetInfo.name && assetInfo.name.endsWith('.css')) return 'main.css'
-          return '[name][extname]'
+          return 'assets/[name]-[hash][extname]'
         },
-        inlineDynamicImports: true,
       },
     },
   },

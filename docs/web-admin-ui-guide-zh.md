@@ -25,6 +25,7 @@
 
 - 选择文件：点击 `Choose files` 打开系统文件选择器（隐藏原生 `<input type="file">`，前端使用按钮触发）
 - 上传：点击 `Upload` 将本地文件上传为对象；当前兼容模式下对象 key 由后端适配层生成
+- 列表现在默认聚焦用户上传对象；execution capture artifacts 保留在 execution/captures 视图，不再回流到任务对象选择器
 - 列表操作：
   - `Details`：进入对象详情页查看 metadata
   - `Download`：直接下载对象内容
@@ -72,6 +73,7 @@
 - 选择对象资源：
   - 点击 `Choose Object` 打开对象选择弹窗
   - 点击 `Use` 将对象 key 带回表单
+  - 选择器现在会按当前 task executable type 过滤对象，因此 capture artifact 与不兼容的对象类型不会再混在一起
   - 对象结果列表会固定在可滚动面板里，目录很长时也可以通过 scrollbar 连续浏览
 - 提交任务时会写入结构化 `reference`，对象来源使用 `{ "kind": "object", "object_key": "<key>" }`
 - 参数：`Capabilities`（逗号分隔）、`Args`（逗号分隔）、`Env`（每行 `key=value`）

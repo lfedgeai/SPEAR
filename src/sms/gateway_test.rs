@@ -36,6 +36,12 @@ async fn create_mock_gateway_state() -> GatewayState {
         instance_registry_client: InstanceRegistryServiceClient::new(channel.clone()),
         execution_registry_client: ExecutionRegistryServiceClient::new(channel.clone()),
         execution_index_client: ExecutionIndexServiceClient::new(channel.clone()),
+        execution_artifact_client:
+            crate::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(channel.clone()),
+        global_settings_client:
+            crate::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                channel.clone(),
+            ),
         mcp_registry_client: McpRegistryServiceClient::new(channel.clone()),
         backend_registry_client: BackendRegistryServiceClient::new(channel.clone()),
         ai_backend_control_plane_client:
@@ -111,7 +117,7 @@ async fn test_gateway_state_memory_usage() {
 
     // Gateway state should not use excessive memory / 网关状态不应使用过多内存
     assert!(
-        state_size <= 2304,
+        state_size <= 2560,
         "Gateway state uses too much memory: {} bytes",
         state_size
     );
@@ -185,6 +191,12 @@ async fn test_gateway_state_with_different_endpoints() {
             instance_registry_client,
             execution_registry_client,
             execution_index_client,
+            execution_artifact_client:
+                crate::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(channel.clone()),
+            global_settings_client:
+                crate::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                    channel.clone(),
+                ),
             mcp_registry_client,
             backend_registry_client,
             ai_backend_control_plane_client:

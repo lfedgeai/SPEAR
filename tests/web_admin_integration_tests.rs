@@ -115,6 +115,8 @@ async fn test_admin_list_nodes_empty() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -237,6 +239,8 @@ async fn test_admin_list_nodes_filter_and_sort() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -372,6 +376,8 @@ async fn test_admin_stats() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -466,6 +472,8 @@ async fn test_admin_nodes_stream() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -596,6 +604,8 @@ async fn test_admin_node_detail_includes_resource() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -731,6 +741,8 @@ async fn test_admin_node_credential_sync_proxy() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -831,6 +843,8 @@ async fn test_admin_credentials_shared_routes() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -965,6 +979,8 @@ async fn test_admin_mcp_servers_crud() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -1116,6 +1132,8 @@ async fn test_admin_mcp_servers_validation() {
         instance_registry_client,
         execution_registry_client,
         execution_index_client,
+        execution_artifact_client: spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        global_settings_client: spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         mcp_registry_client,
         backend_registry_client,
         ai_backend_control_plane_client,
@@ -1169,9 +1187,11 @@ async fn test_admin_mcp_servers_validation() {
 async fn test_unhealthy_node_is_marked_offline_not_removed() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let mut cfg = spear_next::sms::config::SmsConfig::default();
-    cfg.heartbeat_timeout = 1;
-    cfg.cleanup_interval = 1;
+    let cfg = spear_next::sms::config::SmsConfig {
+        heartbeat_timeout: 1,
+        cleanup_interval: 1,
+        ..Default::default()
+    };
     let service = SmsServiceImpl::new(
         std::sync::Arc::new(tokio::sync::RwLock::new(
             spear_next::sms::services::NodeService::new(),

@@ -139,9 +139,7 @@ impl LlamaCppSupervisor {
 
     pub async fn get_backend(&self, deployment_id: &str) -> Option<BackendInfo> {
         let mut inner = self.inner.lock().await;
-        let Some(p) = inner.procs.get_mut(deployment_id) else {
-            return None;
-        };
+        let p = inner.procs.get_mut(deployment_id)?;
         if let Ok(Some(_)) = p.child.try_wait() {
             inner.procs.remove(deployment_id);
             return None;
@@ -397,6 +395,265 @@ fn resolve_model_source(
     })
 }
 
+fn sanitize_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        let ok = ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.');
+        if ok {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    while out.contains("__") {
+        out = out.replace("__", "_");
+    }
+    out.trim_matches('_').to_string()
+}
+
+/// Preflight local model source resolution from the node-side runtime.
+/// 在节点侧运行时执行本地模型来源预检。
+pub async fn preflight_model_source(
+    http: &Client,
+    local_models_dir: &str,
+    model: &str,
+    params: &HashMap<String, String>,
+) -> Result<ModelSourcePreflight, String> {
+    let source = resolve_model_source(local_models_dir, model, params)?;
+    if tokio::fs::metadata(&source.model_path).await.is_ok() {
+        return Ok(ModelSourcePreflight {
+            source_kind: "model_path".to_string(),
+            effective_model_path: source.model_path.display().to_string(),
+            model_path_exists: true,
+            final_url: None,
+            http_status: None,
+            content_length: None,
+            message: "model file already exists".to_string(),
+        });
+    }
+
+    if source.skip_download {
+        return Err("model file missing and skip_download=1".to_string());
+    }
+
+    let model_url = source.model_url.ok_or_else(|| {
+        "model file missing; set params.model_url (http/https .gguf) or params.model_path"
+            .to_string()
+    })?;
+    let timeout_s = source.download_timeout_s.unwrap_or(10).clamp(1, 30);
+    let (final_url, http_status, content_length) =
+        verify_model_url_access(http, &model_url, timeout_s).await?;
+
+    Ok(ModelSourcePreflight {
+        source_kind: "model_url".to_string(),
+        effective_model_path: source.model_path.display().to_string(),
+        model_path_exists: false,
+        final_url: Some(final_url),
+        http_status: Some(http_status),
+        content_length,
+        message: "model_url is reachable from the node".to_string(),
+    })
+}
+
+/// Verify model_url reachability without downloading the full artifact.
+/// 在不下载完整模型文件的情况下验证 model_url 可访问性。
+async fn verify_model_url_access(
+    http: &Client,
+    model_url: &str,
+    timeout_s: u64,
+) -> Result<(String, u16, Option<u64>), String> {
+    let url = Url::parse(model_url).map_err(|e| format!("invalid model_url: {}", e))?;
+    match url.scheme() {
+        "http" | "https" => {}
+        scheme => return Err(format!("unsupported model_url scheme: {}", scheme)),
+    }
+
+    let head_attempt = async {
+        let response = http
+            .head(model_url)
+            .send()
+            .await
+            .map_err(|e| format!("model_url preflight HEAD failed: {}", e))?;
+        if response.status().is_success() {
+            return Ok((
+                response.url().to_string(),
+                response.status().as_u16(),
+                response.content_length(),
+            ));
+        }
+        Err(format!(
+            "model_url preflight HEAD failed: http_status={} url={}",
+            response.status(),
+            model_url
+        ))
+    };
+
+    if let Ok(Ok(success)) = timeout(Duration::from_secs(timeout_s), head_attempt).await {
+        return Ok(success);
+    }
+
+    let range_attempt = async {
+        let response = http
+            .get(model_url)
+            .header(RANGE, "bytes=0-0")
+            .send()
+            .await
+            .map_err(|e| format!("model_url preflight GET failed: {}", e))?;
+        if response.status().is_success() || response.status().as_u16() == 206 {
+            return Ok((
+                response.url().to_string(),
+                response.status().as_u16(),
+                response.content_length(),
+            ));
+        }
+        Err(format!(
+            "model_url preflight GET failed: http_status={} url={}",
+            response.status(),
+            model_url
+        ))
+    };
+
+    match timeout(Duration::from_secs(timeout_s), range_attempt).await {
+        Ok(result) => result,
+        Err(_) => Err("model_url preflight timeout".to_string()),
+    }
+}
+
+async fn download_model(http: &Client, source: &LlamaCppModelSource) -> Result<(), String> {
+    if source.skip_download {
+        return Err("model file missing and skip_download=1".to_string());
+    }
+
+    let parent = source
+        .model_path
+        .parent()
+        .ok_or_else(|| "invalid model_path".to_string())?;
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if let Some(model_url) = &source.model_url {
+        let timeout_s = source.download_timeout_s.unwrap_or(3600);
+        return download_model_from_url(http, model_url, &source.model_path, timeout_s).await;
+    }
+    Err(
+        "model file missing; set params.model_url (http/https .gguf) or params.model_path"
+            .to_string(),
+    )
+}
+
+fn parse_truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+async fn download_model_from_url(
+    http: &Client,
+    model_url: &str,
+    model_path: &Path,
+    timeout_s: u64,
+) -> Result<(), String> {
+    let url = Url::parse(model_url).map_err(|e| format!("invalid model_url: {}", e))?;
+    match url.scheme() {
+        "http" | "https" => {}
+        s => return Err(format!("unsupported model_url scheme: {}", s)),
+    }
+
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let tmp_path = model_path.with_extension(format!("part-{}", now_ms));
+    let parent = model_path
+        .parent()
+        .ok_or_else(|| "invalid model_path".to_string())?;
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let fut = async {
+        let resp = http
+            .get(model_url)
+            .send()
+            .await
+            .map_err(|e| format!("model_url download request failed: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "model_url download failed: http_status={} url={}",
+                resp.status(),
+                model_url
+            ));
+        }
+
+        let mut file = tokio::fs::File::create(&tmp_path)
+            .await
+            .map_err(|e| format!("failed to create file {}: {}", tmp_path.display(), e))?;
+        let mut stream = resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let b = chunk.map_err(|e| format!("download stream error: {}", e))?;
+            file.write_all(&b)
+                .await
+                .map_err(|e| format!("failed to write file {}: {}", tmp_path.display(), e))?;
+        }
+        file.flush()
+            .await
+            .map_err(|e| format!("failed to flush file {}: {}", tmp_path.display(), e))?;
+
+        tokio::fs::rename(&tmp_path, model_path)
+            .await
+            .map_err(|e| {
+                format!(
+                    "failed to move downloaded file into place ({} -> {}): {}",
+                    tmp_path.display(),
+                    model_path.display(),
+                    e
+                )
+            })?;
+
+        Ok(())
+    };
+
+    match timeout(Duration::from_secs(timeout_s), fut).await {
+        Ok(r) => r,
+        Err(_) => Err("model_url download timeout".to_string()),
+    }
+}
+
+async fn wait_ready(http: &Client, base_url: &str, total: Duration) -> Result<(), String> {
+    let deadline = tokio::time::Instant::now() + total;
+    let health = format!("{}/health", base_url.trim_end_matches('/'));
+    let models = format!("{}/models", base_url.trim_end_matches('/'));
+
+    loop {
+        if tokio::time::Instant::now() > deadline {
+            return Err("llama-server start timeout".to_string());
+        }
+
+        if let Ok(resp) = http.get(&health).send().await {
+            if resp.status().is_success() {
+                return Ok(());
+            }
+        }
+        if let Ok(resp) = http.get(&models).send().await {
+            if resp.status().is_success() {
+                return Ok(());
+            }
+        }
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+async fn terminate_child(child: &mut Child) -> Result<(), String> {
+    let _ = child.kill().await;
+    match timeout(Duration::from_secs(3), child.wait()).await {
+        Ok(_) => Ok(()),
+        Err(_) => {
+            warn!("timeout waiting for llama server to exit");
+            Ok(())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,268 +777,5 @@ mod tests {
 
         let source = resolve_model_source("/tmp/models", "qwen", &params).expect("model source");
         assert!(source.skip_download);
-    }
-}
-
-fn sanitize_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for ch in s.chars() {
-        let ok = ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.');
-        if ok {
-            out.push(ch);
-        } else if ch == '/' {
-            out.push('_');
-        } else {
-            out.push('_');
-        }
-    }
-    while out.contains("__") {
-        out = out.replace("__", "_");
-    }
-    out.trim_matches('_').to_string()
-}
-
-/// Preflight local model source resolution from the node-side runtime.
-/// 在节点侧运行时执行本地模型来源预检。
-pub async fn preflight_model_source(
-    http: &Client,
-    local_models_dir: &str,
-    model: &str,
-    params: &HashMap<String, String>,
-) -> Result<ModelSourcePreflight, String> {
-    let source = resolve_model_source(local_models_dir, model, params)?;
-    if tokio::fs::metadata(&source.model_path).await.is_ok() {
-        return Ok(ModelSourcePreflight {
-            source_kind: "model_path".to_string(),
-            effective_model_path: source.model_path.display().to_string(),
-            model_path_exists: true,
-            final_url: None,
-            http_status: None,
-            content_length: None,
-            message: "model file already exists".to_string(),
-        });
-    }
-
-    if source.skip_download {
-        return Err("model file missing and skip_download=1".to_string());
-    }
-
-    let model_url = source.model_url.ok_or_else(|| {
-        "model file missing; set params.model_url (http/https .gguf) or params.model_path"
-            .to_string()
-    })?;
-    let timeout_s = source.download_timeout_s.unwrap_or(10).clamp(1, 30);
-    let (final_url, http_status, content_length) =
-        verify_model_url_access(http, &model_url, timeout_s).await?;
-
-    Ok(ModelSourcePreflight {
-        source_kind: "model_url".to_string(),
-        effective_model_path: source.model_path.display().to_string(),
-        model_path_exists: false,
-        final_url: Some(final_url),
-        http_status: Some(http_status),
-        content_length,
-        message: "model_url is reachable from the node".to_string(),
-    })
-}
-
-/// Verify model_url reachability without downloading the full artifact.
-/// 在不下载完整模型文件的情况下验证 model_url 可访问性。
-async fn verify_model_url_access(
-    http: &Client,
-    model_url: &str,
-    timeout_s: u64,
-) -> Result<(String, u16, Option<u64>), String> {
-    let url = Url::parse(model_url).map_err(|e| format!("invalid model_url: {}", e))?;
-    match url.scheme() {
-        "http" | "https" => {}
-        scheme => return Err(format!("unsupported model_url scheme: {}", scheme)),
-    }
-
-    let head_attempt = async {
-        let response = http
-            .head(model_url)
-            .send()
-            .await
-            .map_err(|e| format!("model_url preflight HEAD failed: {}", e))?;
-        if response.status().is_success() {
-            return Ok((
-                response.url().to_string(),
-                response.status().as_u16(),
-                response.content_length(),
-            ));
-        }
-        Err(format!(
-            "model_url preflight HEAD failed: http_status={} url={}",
-            response.status(),
-            model_url
-        ))
-    };
-
-    if let Ok(result) = timeout(Duration::from_secs(timeout_s), head_attempt).await {
-        if let Ok(success) = result {
-            return Ok(success);
-        }
-    }
-
-    let range_attempt = async {
-        let response = http
-            .get(model_url)
-            .header(RANGE, "bytes=0-0")
-            .send()
-            .await
-            .map_err(|e| format!("model_url preflight GET failed: {}", e))?;
-        if response.status().is_success() || response.status().as_u16() == 206 {
-            return Ok((
-                response.url().to_string(),
-                response.status().as_u16(),
-                response.content_length(),
-            ));
-        }
-        Err(format!(
-            "model_url preflight GET failed: http_status={} url={}",
-            response.status(),
-            model_url
-        ))
-    };
-
-    match timeout(Duration::from_secs(timeout_s), range_attempt).await {
-        Ok(result) => result,
-        Err(_) => Err("model_url preflight timeout".to_string()),
-    }
-}
-
-async fn download_model(http: &Client, source: &LlamaCppModelSource) -> Result<(), String> {
-    if source.skip_download {
-        return Err("model file missing and skip_download=1".to_string());
-    }
-
-    let parent = source
-        .model_path
-        .parent()
-        .ok_or_else(|| "invalid model_path".to_string())?;
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if let Some(model_url) = &source.model_url {
-        let timeout_s = source.download_timeout_s.unwrap_or(3600);
-        return download_model_from_url(http, model_url, &source.model_path, timeout_s).await;
-    }
-    Err(
-        "model file missing; set params.model_url (http/https .gguf) or params.model_path"
-            .to_string(),
-    )
-}
-
-fn parse_truthy(value: &str) -> bool {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => true,
-        _ => false,
-    }
-}
-
-async fn download_model_from_url(
-    http: &Client,
-    model_url: &str,
-    model_path: &Path,
-    timeout_s: u64,
-) -> Result<(), String> {
-    let url = Url::parse(model_url).map_err(|e| format!("invalid model_url: {}", e))?;
-    match url.scheme() {
-        "http" | "https" => {}
-        s => return Err(format!("unsupported model_url scheme: {}", s)),
-    }
-
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let tmp_path = model_path.with_extension(format!("part-{}", now_ms));
-    let parent = model_path
-        .parent()
-        .ok_or_else(|| "invalid model_path".to_string())?;
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let fut = async {
-        let resp = http
-            .get(model_url)
-            .send()
-            .await
-            .map_err(|e| format!("model_url download request failed: {}", e))?;
-        if !resp.status().is_success() {
-            return Err(format!(
-                "model_url download failed: http_status={} url={}",
-                resp.status(),
-                model_url
-            ));
-        }
-
-        let mut file = tokio::fs::File::create(&tmp_path)
-            .await
-            .map_err(|e| format!("failed to create file {}: {}", tmp_path.display(), e))?;
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let b = chunk.map_err(|e| format!("download stream error: {}", e))?;
-            file.write_all(&b)
-                .await
-                .map_err(|e| format!("failed to write file {}: {}", tmp_path.display(), e))?;
-        }
-        file.flush()
-            .await
-            .map_err(|e| format!("failed to flush file {}: {}", tmp_path.display(), e))?;
-
-        tokio::fs::rename(&tmp_path, model_path)
-            .await
-            .map_err(|e| {
-                format!(
-                    "failed to move downloaded file into place ({} -> {}): {}",
-                    tmp_path.display(),
-                    model_path.display(),
-                    e
-                )
-            })?;
-
-        Ok(())
-    };
-
-    match timeout(Duration::from_secs(timeout_s), fut).await {
-        Ok(r) => r,
-        Err(_) => Err("model_url download timeout".to_string()),
-    }
-}
-
-async fn wait_ready(http: &Client, base_url: &str, total: Duration) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + total;
-    let health = format!("{}/health", base_url.trim_end_matches('/'));
-    let models = format!("{}/models", base_url.trim_end_matches('/'));
-
-    loop {
-        if tokio::time::Instant::now() > deadline {
-            return Err("llama-server start timeout".to_string());
-        }
-
-        if let Ok(resp) = http.get(&health).send().await {
-            if resp.status().is_success() {
-                return Ok(());
-            }
-        }
-        if let Ok(resp) = http.get(&models).send().await {
-            if resp.status().is_success() {
-                return Ok(());
-            }
-        }
-
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-}
-
-async fn terminate_child(child: &mut Child) -> Result<(), String> {
-    let _ = child.kill().await;
-    match timeout(Duration::from_secs(3), child.wait()).await {
-        Ok(_) => Ok(()),
-        Err(_) => {
-            warn!("timeout waiting for llama server to exit");
-            Ok(())
-        }
     }
 }

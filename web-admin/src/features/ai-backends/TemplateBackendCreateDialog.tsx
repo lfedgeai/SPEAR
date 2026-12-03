@@ -79,10 +79,13 @@ function TemplateBackendCreateDialogBody(props: {
   const effectiveNodeUuid =
     form.node_uuid.trim() ||
     (props.template.placement_scope === 'single_node' && nodes.length === 1 ? nodes[0].uuid : '')
-  const effectiveForm = {
-    ...form,
-    node_uuid: effectiveNodeUuid,
-  }
+  const effectiveForm = useMemo(
+    () => ({
+      ...form,
+      node_uuid: effectiveNodeUuid,
+    }),
+    [effectiveNodeUuid, form],
+  )
   const fields = useMemo(() => listGuidedTemplateFields(props.template), [props.template])
   const fieldRows = useMemo(() => chunkFields(fields, 2), [fields])
   const validationErrors = useMemo(

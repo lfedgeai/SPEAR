@@ -1,30 +1,33 @@
-use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    future::Future,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use serde::Serialize;
+use async_trait::async_trait;
 use tokio::time::timeout;
 use tonic::transport::Channel;
 
 use crate::proto::sms::{
+    execution_artifact_service_client::ExecutionArtifactServiceClient,
     execution_log_ingest_service_client::ExecutionLogIngestServiceClient,
     execution_registry_service_client::ExecutionRegistryServiceClient,
+    global_settings_service_client::GlobalSettingsServiceClient,
     instance_registry_service_client::InstanceRegistryServiceClient,
     task_service_client::TaskServiceClient, CompleteTaskDeletionRequest, DeleteInstanceRequest,
-    Execution, ExecutionLogLine, FinalizeExecutionLogsRequest, Instance, TaskStatus,
+    Execution, ExecutionLogLine, FinalizeExecutionLogsRequest,
+    GetGlobalExecutionArchiveSettingsRequest, Instance, PutExecutionArtifactRequest, TaskStatus,
     UpdateTaskResultRequest, UpdateTaskStatusRequest,
 };
 use crate::spearlet::config::SpearletConfig;
 
-use super::{ExecutionError, ExecutionResult};
-
-/// Log line payload for SMS append API.
-/// SMS 日志追加接口使用的日志行载荷。
-#[derive(Debug, Clone, Serialize)]
-pub(super) struct SmsAppendLogLine {
-    pub(super) ts_ms: Option<u64>,
-    pub(super) stream: Option<String>,
-    pub(super) level: Option<String>,
-    pub(super) message: String,
-}
+use super::{
+    archive::{
+        ArchiveAppendResult, ArchiveArtifact, ArchiveError, ArchiveLogLine, ExecutionArchiveWriter,
+    },
+    ExecutionError, ExecutionResult,
+};
 
 /// Bridge local runtime state to SMS control plane.
 /// 将本地运行态桥接上报到 SMS 控制面。
@@ -32,6 +35,33 @@ pub(super) struct SmsAppendLogLine {
 pub(super) struct SmsReporter {
     config: Arc<SpearletConfig>,
     channel: Option<Channel>,
+}
+
+/// Execution archive writer backed by the existing SMS log ingest service.
+/// 基于现有 SMS 日志摄取服务的 execution archive writer。
+#[derive(Debug, Clone)]
+pub(super) struct SmsExecutionArchiveWriter {
+    config: Arc<SpearletConfig>,
+    channel: Option<Channel>,
+    execution_archive_settings_cache: Arc<tokio::sync::Mutex<ExecutionArchiveSettingsCache>>,
+}
+
+/// Cache for the global execution archive settings / 全局 execution archive 设置缓存
+#[derive(Debug, Clone)]
+struct ExecutionArchiveSettingsCache {
+    /// Last known artifact upload switch / 最近一次已知的 artifact 上传开关
+    execution_artifacts_enabled: bool,
+    /// Last refresh instant used for TTL checks / 用于 TTL 判断的最近刷新时间
+    refreshed_at: Option<Instant>,
+}
+
+impl Default for ExecutionArchiveSettingsCache {
+    fn default() -> Self {
+        Self {
+            execution_artifacts_enabled: true,
+            refreshed_at: None,
+        }
+    }
 }
 
 impl SmsReporter {
@@ -297,27 +327,92 @@ impl SmsReporter {
             let _ = timeout(per_attempt, client.complete_task_deletion(request)).await;
         });
     }
+}
 
-    /// Append execution logs to SMS in sequence order.
-    /// 按顺序向 SMS 追加执行日志。
-    pub(super) async fn append_execution_logs(
-        &self,
-        execution_id: &str,
-        next_seq: &mut u64,
-        lines: Vec<SmsAppendLogLine>,
-    ) -> ExecutionResult<()> {
-        if execution_id.trim().is_empty() || lines.is_empty() {
-            return Ok(());
+impl SmsExecutionArchiveWriter {
+    /// Refresh TTL for the global archive settings / 全局 archive 设置的刷新 TTL
+    const EXECUTION_ARCHIVE_SETTINGS_TTL: Duration = Duration::from_secs(5);
+
+    /// Create an execution archive writer using the SMS log ingest backend.
+    /// 使用 SMS 日志摄取后端创建 execution archive writer。
+    pub(super) fn new(config: Arc<SpearletConfig>, channel: Option<Channel>) -> Self {
+        Self {
+            config,
+            channel,
+            execution_archive_settings_cache: Arc::new(tokio::sync::Mutex::new(
+                ExecutionArchiveSettingsCache::default(),
+            )),
         }
-        let Some(channel) = self.channel() else {
-            return Ok(());
-        };
-        let mut client = ExecutionLogIngestServiceClient::new(channel);
+    }
 
+    fn channel(&self) -> Option<Channel> {
+        self.channel.clone()
+    }
+
+    fn timeout_window(&self) -> Duration {
+        Duration::from_millis(self.config.sms_connect_timeout_ms)
+            .min(Duration::from_secs(5))
+            .max(Duration::from_millis(1))
+    }
+
+    /// Return whether execution artifacts are currently enabled globally.
+    /// 返回当前全局 execution artifacts 是否启用。
+    async fn execution_artifacts_enabled(&self) -> bool {
+        let Some(channel) = self.channel() else {
+            return true;
+        };
+
+        let mut cache = self.execution_archive_settings_cache.lock().await;
+        let now = Instant::now();
+        if cache
+            .refreshed_at
+            .map(|refreshed_at| {
+                now.duration_since(refreshed_at) < Self::EXECUTION_ARCHIVE_SETTINGS_TTL
+            })
+            .unwrap_or(false)
+        {
+            return cache.execution_artifacts_enabled;
+        }
+
+        let mut client = GlobalSettingsServiceClient::new(channel);
+        let request = tonic::Request::new(GetGlobalExecutionArchiveSettingsRequest {});
+        match timeout(
+            self.timeout_window(),
+            client.get_global_execution_archive_settings(request),
+        )
+        .await
+        {
+            Ok(Ok(response)) => {
+                if let Some(settings) = response.into_inner().settings {
+                    cache.execution_artifacts_enabled = settings.execution_artifacts_enabled;
+                }
+            }
+            Ok(Err(error)) => {
+                tracing::warn!(
+                    error = %error,
+                    "failed to fetch global execution archive settings"
+                );
+            }
+            Err(_) => {
+                tracing::warn!("fetch global execution archive settings timed out");
+            }
+        }
+        cache.refreshed_at = Some(now);
+        cache.execution_artifacts_enabled
+    }
+
+    /// Convert archive log lines into the SMS RPC payload while allocating monotonic sequences.
+    /// 将 archive 日志行转换为 SMS RPC 载荷，并分配单调递增序号。
+    fn build_sms_log_lines(
+        &self,
+        next_seq: u64,
+        lines: Vec<ArchiveLogLine>,
+    ) -> (Vec<ExecutionLogLine>, u64) {
         let mut output_lines = Vec::with_capacity(lines.len());
+        let mut next_seq_out = next_seq.max(1);
         for line in lines {
-            let seq = (*next_seq).max(1);
-            *next_seq = (*next_seq).saturating_add(1);
+            let seq = next_seq_out;
+            next_seq_out = next_seq_out.saturating_add(1);
             output_lines.push(ExecutionLogLine {
                 ts_ms: line
                     .ts_ms
@@ -328,29 +423,95 @@ impl SmsReporter {
                 message: line.message,
             });
         }
+        (output_lines, next_seq_out)
+    }
+}
 
+#[async_trait]
+impl ExecutionArchiveWriter for SmsExecutionArchiveWriter {
+    async fn append_logs(
+        &self,
+        execution_id: &str,
+        next_seq: u64,
+        lines: Vec<ArchiveLogLine>,
+    ) -> Result<ArchiveAppendResult, ArchiveError> {
+        if execution_id.trim().is_empty() || lines.is_empty() {
+            return Ok(ArchiveAppendResult {
+                acked_seq: next_seq.saturating_sub(1),
+                next_seq: next_seq.max(1),
+                truncated: false,
+                accepted: 0,
+            });
+        }
+        let Some(channel) = self.channel() else {
+            return Ok(ArchiveAppendResult {
+                acked_seq: next_seq.saturating_sub(1),
+                next_seq: next_seq.max(1),
+                truncated: false,
+                accepted: 0,
+            });
+        };
+        let mut client = ExecutionLogIngestServiceClient::new(channel);
+        let (output_lines, local_next_seq) = self.build_sms_log_lines(next_seq, lines);
         let request = tonic::Request::new(crate::proto::sms::AppendExecutionLogsRequest {
             execution_id: execution_id.to_string(),
             lines: output_lines,
         });
         let response = timeout(self.timeout_window(), client.append_execution_logs(request))
             .await
-            .map_err(|_| ExecutionError::RuntimeError {
+            .map_err(|_| ArchiveError::Unavailable {
                 message: "sms append_execution_logs timeout".to_string(),
             })?
-            .map_err(|error| ExecutionError::RuntimeError {
+            .map_err(|error| ArchiveError::Unavailable {
                 message: error.to_string(),
             })?
             .into_inner();
-        if response.next_seq > 0 {
-            *next_seq = (*next_seq).max(response.next_seq);
+        Ok(ArchiveAppendResult {
+            acked_seq: response.acked_seq,
+            next_seq: local_next_seq.max(response.next_seq),
+            truncated: response.truncated,
+            accepted: response.accepted,
+        })
+    }
+
+    async fn put_artifact(
+        &self,
+        execution_id: &str,
+        artifact: ArchiveArtifact,
+    ) -> Result<(), ArchiveError> {
+        if execution_id.trim().is_empty() || artifact.path.trim().is_empty() {
+            return Ok(());
         }
+        if !self.execution_artifacts_enabled().await {
+            return Ok(());
+        }
+        let Some(channel) = self.channel() else {
+            return Ok(());
+        };
+        let mut client = ExecutionArtifactServiceClient::new(channel);
+        let request = tonic::Request::new(PutExecutionArtifactRequest {
+            execution_id: execution_id.to_string(),
+            path: artifact.path,
+            content_type: artifact.content_type.unwrap_or_default(),
+            content_encoding: artifact.content_encoding.unwrap_or_default(),
+            metadata: artifact.metadata,
+            body: artifact.body,
+        });
+        let _ = timeout(
+            self.timeout_window(),
+            client.put_execution_artifact(request),
+        )
+        .await
+        .map_err(|_| ArchiveError::Unavailable {
+            message: "sms put_execution_artifact timeout".to_string(),
+        })?
+        .map_err(|error| ArchiveError::Unavailable {
+            message: error.to_string(),
+        })?;
         Ok(())
     }
 
-    /// Finalize execution logs in SMS.
-    /// 在 SMS 中完成执行日志封口。
-    pub(super) async fn finalize_execution_logs(&self, execution_id: &str) -> ExecutionResult<()> {
+    async fn finalize(&self, execution_id: &str) -> Result<(), ArchiveError> {
         if execution_id.trim().is_empty() {
             return Ok(());
         }
@@ -372,12 +533,36 @@ impl SmsReporter {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
     use super::*;
+    use crate::proto::sms::{
+        execution_artifact_service_server::ExecutionArtifactService as ExecutionArtifactServiceTrait,
+        execution_artifact_service_server::ExecutionArtifactServiceServer,
+        global_settings_service_server::GlobalSettingsService as GlobalSettingsServiceTrait,
+        global_settings_service_server::GlobalSettingsServiceServer,
+        DownloadExecutionArtifactRequest, DownloadExecutionArtifactResponse,
+        GetExecutionArtifactRequest, GetExecutionArtifactResponse,
+        GetGlobalExecutionArchiveSettingsRequest, GetGlobalExecutionArchiveSettingsResponse,
+        GlobalExecutionArchiveSettings, ListExecutionArtifactsRequest,
+        ListExecutionArtifactsResponse, PutExecutionArtifactResponse,
+        UpdateGlobalExecutionArchiveSettingsRequest, UpdateGlobalExecutionArchiveSettingsResponse,
+    };
+    use tokio::net::TcpListener;
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tokio_util::sync::CancellationToken;
+    use tonic::transport::{Channel, Server};
+    use tonic::{Request, Response, Status};
 
     fn reporter() -> SmsReporter {
         SmsReporter::new(Arc::new(SpearletConfig::default()), None)
+    }
+
+    fn archive_writer() -> SmsExecutionArchiveWriter {
+        SmsExecutionArchiveWriter::new(Arc::new(SpearletConfig::default()), None)
     }
 
     #[test]
@@ -418,5 +603,167 @@ mod tests {
         let request = reporter().build_complete_task_deletion_request("task-1".to_string());
 
         assert_eq!(request.task_id, "task-1");
+    }
+
+    #[test]
+    fn build_sms_log_lines_allocates_monotonic_sequences() {
+        let writer = archive_writer();
+        let (lines, next_seq) = writer.build_sms_log_lines(
+            4,
+            vec![
+                ArchiveLogLine {
+                    ts_ms: Some(10),
+                    stream: Some("system".to_string()),
+                    level: Some("info".to_string()),
+                    message: "a".to_string(),
+                },
+                ArchiveLogLine {
+                    ts_ms: Some(11),
+                    stream: Some("wasm".to_string()),
+                    level: Some("warn".to_string()),
+                    message: "b".to_string(),
+                },
+            ],
+        );
+
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].seq, 4);
+        assert_eq!(lines[1].seq, 5);
+        assert_eq!(next_seq, 6);
+    }
+
+    #[tokio::test]
+    async fn sms_archive_writer_accepts_noop_artifact_upload_without_channel() {
+        archive_writer()
+            .put_artifact(
+                "exec-1",
+                ArchiveArtifact {
+                    path: "backend_calls/capture-1/semantic.json".to_string(),
+                    content_type: Some("application/json".to_string()),
+                    content_encoding: None,
+                    metadata: HashMap::new(),
+                    body: b"{}".to_vec(),
+                },
+            )
+            .await
+            .expect("artifact upload should be a no-op when SMS is disabled");
+    }
+
+    #[derive(Debug)]
+    struct CountingArtifactService {
+        uploads: Arc<AtomicUsize>,
+    }
+
+    #[tonic::async_trait]
+    impl ExecutionArtifactServiceTrait for CountingArtifactService {
+        async fn put_execution_artifact(
+            &self,
+            _request: Request<crate::proto::sms::PutExecutionArtifactRequest>,
+        ) -> Result<Response<PutExecutionArtifactResponse>, Status> {
+            self.uploads.fetch_add(1, Ordering::SeqCst);
+            Ok(Response::new(PutExecutionArtifactResponse {
+                accepted: true,
+                artifact: None,
+            }))
+        }
+
+        async fn list_execution_artifacts(
+            &self,
+            _request: Request<ListExecutionArtifactsRequest>,
+        ) -> Result<Response<ListExecutionArtifactsResponse>, Status> {
+            Err(Status::unimplemented("list not needed in test"))
+        }
+
+        async fn get_execution_artifact(
+            &self,
+            _request: Request<GetExecutionArtifactRequest>,
+        ) -> Result<Response<GetExecutionArtifactResponse>, Status> {
+            Err(Status::unimplemented("get not needed in test"))
+        }
+
+        async fn download_execution_artifact(
+            &self,
+            _request: Request<DownloadExecutionArtifactRequest>,
+        ) -> Result<Response<DownloadExecutionArtifactResponse>, Status> {
+            Err(Status::unimplemented("download not needed in test"))
+        }
+    }
+
+    #[derive(Debug)]
+    struct StaticGlobalSettingsService {
+        execution_artifacts_enabled: bool,
+    }
+
+    #[tonic::async_trait]
+    impl GlobalSettingsServiceTrait for StaticGlobalSettingsService {
+        async fn get_global_execution_archive_settings(
+            &self,
+            _request: Request<GetGlobalExecutionArchiveSettingsRequest>,
+        ) -> Result<Response<GetGlobalExecutionArchiveSettingsResponse>, Status> {
+            Ok(Response::new(GetGlobalExecutionArchiveSettingsResponse {
+                settings: Some(GlobalExecutionArchiveSettings {
+                    execution_artifacts_enabled: self.execution_artifacts_enabled,
+                    updated_at_ms: 1,
+                }),
+            }))
+        }
+
+        async fn update_global_execution_archive_settings(
+            &self,
+            _request: Request<UpdateGlobalExecutionArchiveSettingsRequest>,
+        ) -> Result<Response<UpdateGlobalExecutionArchiveSettingsResponse>, Status> {
+            Err(Status::unimplemented("update not needed in test"))
+        }
+    }
+
+    #[tokio::test]
+    async fn sms_archive_writer_skips_artifact_upload_when_globally_disabled() {
+        let uploads = Arc::new(AtomicUsize::new(0));
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test grpc listener");
+        let addr = listener.local_addr().expect("test grpc addr");
+        let cancel = CancellationToken::new();
+        let cancel_clone = cancel.clone();
+        let artifact_service = CountingArtifactService {
+            uploads: uploads.clone(),
+        };
+        let settings_service = StaticGlobalSettingsService {
+            execution_artifacts_enabled: false,
+        };
+        tokio::spawn(async move {
+            let _ = Server::builder()
+                .add_service(ExecutionArtifactServiceServer::new(artifact_service))
+                .add_service(GlobalSettingsServiceServer::new(settings_service))
+                .serve_with_incoming_shutdown(
+                    TcpListenerStream::new(listener),
+                    cancel_clone.cancelled(),
+                )
+                .await;
+        });
+
+        let channel = Channel::from_shared(format!("http://{}", addr))
+            .expect("grpc url")
+            .connect()
+            .await
+            .expect("connect test grpc");
+        let writer =
+            SmsExecutionArchiveWriter::new(Arc::new(SpearletConfig::default()), Some(channel));
+        writer
+            .put_artifact(
+                "exec-1",
+                ArchiveArtifact {
+                    path: "backend_calls/capture-1/semantic.json".to_string(),
+                    content_type: Some("application/json".to_string()),
+                    content_encoding: None,
+                    metadata: HashMap::new(),
+                    body: b"{}".to_vec(),
+                },
+            )
+            .await
+            .expect("artifact upload should skip cleanly");
+
+        assert_eq!(uploads.load(Ordering::SeqCst), 0);
+        cancel.cancel();
     }
 }

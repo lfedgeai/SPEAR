@@ -146,10 +146,10 @@ pub fn resolve_vllm_external_endpoint(
 /// Parse a truthy string used by metadata params.
 /// 解析 metadata 参数中使用的布尔真值字符串。
 fn parse_truthy(value: &str) -> bool {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => true,
-        _ => false,
-    }
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 #[cfg(test)]

@@ -198,8 +198,10 @@ pub fn trace_from_response(resp: &FilterResponse, max_debug_kv: usize) -> Filter
     }
     trace.reason_codes_by_candidate = reason_map;
     if let Some(fa) = resp.final_action.as_ref() {
-        let mut fat = FinalActionTrace::default();
-        fat.reject_request = fa.reject_request;
+        let mut fat = FinalActionTrace {
+            reject_request: fa.reject_request,
+            ..Default::default()
+        };
         if !fa.reject_code.trim().is_empty() {
             fat.reject_code = Some(fa.reject_code.clone());
         }

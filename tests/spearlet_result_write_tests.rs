@@ -143,8 +143,10 @@ async fn test_spearlet_writes_result_on_completion() {
     rm.register_runtime(RuntimeType::Process, Box::new(SuccessRuntime))
         .unwrap();
     let rm = Arc::new(rm);
-    let mut cfg = spear_next::spearlet::config::SpearletConfig::default();
-    cfg.sms_grpc_addr = addr.to_string();
+    let cfg = spear_next::spearlet::config::SpearletConfig {
+        sms_grpc_addr: addr.to_string(),
+        ..Default::default()
+    };
     let mgr = TaskExecutionManager::new(
         TaskExecutionManagerConfig::default(),
         rm,
@@ -155,28 +157,30 @@ async fn test_spearlet_writes_result_on_completion() {
     .unwrap();
 
     // Pre-register task locally using SMS-like details
-    let mut sms_task = spear_next::proto::sms::Task::default();
-    sms_task.task_id = task_id.clone();
-    sms_task.name = "t".to_string();
-    sms_task.version = "v1".to_string();
-    sms_task.metadata = std::collections::HashMap::new();
-    sms_task.config = std::collections::HashMap::new();
-    sms_task.executable = Some(spear_next::proto::sms::TaskExecutable {
-        r#type: 5,
-        reference: Some(spear_next::proto::sms::TaskExecutableReference {
-            target: Some(
-                spear_next::proto::sms::task_executable_reference::Target::Uri(
-                    spear_next::proto::sms::TaskUriReference {
-                        uri: "file:///bin/foo".to_string(),
-                    },
+    let sms_task = spear_next::proto::sms::Task {
+        task_id: task_id.clone(),
+        name: "t".to_string(),
+        version: "v1".to_string(),
+        metadata: std::collections::HashMap::new(),
+        config: std::collections::HashMap::new(),
+        executable: Some(spear_next::proto::sms::TaskExecutable {
+            r#type: 5,
+            reference: Some(spear_next::proto::sms::TaskExecutableReference {
+                target: Some(
+                    spear_next::proto::sms::task_executable_reference::Target::Uri(
+                        spear_next::proto::sms::TaskUriReference {
+                            uri: "file:///bin/foo".to_string(),
+                        },
+                    ),
                 ),
-            ),
+            }),
+            name: String::new(),
+            checksum_sha256: String::new(),
+            args: vec![],
+            env: std::collections::HashMap::new(),
         }),
-        name: String::new(),
-        checksum_sha256: String::new(),
-        args: vec![],
-        env: std::collections::HashMap::new(),
-    });
+        ..Default::default()
+    };
     let artifact = mgr
         .materialize_local_artifact_from_sms_snapshot(&sms_task)
         .await

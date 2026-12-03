@@ -181,8 +181,10 @@ async fn test_spearlet_fetches_task_from_sms_when_missing_locally() {
     )
     .unwrap();
 
-    let mut cfg = spear_next::spearlet::config::SpearletConfig::default();
-    cfg.sms_grpc_addr = sms_addr;
+    let cfg = spear_next::spearlet::config::SpearletConfig {
+        sms_grpc_addr: sms_addr,
+        ..Default::default()
+    };
     let manager = TaskExecutionManager::new(
         TaskExecutionManagerConfig::default(),
         Arc::new(rm),

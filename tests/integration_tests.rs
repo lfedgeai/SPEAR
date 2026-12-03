@@ -27,8 +27,10 @@ mod test_utils {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
-        let mut storage_config = spear_next::config::base::StorageConfig::default();
-        storage_config.backend = "memory".to_string();
+        let storage_config = spear_next::config::base::StorageConfig {
+            backend: "memory".to_string(),
+            ..Default::default()
+        };
         let service =
             spear_next::sms::service::SmsServiceImpl::with_storage_config(&storage_config).await;
 
@@ -165,7 +167,7 @@ async fn test_grpc_node_lifecycle() {
     let heartbeat_req = HeartbeatRequest {
         uuid: uuid.clone(),
         timestamp: chrono::Utc::now().timestamp(),
-        health_info: health_info,
+        health_info,
     };
 
     let heartbeat_resp = client.heartbeat(heartbeat_req).await.unwrap();
@@ -430,7 +432,7 @@ async fn test_node_registry_integration() {
         let heartbeat_req = HeartbeatRequest {
             uuid: uuid.clone(),
             timestamp: chrono::Utc::now().timestamp(),
-            health_info: health_info,
+            health_info,
         };
 
         let result = client.heartbeat(heartbeat_req).await;
@@ -438,7 +440,7 @@ async fn test_node_registry_integration() {
     }
 
     // Test resource management / 测试资源管理
-    for (_i, uuid) in node_uuids.iter().enumerate() {
+    for uuid in &node_uuids {
         let resource = test_utils::generate_test_resource(uuid.clone());
         let update_resource_req = UpdateNodeResourceRequest {
             resource: Some(resource),
@@ -477,6 +479,6 @@ async fn test_configuration_integration() {
     let default_config = SmsConfig::default();
     assert_eq!(default_config.grpc.addr.port(), 50051);
     assert_eq!(default_config.http.addr.port(), 8080);
-    assert_eq!(default_config.enable_swagger, true);
+    assert!(default_config.enable_swagger);
     assert_eq!(default_config.database.db_type, "sled");
 }

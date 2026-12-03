@@ -67,7 +67,8 @@ fn test_openai_live_chat_completion() {
 
     let content = v
         .get("choices")
-        .and_then(|c| c.get(0))
+        .and_then(|c| c.as_array())
+        .and_then(|c| c.first())
         .and_then(|c0| c0.get("message"))
         .and_then(|m| m.get("content"))
         .and_then(|s| s.as_str())

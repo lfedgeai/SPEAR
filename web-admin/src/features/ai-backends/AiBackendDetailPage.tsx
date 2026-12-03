@@ -23,6 +23,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import StructuredDataPreview from '@/features/shared/StructuredDataPreview'
 
 import {
   resolveBackendDetailSummary,
@@ -357,9 +358,7 @@ export default function AiBackendDetailPage() {
               <CardTitle>Raw JSON</CardTitle>
             </CardHeader>
             <CardContent>
-              <pre className="max-h-[520px] overflow-auto rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-3 text-xs">
-                {JSON.stringify(backend, null, 2)}
-              </pre>
+              <StructuredDataPreview value={backend} />
             </CardContent>
           </Card>
         </div>

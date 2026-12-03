@@ -140,14 +140,14 @@ async fn test_wasm_user_stream_echo_roundtrip() {
         .build()
         .unwrap();
 
-    let mut cfg = SpearletConfig::default();
-    cfg.sms_http_addr = "127.0.0.1:8080".to_string();
-
     let runtime_config = RuntimeConfig {
         runtime_type: RuntimeType::Wasm,
         settings: HashMap::new(),
         global_environment: HashMap::new(),
-        spearlet_config: Some(cfg),
+        spearlet_config: Some(SpearletConfig {
+            sms_http_addr: "127.0.0.1:8080".to_string(),
+            ..Default::default()
+        }),
         resource_pool: ResourcePoolConfig::default(),
     };
 
@@ -166,6 +166,7 @@ async fn test_wasm_user_stream_echo_roundtrip() {
             "t-user-stream-echo".to_string(),
             Arc::new(McpTaskPolicy::default()),
             "inst-user-stream-echo".to_string(),
+            None,
         )
         .unwrap();
         let mut spear_import = import;

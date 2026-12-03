@@ -70,6 +70,14 @@ async fn test_admin_tasks_schema_contains_expected_fields() {
             spear_next::proto::sms::execution_index_service_client::ExecutionIndexServiceClient::new(
                 channel.clone(),
             ),
+        execution_artifact_client:
+            spear_next::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(
+                channel.clone(),
+            ),
+        global_settings_client:
+            spear_next::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                channel.clone(),
+            ),
         mcp_registry_client:
             spear_next::proto::sms::mcp_registry_service_client::McpRegistryServiceClient::new(
                 channel.clone(),

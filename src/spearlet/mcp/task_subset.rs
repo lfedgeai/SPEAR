@@ -87,7 +87,6 @@ pub fn task_default_session_params(task: &McpTaskPolicy) -> McpSessionParams {
     McpSessionParams {
         enabled: true,
         server_ids,
-        ..Default::default()
     }
 }
 
@@ -137,7 +136,6 @@ mod tests {
             enabled: true,
             default_enabled_server_ids: vec!["b".to_string(), "c".to_string(), "b".to_string()],
             allowed_server_ids: vec!["a".to_string(), "b".to_string()],
-            ..Default::default()
         };
         let eff = task_default_session_params(&task);
         assert_eq!(eff.server_ids, vec!["b".to_string()]);

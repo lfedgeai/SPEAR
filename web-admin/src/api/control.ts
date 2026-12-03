@@ -19,6 +19,23 @@ export function terminateExecution(input: { execution_id: string; reason?: strin
   )
 }
 
+export type DeleteExecutionHistoryResponse = {
+  success: boolean
+  message?: string
+  execution_id?: string
+}
+
+// Delete archived execution data through the admin BFF.
+// 通过 admin BFF 删除归档的 execution 数据。
+export function deleteExecutionHistory(input: { execution_id: string }) {
+  return fetchJson<DeleteExecutionHistoryResponse>(
+    `/admin/api/executions/${encodeURIComponent(input.execution_id)}`,
+    {
+      method: 'DELETE',
+    },
+  )
+}
+
 export type DestroyInstanceResponse = {
   success: boolean
   message?: string
@@ -40,4 +57,3 @@ export function destroyInstance(input: {
     },
   )
 }
-

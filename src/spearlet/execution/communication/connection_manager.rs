@@ -228,9 +228,6 @@ struct ConnectionHandler {
     state: Arc<RwLock<ConnectionState>>,
     /// 事件发送器 / Event sender
     event_sender: mpsc::UnboundedSender<ConnectionEvent>,
-    /// 消息发送器 / Message sender
-    #[allow(dead_code)]
-    message_sender: mpsc::UnboundedSender<SpearMessage>,
     /// 消息接收器 / Message receiver
     message_receiver: Arc<TokioMutex<mpsc::UnboundedReceiver<SpearMessage>>>,
     /// 关闭信号接收器 / Shutdown signal receiver
@@ -270,7 +267,6 @@ impl ConnectionHandler {
             stream: Arc::new(TokioMutex::new(stream)),
             state,
             event_sender,
-            message_sender: message_sender.clone(),
             message_receiver: Arc::new(TokioMutex::new(message_receiver)),
             shutdown_receiver: Some(shutdown_receiver),
             config,

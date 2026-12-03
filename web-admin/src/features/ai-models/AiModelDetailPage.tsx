@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { getAiBackendProviderLabel } from '@/features/ai-backends/backendFamilyRegistry'
+import StructuredDataPreview from '@/features/shared/StructuredDataPreview'
 
 function StatusBadge({ status }: { status: 'available' | 'unavailable' }) {
   if (status === 'available') return <Badge variant="success">{status}</Badge>
@@ -271,9 +272,7 @@ export default function AiModelDetailPage() {
           <div className="flex items-center justify-between">
             <div className="text-sm text-[hsl(var(--muted-foreground))]">Raw JSON</div>
           </div>
-          <pre className="max-h-[520px] overflow-auto rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-3 text-xs">
-            {JSON.stringify(view, null, 2)}
-          </pre>
+          <StructuredDataPreview value={view} />
         </div>
       )}
     </div>

@@ -569,6 +569,14 @@ mod integration_tests {
                     channel.clone(),
                 ),
             execution_index_client: ExecutionIndexServiceClient::new(channel.clone()),
+            execution_artifact_client:
+                crate::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(
+                    channel.clone(),
+                ),
+            global_settings_client:
+                crate::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                    channel.clone(),
+                ),
             mcp_registry_client:
                 crate::proto::sms::mcp_registry_service_client::McpRegistryServiceClient::new(
                     channel.clone(),

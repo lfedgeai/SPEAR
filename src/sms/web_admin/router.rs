@@ -6,9 +6,11 @@ use axum::{
 
 use crate::sms::gateway::GatewayState;
 use crate::sms::handlers::{
-    delete_object, download_execution_logs_admin, download_object, get_execution_logs_admin,
-    get_object_meta, get_object_storage_status, list_objects, pin_object, release_object,
-    retain_object, unpin_object, upload_object,
+    delete_object, download_execution_artifact_admin, download_execution_logs_admin,
+    download_object, get_execution_artifact_admin, get_execution_captures_admin,
+    get_execution_logs_admin, get_object_meta, get_object_storage_status,
+    list_execution_artifacts_admin, list_objects, pin_object, release_object, retain_object,
+    unpin_object, upload_object,
 };
 
 use super::types::{ListQuery, PageTokenQuery, StreamQuery};
@@ -52,6 +54,22 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             get({
                 let state = state.clone();
                 move || super::get_stats(state.clone())
+            }),
+        )
+        .route(
+            "/admin/api/settings/execution-archive",
+            get({
+                let state = state.clone();
+                move || super::get_execution_archive_settings_admin(state.clone())
+            }),
+        )
+        .route(
+            "/admin/api/settings/execution-archive",
+            put({
+                let state = state.clone();
+                move |body: Json<super::UpdateExecutionArchiveSettingsBody>| {
+                    super::update_execution_archive_settings_admin(state.clone(), body)
+                }
             }),
         )
         .route(
@@ -342,6 +360,10 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             get({
                 let state = state.clone();
                 move |p: Path<String>| super::get_execution_admin(state.clone(), p)
+            })
+            .delete({
+                let state = state.clone();
+                move |p: Path<String>| super::delete_execution_admin(state.clone(), p)
             }),
         )
         .route(
@@ -360,6 +382,22 @@ pub fn create_admin_router(state: GatewayState) -> Router {
         .route(
             "/admin/api/executions/{execution_id}/logs/download",
             get(download_execution_logs_admin),
+        )
+        .route(
+            "/admin/api/executions/{execution_id}/artifacts",
+            get(list_execution_artifacts_admin),
+        )
+        .route(
+            "/admin/api/executions/{execution_id}/captures",
+            get(get_execution_captures_admin),
+        )
+        .route(
+            "/admin/api/executions/{execution_id}/artifacts/meta/{*artifact_path}",
+            get(get_execution_artifact_admin),
+        )
+        .route(
+            "/admin/api/executions/{execution_id}/artifacts/content/{*artifact_path}",
+            get(download_execution_artifact_admin),
         )
         .route("/admin/api/objects", get(list_objects))
         .route("/admin/api/objects", post(upload_object))

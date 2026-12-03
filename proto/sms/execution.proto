@@ -87,6 +87,15 @@ message DeleteInstanceResponse {
   int64 stored_updated_at_ms = 2;
 }
 
+message DeleteExecutionRequest {
+  string execution_id = 1;
+}
+
+message DeleteExecutionResponse {
+  bool found = 1;
+  bool deleted = 2;
+}
+
 message ReportExecutionResponse {
   bool accepted = 1;
   int64 stored_updated_at_ms = 2;
@@ -160,4 +169,5 @@ service ExecutionIndexService {
   rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse);
   rpc GetInstance(GetInstanceRequest) returns (GetInstanceResponse);
   rpc GetExecution(GetExecutionRequest) returns (GetExecutionResponse);
+  rpc DeleteExecution(DeleteExecutionRequest) returns (DeleteExecutionResponse);
 }

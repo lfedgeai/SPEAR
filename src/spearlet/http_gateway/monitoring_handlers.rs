@@ -139,6 +139,42 @@ fn detect_dynamic_backend_conflicts(
         .collect()
 }
 
+/// Get current in-process credential sync snapshot / 获取当前进程内 credential 同步快照
+/// GET /monitoring/ai/credentials
+pub(super) async fn get_ai_credentials() -> Result<Json<serde_json::Value>, StatusCode> {
+    let snapshot = global_credential_sync_status_snapshot();
+    Ok(Json(serde_json::json!({
+        "credential_sync": snapshot,
+    })))
+}
+
+/// Get health status endpoint / 获取健康状态端点
+/// GET /monitoring/health
+pub(super) async fn get_health_status(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    debug!("GET /monitoring/health");
+
+    let health = state.health_service.get_health_status().await;
+    let stats = state.function_service.get_stats().await;
+
+    Ok(Json(serde_json::json!({
+        "status": health.status,
+        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "details": {
+            "node_name": state.config.node_name,
+            "object_count": health.object_count,
+            "total_object_size": health.total_object_size,
+            "pinned_object_count": health.pinned_object_count,
+            "task_count": health.task_count,
+            "execution_count": health.execution_count,
+            "running_executions": health.running_executions,
+            "artifact_count": stats.artifact_count,
+            "instance_count": stats.instance_count
+        }
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,40 +217,4 @@ mod tests {
 
         assert!(conflicts.is_empty());
     }
-}
-
-/// Get current in-process credential sync snapshot / 获取当前进程内 credential 同步快照
-/// GET /monitoring/ai/credentials
-pub(super) async fn get_ai_credentials() -> Result<Json<serde_json::Value>, StatusCode> {
-    let snapshot = global_credential_sync_status_snapshot();
-    Ok(Json(serde_json::json!({
-        "credential_sync": snapshot,
-    })))
-}
-
-/// Get health status endpoint / 获取健康状态端点
-/// GET /monitoring/health
-pub(super) async fn get_health_status(
-    State(state): State<AppState>,
-) -> Result<Json<serde_json::Value>, StatusCode> {
-    debug!("GET /monitoring/health");
-
-    let health = state.health_service.get_health_status().await;
-    let stats = state.function_service.get_stats().await;
-
-    Ok(Json(serde_json::json!({
-        "status": health.status,
-        "timestamp": chrono::Utc::now().to_rfc3339(),
-        "details": {
-            "node_name": state.config.node_name,
-            "object_count": health.object_count,
-            "total_object_size": health.total_object_size,
-            "pinned_object_count": health.pinned_object_count,
-            "task_count": health.task_count,
-            "execution_count": health.execution_count,
-            "running_executions": health.running_executions,
-            "artifact_count": stats.artifact_count,
-            "instance_count": stats.instance_count
-        }
-    })))
 }

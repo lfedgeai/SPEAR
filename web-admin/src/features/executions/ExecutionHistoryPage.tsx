@@ -2,16 +2,29 @@ import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 
+import { deleteExecutionHistory } from '@/api/control'
 import { listExecutionHistory } from '@/api/instanceExecution'
+import type { ExecutionSummary } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ExecutionTable } from '@/features/executions/ExecutionTable'
+import { ReasonConfirmDialog } from '@/features/shared/ReasonConfirmDialog'
+
+// History deletion is only valid for terminal archive rows.
+// 只有终态 archive 行才允许执行历史删除。
+function canDeleteHistory(status: string) {
+  return ['completed', 'failed', 'cancelled', 'timeout'].includes(String(status).toLowerCase())
+}
 
 export default function ExecutionHistoryPage() {
   const [params, setParams] = useSearchParams()
   const [taskFilter, setTaskFilter] = useState(params.get('task_id') || '')
   const [statusFilter, setStatusFilter] = useState(params.get('status') || '')
+  const [deleteTarget, setDeleteTarget] = useState<ExecutionSummary | null>(null)
+  const [deleteReason, setDeleteReason] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const [deleteLoading, setDeleteLoading] = useState(false)
 
   const q = useQuery({
     queryKey: ['execution-history', params.toString()],
@@ -113,10 +126,69 @@ export default function ExecutionHistoryPage() {
                 'started',
                 'completed',
               ]}
+              renderRowActions={(row) => (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={!canDeleteHistory(row.status)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setDeleteError('')
+                    setDeleteReason('')
+                    setDeleteTarget(row)
+                  }}
+                >
+                  Delete
+                </Button>
+              )}
             />
           )}
         </CardContent>
       </Card>
+
+      <ReasonConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null)
+          }
+        }}
+        title="Delete execution history"
+        description="This permanently removes the archived execution record, logs, captures, and artifacts."
+        details={[
+          { label: 'Execution', value: deleteTarget?.execution_id || '-' },
+          { label: 'Task', value: deleteTarget?.task_id || '-' },
+          { label: 'Status', value: deleteTarget?.status || '-' },
+        ]}
+        reason={deleteReason}
+        onReasonChange={setDeleteReason}
+        error={deleteError}
+        confirmLabel="Delete history"
+        confirmingLabel="Deleting…"
+        confirming={deleteLoading}
+        onConfirm={async () => {
+          if (!deleteTarget) return
+          setDeleteError('')
+          setDeleteLoading(true)
+          try {
+            const resp = await deleteExecutionHistory({
+              execution_id: deleteTarget.execution_id,
+            })
+            if (!resp.success) {
+              setDeleteError(resp.message || 'Delete failed')
+              return
+            }
+            setDeleteTarget(null)
+            void q.refetch()
+          } catch (err) {
+            setDeleteError(
+              String((err as { message?: string } | null)?.message || err || 'Delete failed'),
+            )
+          } finally {
+            setDeleteLoading(false)
+          }
+        }}
+      />
     </div>
   )
 }

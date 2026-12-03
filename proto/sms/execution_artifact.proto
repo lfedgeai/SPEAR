@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package sms;
+
+message ExecutionArtifactMetadata {
+  string execution_id = 1;
+  string path = 2;
+  string content_type = 3;
+  string content_encoding = 4;
+  uint64 size_bytes = 5;
+  int64 created_at_ms = 6;
+  map<string, string> metadata = 7;
+}
+
+message PutExecutionArtifactRequest {
+  string execution_id = 1;
+  string path = 2;
+  string content_type = 3;
+  string content_encoding = 4;
+  map<string, string> metadata = 5;
+  bytes body = 6;
+}
+
+message PutExecutionArtifactResponse {
+  bool accepted = 1;
+  ExecutionArtifactMetadata artifact = 2;
+}
+
+message ListExecutionArtifactsRequest {
+  string execution_id = 1;
+  string prefix = 2;
+  uint32 limit = 3;
+  string page_token = 4;
+}
+
+message ListExecutionArtifactsResponse {
+  repeated ExecutionArtifactMetadata artifacts = 1;
+  string next_page_token = 2;
+}
+
+message GetExecutionArtifactRequest {
+  string execution_id = 1;
+  string path = 2;
+}
+
+message GetExecutionArtifactResponse {
+  bool found = 1;
+  ExecutionArtifactMetadata artifact = 2;
+}
+
+message DownloadExecutionArtifactRequest {
+  string execution_id = 1;
+  string path = 2;
+}
+
+message DownloadExecutionArtifactResponse {
+  bool found = 1;
+  string execution_id = 2;
+  string path = 3;
+  string content_type = 4;
+  string content_encoding = 5;
+  bytes body = 6;
+  uint64 size_bytes = 7;
+  int64 created_at_ms = 8;
+  map<string, string> metadata = 9;
+}
+
+service ExecutionArtifactService {
+  rpc PutExecutionArtifact(PutExecutionArtifactRequest) returns (PutExecutionArtifactResponse);
+  rpc ListExecutionArtifacts(ListExecutionArtifactsRequest) returns (ListExecutionArtifactsResponse);
+  rpc GetExecutionArtifact(GetExecutionArtifactRequest) returns (GetExecutionArtifactResponse);
+  rpc DownloadExecutionArtifact(DownloadExecutionArtifactRequest) returns (DownloadExecutionArtifactResponse);
+}

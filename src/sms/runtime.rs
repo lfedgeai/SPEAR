@@ -8,9 +8,13 @@ use crate::proto::sms::EventOp;
 use crate::sms::admin_credentials::AdminCredentialsState;
 use crate::sms::ai_backends::KvAiBackendRepository;
 use crate::sms::config::SmsConfig;
+use crate::sms::execution_artifacts::ExecutionArtifactIndex;
+use crate::sms::global_settings::GlobalSettingsState;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
 use crate::sms::registry::repository_kv::KvMcpRegistryRepository;
+use crate::sms::running_execution_reconciler::reconcile_stale_running_executions;
 use crate::sms::service::SmsServiceImpl;
+use crate::sms::services::task_service::TaskService as TaskServiceImpl;
 use crate::sms::services::{node_service::NodeService, resource_service::ResourceService};
 use crate::sms::unified_events::UnifiedEventBus;
 use crate::storage::kv::{
@@ -20,9 +24,11 @@ use crate::storage::kv::{
 pub(crate) struct SmsRuntimeStores {
     pub(crate) unified_events: Arc<UnifiedEventBus>,
     pub(crate) instance_execution_index: Arc<InstanceExecutionIndex>,
+    pub(crate) execution_artifact_index: Arc<ExecutionArtifactIndex>,
     pub(crate) admin_credentials: Arc<AdminCredentialsState>,
     pub(crate) ai_backend_repository: Arc<KvAiBackendRepository>,
     pub(crate) mcp_registry_repository: Arc<KvMcpRegistryRepository>,
+    pub(crate) global_settings: Arc<GlobalSettingsState>,
 }
 
 fn select_event_kv_config(config: &SmsConfig) -> KvStoreConfig {
@@ -97,22 +103,28 @@ pub(crate) async fn build_runtime_stores(config: Arc<SmsConfig>) -> SmsRuntimeSt
             .await
             .expect("Failed to create admin credential state"),
     );
+    let execution_artifact_index = Arc::new(ExecutionArtifactIndex::new(admin_kv.clone()));
     let ai_backend_repository = Arc::new(KvAiBackendRepository::new(admin_kv.clone()));
     let mcp_registry_repository = Arc::new(KvMcpRegistryRepository::new(admin_kv.clone()));
+    let global_settings = Arc::new(GlobalSettingsState::new(admin_kv));
 
     SmsRuntimeStores {
         unified_events,
         instance_execution_index,
+        execution_artifact_index,
         admin_credentials,
         ai_backend_repository,
         mcp_registry_repository,
+        global_settings,
     }
 }
 
 pub(crate) fn start_cleanup_loop(
     node_service: Arc<RwLock<NodeService>>,
     resource_service: Arc<ResourceService>,
+    task_service: Arc<RwLock<TaskServiceImpl>>,
     config: Arc<SmsConfig>,
+    instance_execution_index: Arc<InstanceExecutionIndex>,
     unified_events: Arc<UnifiedEventBus>,
 ) {
     tokio::spawn(async move {
@@ -147,6 +159,26 @@ pub(crate) fn start_cleanup_loop(
             let _ = resource_service
                 .cleanup_stale_resources(config.heartbeat_timeout)
                 .await;
+            match reconcile_stale_running_executions(
+                &instance_execution_index,
+                &task_service,
+                &unified_events,
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .await
+            {
+                Ok(result) if result.reconciled > 0 => {
+                    warn!(
+                        scanned_running = result.scanned_running,
+                        reconciled = result.reconciled,
+                        "reconciled stale running executions during cleanup loop"
+                    );
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    warn!(error = %error, "periodic stale running execution reconciliation failed");
+                }
+            }
         }
     });
 }

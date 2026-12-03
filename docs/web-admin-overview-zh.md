@@ -32,6 +32,8 @@
   - 根据公开的 `/v1/chat/completions` endpoint 形态，默认预填 `base_url = https://tokenrhythm.studio/v1`
   - 继续通过 `credential_ref` 复用标准 OpenAI-compatible Bearer Token 鉴权流
 - Execution History 页面
+  - execution detail 页面现在支持对终态运行执行 `Delete history`，会永久删除归档记录、日志、captures 与 artifacts
+  - history 表格行也提供删除动作，运维人员无需逐个打开详情页就能清理 archive 条目
 - Dashboard 概览页统计卡片（总数、在线、离线、最近 60s 心跳）
 - SSE 流 `GET /admin/api/nodes/stream`
   - 测试友好：`?once=true` 返回单次快照事件后结束
@@ -46,7 +48,7 @@
 
 ## 实现说明
 
-- 前端通过内嵌静态资源提供（`index.html`、`main.js`、`main.css`）
+- 前端通过内嵌静态资源目录 `assets/admin/` 提供，其中包含稳定入口资源（`index.html`、`main.js`、`main.css`）以及按需功能使用的 hash chunk 文件
 - 前端源码位于 `web-admin/`，构建后覆盖输出到 `assets/admin/*`
 - UI 采用 Radix primitives + Tailwind（shadcn/ui 风格），以企业控制台风为主
 - SSE 通过 `CancellationToken` 支持优雅关闭
@@ -67,6 +69,7 @@
 - Dashboard 当前保持为轻量概览页，不提供可插拔 widget 系统
 - 需要在重新打开时恢复干净草稿状态的对话框，会通过重建表单主体来重置状态，而不是依赖同步 `useEffect` 回填 state
 - 不是 React 组件的页面级共享辅助函数会拆到相邻的 `*.ts` 工具模块中，以保持 Fast Refresh lint 规则兼容
+- Raw JSON 面板与 JSON/文本预览块现在统一复用一个基于轻量 CodeMirror viewer 的 structured preview 组件，因此即使底层存的是单行 JSON，详情页和 execution capture 预览里也会一致地完成 pretty-print 与语法高亮展示；较长的 artifact preview 会保留自身 scrollbar，而不是把 viewer 内容裁掉
 
 ## 接口
 

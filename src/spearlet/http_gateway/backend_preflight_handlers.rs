@@ -386,7 +386,7 @@ pub(super) async fn preflight_backend(
     State(state): State<AppState>,
     Json(body): Json<BackendPreflightRequest>,
 ) -> (StatusCode, Json<BackendPreflightResponse>) {
-    if body.backend.hosting.trim().to_ascii_lowercase() != "remote" {
+    if !body.backend.hosting.trim().eq_ignore_ascii_case("remote") {
         return (
             StatusCode::BAD_REQUEST,
             Json(backend_preflight_failure_response(

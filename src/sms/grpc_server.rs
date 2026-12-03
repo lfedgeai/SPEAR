@@ -11,9 +11,11 @@ use crate::proto::sms::{
     ai_backend_control_plane_service_server::AiBackendControlPlaneServiceServer,
     backend_registry_service_server::BackendRegistryServiceServer,
     events_service_server::EventsServiceServer,
+    execution_artifact_service_server::ExecutionArtifactServiceServer,
     execution_index_service_server::ExecutionIndexServiceServer,
     execution_log_ingest_service_server::ExecutionLogIngestServiceServer,
     execution_registry_service_server::ExecutionRegistryServiceServer,
+    global_settings_service_server::GlobalSettingsServiceServer,
     instance_registry_service_server::InstanceRegistryServiceServer,
     mcp_registry_service_server::McpRegistryServiceServer, node_service_server::NodeServiceServer,
     placement_service_server::PlacementServiceServer,
@@ -47,7 +49,9 @@ impl GrpcServer {
             .add_service(InstanceRegistryServiceServer::new(sms_service.clone()))
             .add_service(ExecutionRegistryServiceServer::new(sms_service.clone()))
             .add_service(ExecutionIndexServiceServer::new(sms_service.clone()))
+            .add_service(ExecutionArtifactServiceServer::new(sms_service.clone()))
             .add_service(ExecutionLogIngestServiceServer::new(sms_service.clone()))
+            .add_service(GlobalSettingsServiceServer::new(sms_service.clone()))
             .add_service(TaskPlacementAssignmentServiceServer::new(
                 sms_service.clone(),
             ))
@@ -84,7 +88,9 @@ impl GrpcServer {
             .add_service(InstanceRegistryServiceServer::new(sms_service.clone()))
             .add_service(ExecutionRegistryServiceServer::new(sms_service.clone()))
             .add_service(ExecutionIndexServiceServer::new(sms_service.clone()))
+            .add_service(ExecutionArtifactServiceServer::new(sms_service.clone()))
             .add_service(ExecutionLogIngestServiceServer::new(sms_service.clone()))
+            .add_service(GlobalSettingsServiceServer::new(sms_service.clone()))
             .add_service(TaskPlacementAssignmentServiceServer::new(
                 sms_service.clone(),
             ))

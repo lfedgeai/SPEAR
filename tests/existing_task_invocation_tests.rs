@@ -99,28 +99,30 @@ async fn test_existing_task_invocation_allowed() {
         .await
         .unwrap();
 
-    let mut sms_task = spear_next::proto::sms::Task::default();
-    sms_task.task_id = "task-1".to_string();
-    sms_task.name = "t".to_string();
-    sms_task.version = "v1".to_string();
-    sms_task.metadata = std::collections::HashMap::new();
-    sms_task.config = std::collections::HashMap::new();
-    sms_task.executable = Some(spear_next::proto::sms::TaskExecutable {
-        r#type: 5,
-        reference: Some(spear_next::proto::sms::TaskExecutableReference {
-            target: Some(
-                spear_next::proto::sms::task_executable_reference::Target::Uri(
-                    spear_next::proto::sms::TaskUriReference {
-                        uri: "file:///bin/foo".to_string(),
-                    },
+    let sms_task = spear_next::proto::sms::Task {
+        task_id: "task-1".to_string(),
+        name: "t".to_string(),
+        version: "v1".to_string(),
+        metadata: std::collections::HashMap::new(),
+        config: std::collections::HashMap::new(),
+        executable: Some(spear_next::proto::sms::TaskExecutable {
+            r#type: 5,
+            reference: Some(spear_next::proto::sms::TaskExecutableReference {
+                target: Some(
+                    spear_next::proto::sms::task_executable_reference::Target::Uri(
+                        spear_next::proto::sms::TaskUriReference {
+                            uri: "file:///bin/foo".to_string(),
+                        },
+                    ),
                 ),
-            ),
+            }),
+            name: String::new(),
+            checksum_sha256: String::new(),
+            args: vec![],
+            env: std::collections::HashMap::new(),
         }),
-        name: String::new(),
-        checksum_sha256: String::new(),
-        args: vec![],
-        env: std::collections::HashMap::new(),
-    });
+        ..Default::default()
+    };
     let artifact_arc = mgr
         .materialize_local_artifact_from_sms_snapshot(&sms_task)
         .await

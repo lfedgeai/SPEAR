@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import type { ExecutionSummary } from '@/api/types'
@@ -19,6 +20,7 @@ type ExecutionTableProps = {
   rows: ExecutionSummary[]
   columns: ExecutionTableColumn[]
   onRowClick?: (row: ExecutionSummary) => void
+  renderRowActions?: (row: ExecutionSummary) => ReactNode
 }
 
 function formatMs(ts?: number) {
@@ -130,6 +132,9 @@ export function ExecutionTable(props: ExecutionTableProps) {
                 {headerLabel(column)}
               </th>
             ))}
+            {/* Keep row actions opt-in so summary tables stay reusable. */}
+            {/* 让行级操作保持为可选项，避免影响通用执行表格的复用性。 */}
+            {props.renderRowActions ? <th className="px-3 py-2 text-right">Actions</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -159,6 +164,9 @@ export function ExecutionTable(props: ExecutionTableProps) {
                   {cellContent(row, column)}
                 </td>
               ))}
+              {props.renderRowActions ? (
+                <td className="px-3 py-2 text-right">{props.renderRowActions(row)}</td>
+              ) : null}
             </tr>
           ))}
         </tbody>

@@ -10,6 +10,7 @@ use super::{
     DEFAULT_PROCESS_WORKING_DIRECTORY, DEFAULT_SHELL_EXECUTABLE,
 };
 use crate::spearlet::execution::{
+    archive::{ArchiveLogLine, ExecutionArchiveWriter},
     communication::{
         ConnectionManager, ConnectionManagerConfig, MessageDirection, MessageType,
         MonitoringConfig, MonitoringService, SpearMessage,
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{debug, info};
 
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child as TokioChild, Command};
 use tokio::sync::{Mutex, RwLock};
 use tokio::time::timeout;
@@ -132,8 +134,97 @@ pub struct ProcessHandle {
     pub environment: HashMap<String, String>,
     /// Process start time / 进程启动时间
     pub start_time: std::time::SystemTime,
+    /// Buffered stdout/stderr records captured from the child process.
+    /// 从子进程捕获并缓存在内存中的 stdout/stderr 记录。
+    pub logs: Arc<ProcessLogBuffer>,
     /// Process child handle / 进程子句柄
     pub child: Arc<Mutex<Option<TokioChild>>>,
+}
+
+/// One buffered process log record captured from stdout/stderr.
+/// 从 stdout/stderr 捕获的一条进程日志记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ProcessLogEntry {
+    /// Monotonic sequence within one process buffer. / 单个进程日志缓冲区内的单调递增序号。
+    seq: u64,
+    /// Event timestamp in milliseconds. / 事件时间戳（毫秒）。
+    ts_ms: u64,
+    /// Source stream name such as stdout/stderr. / 来源流名称，例如 stdout/stderr。
+    stream: String,
+    /// Plain-text message payload. / 纯文本消息载荷。
+    message: String,
+}
+
+/// In-memory ring buffer for process runtime stdout/stderr.
+/// 进程运行时 stdout/stderr 的内存 ring buffer。
+#[derive(Debug)]
+pub struct ProcessLogBuffer {
+    cap: usize,
+    inner: parking_lot::Mutex<ProcessLogBufferInner>,
+}
+
+#[derive(Debug)]
+struct ProcessLogBufferInner {
+    next_seq: u64,
+    entries: std::collections::VecDeque<ProcessLogEntry>,
+}
+
+impl ProcessLogBuffer {
+    /// Create a bounded process log buffer.
+    /// 创建一个有界的进程日志缓冲区。
+    fn new(cap: usize) -> Self {
+        Self {
+            cap: cap.max(1),
+            inner: parking_lot::Mutex::new(ProcessLogBufferInner {
+                next_seq: 1,
+                entries: std::collections::VecDeque::new(),
+            }),
+        }
+    }
+
+    /// Append one process log line while keeping a bounded in-memory history.
+    /// 追加一条进程日志，同时保持有界的内存历史。
+    fn push(&self, stream: &str, message: impl Into<String>) -> u64 {
+        let mut inner = self.inner.lock();
+        let seq = inner.next_seq;
+        inner.next_seq = inner.next_seq.saturating_add(1);
+        if inner.entries.len() >= self.cap {
+            let _ = inner.entries.pop_front();
+        }
+        inner.entries.push_back(ProcessLogEntry {
+            seq,
+            ts_ms: chrono::Utc::now().timestamp_millis() as u64,
+            stream: stream.to_string(),
+            message: message.into(),
+        });
+        seq
+    }
+
+    /// Read buffered process logs after one cursor.
+    /// 读取某个游标之后的进程日志。
+    fn read(&self, since_seq: Option<u64>, limit: usize) -> Vec<ProcessLogEntry> {
+        let inner = self.inner.lock();
+        let mut out = Vec::new();
+        let limit = limit.max(1).min(self.cap);
+        for entry in inner.entries.iter() {
+            if since_seq.is_some_and(|seq| entry.seq <= seq) {
+                continue;
+            }
+            out.push(entry.clone());
+            if out.len() >= limit {
+                break;
+            }
+        }
+        out
+    }
+
+    /// Drop all buffered process logs and reset the sequence cursor.
+    /// 清空所有缓冲的进程日志，并重置序号游标。
+    fn clear(&self) {
+        let mut inner = self.inner.lock();
+        inner.entries.clear();
+        inner.next_seq = 1;
+    }
 }
 
 /// Process runtime implementation / 进程运行时实现
@@ -186,6 +277,38 @@ impl ProcessRuntime {
         })
     }
 
+    /// Spawn one background reader that mirrors one child output stream into the process log buffer.
+    /// 启动一个后台读取器，把子进程的一路输出镜像到进程日志缓冲区。
+    fn spawn_log_reader<R>(&self, stream: &'static str, reader: R, logs: Arc<ProcessLogBuffer>)
+    where
+        R: tokio::io::AsyncRead + Unpin + Send + 'static,
+    {
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(reader).lines();
+            loop {
+                match lines.next_line().await {
+                    Ok(Some(line)) => {
+                        logs.push(stream, line);
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        logs.push(
+                            stream,
+                            format!("log_reader_error stream={} error={}", stream, error),
+                        );
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Build a fresh process log buffer for one spawned child process.
+    /// 为一个新启动的子进程创建新的日志缓冲区。
+    fn new_process_log_buffer(&self) -> Arc<ProcessLogBuffer> {
+        Arc::new(ProcessLogBuffer::new(4096))
+    }
+
     /// Build process command / 构建进程命令
     fn build_process_command(&self, instance_config: &InstanceConfig) -> Command {
         let executable = instance_config
@@ -218,67 +341,6 @@ impl ProcessRuntime {
         for (key, value) in &self.runtime_config.global_environment {
             command.env(key, value);
         }
-
-        // Configure stdio / 配置标准输入输出
-        command.stdin(Stdio::piped());
-        command.stdout(Stdio::piped());
-        command.stderr(Stdio::piped());
-
-        // Set process group (for better process management) / 设置进程组（更好的进程管理）
-        if self.config.isolation_config.use_process_groups {
-            #[cfg(unix)]
-            {
-                #[allow(unused_imports)]
-                use std::os::unix::process::CommandExt;
-                command.process_group(0);
-            }
-        }
-
-        command
-    }
-
-    /// Build process command with listening configuration / 构建带有监听配置的进程命令
-    #[allow(dead_code)]
-    fn _build_process_command_with_listening(
-        &self,
-        instance_config: &InstanceConfig,
-        service_addr: &str,
-        secret: &str,
-    ) -> Command {
-        let executable = instance_config
-            .runtime_config
-            .get("executable")
-            .and_then(|v| v.as_str())
-            .unwrap_or(&self.config.default_executable);
-
-        let mut command = Command::new(executable);
-
-        // Set working directory / 设置工作目录
-        command.current_dir(&self.config.working_directory);
-
-        // Set environment variables / 设置环境变量
-        command.env_clear();
-
-        // Add whitelisted environment variables / 添加白名单环境变量
-        for env_var in &self.config.security_config.env_whitelist {
-            if let Ok(value) = std::env::var(env_var) {
-                command.env(env_var, value);
-            }
-        }
-
-        // Add instance-specific environment variables / 添加实例特定的环境变量
-        for (key, value) in &instance_config.environment {
-            command.env(key, value);
-        }
-
-        // Add global environment variables / 添加全局环境变量
-        for (key, value) in &self.runtime_config.global_environment {
-            command.env(key, value);
-        }
-
-        // Add listening mode environment variables / 添加监听模式环境变量
-        command.env("SERVICE_ADDR", service_addr);
-        command.env("SECRET", secret);
 
         // Configure stdio / 配置标准输入输出
         command.stdin(Stdio::piped());
@@ -427,6 +489,81 @@ impl Runtime for ProcessRuntime {
         RuntimeType::Process
     }
 
+    /// Reset the per-process stdout/stderr buffer before a new execution starts.
+    /// 在新的 execution 开始前重置进程的 stdout/stderr 缓冲区。
+    async fn prepare_execution_logs(
+        &self,
+        instance: &Arc<TaskInstance>,
+        _execution_id: &str,
+    ) -> ExecutionResult<()> {
+        let handle = instance
+            .get_runtime_handle::<ProcessHandle>()
+            .ok_or_else(|| ExecutionError::RuntimeError {
+                message: "No process handle found".to_string(),
+            })?;
+        handle.logs.clear();
+        Ok(())
+    }
+
+    /// Flush buffered process stdout/stderr into the shared execution archive.
+    /// 将缓冲的进程 stdout/stderr 刷入共享 execution archive。
+    async fn flush_execution_logs(
+        &self,
+        instance: &Arc<TaskInstance>,
+        execution_id: &str,
+        runtime_log_cursor: &mut u64,
+        archive_next_seq: &mut u64,
+        archive_writer: &dyn ExecutionArchiveWriter,
+    ) -> ExecutionResult<()> {
+        let handle = instance
+            .get_runtime_handle::<ProcessHandle>()
+            .ok_or_else(|| ExecutionError::RuntimeError {
+                message: "No process handle found".to_string(),
+            })?;
+        let logs = handle.logs.read(Some(*runtime_log_cursor), 4096);
+        debug!(
+            execution_id = %execution_id,
+            instance_id = %instance.id(),
+            count = logs.len(),
+            "process_runtime.flush_execution_logs.called"
+        );
+        if logs.is_empty() {
+            return Ok(());
+        }
+        if let Some(last) = logs.last() {
+            *runtime_log_cursor = (*runtime_log_cursor).max(last.seq);
+        }
+
+        let mut batch = Vec::new();
+        for entry in logs {
+            batch.push(ArchiveLogLine {
+                ts_ms: Some(entry.ts_ms),
+                stream: Some(entry.stream),
+                level: Some("info".to_string()),
+                message: entry.message,
+            });
+            if batch.len() >= 200 {
+                let result = archive_writer
+                    .append_logs(execution_id, *archive_next_seq, std::mem::take(&mut batch))
+                    .await
+                    .map_err(ExecutionError::from)?;
+                if result.next_seq > 0 {
+                    *archive_next_seq = (*archive_next_seq).max(result.next_seq);
+                }
+            }
+        }
+        if !batch.is_empty() {
+            let result = archive_writer
+                .append_logs(execution_id, *archive_next_seq, batch)
+                .await
+                .map_err(ExecutionError::from)?;
+            if result.next_seq > 0 {
+                *archive_next_seq = (*archive_next_seq).max(result.next_seq);
+            }
+        }
+        Ok(())
+    }
+
     async fn create_instance(&self, config: &InstanceConfig) -> ExecutionResult<Arc<TaskInstance>> {
         debug!("ProcessRuntime::create_instance task_id={}", config.task_id);
         let instance = Arc::new(TaskInstance::new(config.task_id.clone(), config.clone()));
@@ -448,11 +585,18 @@ impl Runtime for ProcessRuntime {
             }
         }
 
-        let child = command.spawn().map_err(|e| ExecutionError::RuntimeError {
+        let mut child = command.spawn().map_err(|e| ExecutionError::RuntimeError {
             message: format!("Failed to spawn process: {}", e),
         })?;
 
         let pid = child.id().unwrap_or(0);
+        let logs = self.new_process_log_buffer();
+        if let Some(stdout) = child.stdout.take() {
+            self.spawn_log_reader("stdout", stdout, logs.clone());
+        }
+        if let Some(stderr) = child.stderr.take() {
+            self.spawn_log_reader("stderr", stderr, logs.clone());
+        }
 
         let process_handle = ProcessHandle {
             pid,
@@ -461,6 +605,7 @@ impl Runtime for ProcessRuntime {
             working_directory: self.config.working_directory.clone(),
             environment: config.environment.clone(),
             start_time: std::time::SystemTime::now(),
+            logs,
             child: Arc::new(Mutex::new(Some(child))),
         };
 
@@ -862,9 +1007,93 @@ impl Runtime for ProcessRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spearlet::execution::instance::{
-        InstanceConfig, InstanceResourceLimits, NetworkConfig,
+    use crate::spearlet::execution::archive::{
+        ArchiveAppendResult, ArchiveArtifact, ArchiveError, ArchiveLogLine, ExecutionArchiveWriter,
     };
+    use crate::spearlet::execution::instance::{
+        InstanceConfig, InstanceResourceLimits, NetworkConfig, TaskInstance,
+    };
+    use std::sync::Arc;
+
+    #[derive(Debug, Default)]
+    struct RecordingArchiveWriter {
+        lines: parking_lot::Mutex<Vec<ArchiveLogLine>>,
+    }
+
+    #[async_trait::async_trait]
+    impl ExecutionArchiveWriter for RecordingArchiveWriter {
+        async fn append_logs(
+            &self,
+            _execution_id: &str,
+            next_seq: u64,
+            lines: Vec<ArchiveLogLine>,
+        ) -> Result<ArchiveAppendResult, ArchiveError> {
+            let accepted = lines.len() as u64;
+            self.lines.lock().extend(lines);
+            Ok(ArchiveAppendResult {
+                acked_seq: next_seq.saturating_add(accepted).saturating_sub(1),
+                next_seq: next_seq.saturating_add(accepted),
+                truncated: false,
+                accepted,
+            })
+        }
+
+        async fn put_artifact(
+            &self,
+            _execution_id: &str,
+            _artifact: ArchiveArtifact,
+        ) -> Result<(), ArchiveError> {
+            Ok(())
+        }
+
+        async fn finalize(&self, _execution_id: &str) -> Result<(), ArchiveError> {
+            Ok(())
+        }
+    }
+
+    fn runtime_config() -> RuntimeConfig {
+        RuntimeConfig {
+            runtime_type: RuntimeType::Process,
+            settings: HashMap::new(),
+            global_environment: HashMap::new(),
+            spearlet_config: None,
+            resource_pool: super::super::ResourcePoolConfig::default(),
+        }
+    }
+
+    fn dummy_instance_config() -> InstanceConfig {
+        InstanceConfig {
+            task_id: "task-xyz".to_string(),
+            artifact_id: "artifact-xyz".to_string(),
+            runtime_type: RuntimeType::Process,
+            runtime_config: HashMap::new(),
+            task_config: HashMap::new(),
+            artifact: None,
+            environment: HashMap::new(),
+            resource_limits: InstanceResourceLimits::default(),
+            network_config: NetworkConfig::default(),
+            max_concurrent_requests: 100,
+            request_timeout_ms: 30000,
+        }
+    }
+
+    fn instance_with_process_logs() -> Arc<TaskInstance> {
+        let instance = Arc::new(TaskInstance::new(
+            "task-xyz".to_string(),
+            dummy_instance_config(),
+        ));
+        instance.set_runtime_handle(Arc::new(ProcessHandle {
+            pid: 0,
+            command: "/bin/sh".to_string(),
+            args: vec![],
+            working_directory: "/tmp".to_string(),
+            environment: HashMap::new(),
+            start_time: std::time::SystemTime::now(),
+            logs: Arc::new(ProcessLogBuffer::new(64)),
+            child: Arc::new(Mutex::new(None)),
+        }));
+        instance
+    }
 
     #[test]
     fn test_process_config_default() {
@@ -877,15 +1106,7 @@ mod tests {
 
     #[test]
     fn test_process_runtime_creation() {
-        let runtime_config = RuntimeConfig {
-            runtime_type: RuntimeType::Process,
-            settings: HashMap::new(),
-            global_environment: HashMap::new(),
-            spearlet_config: None,
-            resource_pool: super::super::ResourcePoolConfig::default(),
-        };
-
-        let runtime = ProcessRuntime::new(&runtime_config);
+        let runtime = ProcessRuntime::new(&runtime_config());
         assert!(runtime.is_ok());
 
         let runtime = runtime.unwrap();
@@ -894,29 +1115,9 @@ mod tests {
 
     #[test]
     fn test_validate_config() {
-        let runtime_config = RuntimeConfig {
-            runtime_type: RuntimeType::Process,
-            settings: HashMap::new(),
-            global_environment: HashMap::new(),
-            spearlet_config: None,
-            resource_pool: super::super::ResourcePoolConfig::default(),
-        };
+        let runtime = ProcessRuntime::new(&runtime_config()).unwrap();
 
-        let runtime = ProcessRuntime::new(&runtime_config).unwrap();
-
-        let valid_config = InstanceConfig {
-            task_id: "task-xyz".to_string(),
-            artifact_id: "artifact-xyz".to_string(),
-            runtime_type: RuntimeType::Process,
-            runtime_config: HashMap::new(),
-            task_config: HashMap::new(),
-            artifact: None,
-            environment: HashMap::new(),
-            resource_limits: InstanceResourceLimits::default(),
-            network_config: NetworkConfig::default(),
-            max_concurrent_requests: 100,
-            request_timeout_ms: 30000,
-        };
+        let valid_config = dummy_instance_config();
 
         assert!(runtime.validate_config(&valid_config).is_ok());
 
@@ -939,15 +1140,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_monitor_process_resources() {
-        let runtime_config = RuntimeConfig {
-            runtime_type: RuntimeType::Process,
-            settings: HashMap::new(),
-            global_environment: HashMap::new(),
-            spearlet_config: None,
-            resource_pool: super::super::ResourcePoolConfig::default(),
-        };
-
-        let runtime = ProcessRuntime::new(&runtime_config).unwrap();
+        let runtime = ProcessRuntime::new(&runtime_config()).unwrap();
 
         // Use current process PID for testing / 使用当前进程 PID 进行测试
         let pid = std::process::id();
@@ -963,5 +1156,54 @@ mod tests {
                 assert!(metrics_map.contains_key("platform"));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn test_prepare_execution_logs_clears_process_buffer() {
+        let runtime = ProcessRuntime::new(&runtime_config()).unwrap();
+        let instance = instance_with_process_logs();
+        let handle = instance.get_runtime_handle::<ProcessHandle>().unwrap();
+        handle.logs.push("stdout", "old stdout");
+        handle.logs.push("stderr", "old stderr");
+        assert_eq!(handle.logs.read(None, 16).len(), 2);
+
+        runtime
+            .prepare_execution_logs(&instance, "exec-process-1")
+            .await
+            .unwrap();
+
+        assert!(handle.logs.read(None, 16).is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_flush_execution_logs_writes_stdout_and_stderr_to_archive() {
+        let runtime = ProcessRuntime::new(&runtime_config()).unwrap();
+        let instance = instance_with_process_logs();
+        let handle = instance.get_runtime_handle::<ProcessHandle>().unwrap();
+        let writer = RecordingArchiveWriter::default();
+        handle.logs.push("stdout", "hello stdout");
+        handle.logs.push("stderr", "hello stderr");
+
+        let mut runtime_log_cursor = 0;
+        let mut archive_next_seq = 1;
+        runtime
+            .flush_execution_logs(
+                &instance,
+                "exec-process-2",
+                &mut runtime_log_cursor,
+                &mut archive_next_seq,
+                &writer,
+            )
+            .await
+            .unwrap();
+
+        let lines = writer.lines.lock().clone();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].stream.as_deref(), Some("stdout"));
+        assert_eq!(lines[0].message, "hello stdout");
+        assert_eq!(lines[1].stream.as_deref(), Some("stderr"));
+        assert_eq!(lines[1].message, "hello stderr");
+        assert_eq!(archive_next_seq, 3);
+        assert!(runtime_log_cursor >= 2);
     }
 }

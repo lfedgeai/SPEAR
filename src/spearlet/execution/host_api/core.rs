@@ -3,6 +3,7 @@ use crate::spearlet::execution::ai::engine_holder::global as global_engine_holde
 use crate::spearlet::execution::ai::engine_holder::EngineHolder;
 use crate::spearlet::execution::ai::router::Router;
 use crate::spearlet::execution::ai::AiEngine;
+use crate::spearlet::execution::archive::ExecutionArchiveWriter;
 use crate::spearlet::execution::host_api::iface::{HttpCallResult, SpearHostApi};
 use crate::spearlet::execution::hostcall::fd_table::FdTable;
 use crate::spearlet::execution::ExecutionError;
@@ -208,8 +209,22 @@ pub struct DefaultHostApi {
     pub(super) mcp_task_policy: Option<Arc<McpTaskPolicy>>,
     pub(super) instance_id: Option<String>,
     pub(super) execution_id: Option<String>,
+    pub(super) archive_writer: Option<Arc<dyn ExecutionArchiveWriter>>,
+    /// Execution-local artifact capture sequence allocator shared by cloned host APIs.
+    /// 在克隆的 host API 之间共享的 execution 内 artifact capture 序号分配器。
+    pub(super) artifact_capture_state: Arc<Mutex<ArtifactCaptureState>>,
     pub(super) execution_termination_requests: Arc<super::termination::TerminationRequestRegistry>,
     pub(super) instance_termination_requests: Arc<super::termination::TerminationRequestRegistry>,
+}
+
+/// Mutable capture-sequence state scoped to the current execution.
+/// 绑定到当前 execution 的可变 capture 序号状态。
+#[derive(Debug, Default)]
+pub(super) struct ArtifactCaptureState {
+    /// Execution id currently owning the sequence window. / 当前占用该序号窗口的 execution id。
+    pub execution_id: Option<String>,
+    /// Next capture sequence to allocate for that execution. / 为该 execution 分配的下一个 capture 序号。
+    pub next_seq: u64,
 }
 
 impl DefaultHostApi {
@@ -281,12 +296,19 @@ impl DefaultHostApi {
             mcp_task_policy: None,
             instance_id: None,
             execution_id: None,
+            archive_writer: None,
+            artifact_capture_state: Arc::new(Mutex::new(ArtifactCaptureState::default())),
             execution_termination_requests: super::termination::execution_termination_registry(),
             instance_termination_requests: super::termination::instance_termination_registry(),
         }
     }
 
     pub fn set_execution_id(&mut self, execution_id: Option<String>) {
+        if self.execution_id != execution_id {
+            let mut state = self.artifact_capture_state.lock();
+            state.execution_id = execution_id.clone();
+            state.next_seq = 1;
+        }
         self.execution_id = execution_id;
     }
 
@@ -299,6 +321,26 @@ impl DefaultHostApi {
     pub fn with_instance_id(mut self, instance_id: String) -> Self {
         self.instance_id = Some(instance_id);
         self
+    }
+
+    /// Attach an execution archive writer for future execution-scoped persistence hooks.
+    /// 挂载 execution archive writer，供后续 execution 作用域持久化钩子使用。
+    pub fn with_archive_writer(mut self, archive_writer: Arc<dyn ExecutionArchiveWriter>) -> Self {
+        self.archive_writer = Some(archive_writer);
+        self
+    }
+
+    /// Allocate the next execution-local artifact capture sequence.
+    /// 为当前 execution 分配下一个 execution 内 artifact capture 序号。
+    pub(super) fn next_execution_artifact_capture_seq(&self, execution_id: &str) -> u64 {
+        let mut state = self.artifact_capture_state.lock();
+        if state.execution_id.as_deref() != Some(execution_id) {
+            state.execution_id = Some(execution_id.to_string());
+            state.next_seq = 1;
+        }
+        let seq = state.next_seq.max(1);
+        state.next_seq = seq.saturating_add(1);
+        seq
     }
 
     pub fn read_wasm_termination_request(&self) -> Option<super::termination::TerminationSnapshot> {

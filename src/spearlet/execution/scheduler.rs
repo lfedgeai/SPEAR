@@ -54,9 +54,6 @@ pub struct SchedulingDecision {
 /// Instance pool for a specific task / 特定任务的实例池
 #[derive(Debug)]
 struct TaskInstancePool {
-    /// Task ID / 任务 ID
-    #[allow(dead_code)]
-    task_id: TaskId,
     /// Available instances / 可用实例
     instances: Vec<Arc<TaskInstance>>,
     /// Round robin index / 轮询索引
@@ -66,9 +63,8 @@ struct TaskInstancePool {
 }
 
 impl TaskInstancePool {
-    fn new(task_id: TaskId) -> Self {
+    fn new() -> Self {
         Self {
-            task_id,
             instances: Vec::new(),
             round_robin_index: AtomicU64::new(0),
             last_access: SystemTime::now(),
@@ -96,11 +92,6 @@ impl TaskInstancePool {
 
     fn is_empty(&self) -> bool {
         self.instances.is_empty()
-    }
-
-    #[allow(dead_code)]
-    fn len(&self) -> usize {
-        self.instances.len()
     }
 }
 
@@ -231,7 +222,7 @@ impl InstanceScheduler {
             let mut pools = self.pools.write().await;
             let pool = pools
                 .entry(task_id.clone())
-                .or_insert_with(|| TaskInstancePool::new(task_id));
+                .or_insert_with(TaskInstancePool::new);
             pool.add_instance(instance);
         } // 释放 pools 锁 / Release pools lock
 

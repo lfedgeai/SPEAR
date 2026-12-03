@@ -19,6 +19,7 @@ Current characteristics:
 - the underlying storage still reuses the current file directory
 - `key` is currently the compatibility file ID
 - `state/ref_count/pinned` currently return compatibility defaults
+- each object now carries stable `classification` metadata so uploaded assets and execution artifacts can be separated without splitting the blob backend
 
 ## Routes
 
@@ -29,6 +30,10 @@ Current characteristics:
 Query parameters:
 
 - `prefix`
+- `source`
+- `kind`
+- `usage`
+- `executable_type`
 - `limit`
 - `page_token`
 
@@ -44,7 +49,12 @@ Example response:
       "updated_at": 1756656000,
       "state": "ready",
       "ref_count": 1,
-      "pinned": false
+      "pinned": false,
+      "classification": {
+        "source": "user_uploaded",
+        "kind": "executable_wasm",
+        "task_executable_types": ["wasm"]
+      }
     }
   ],
   "total_count": 1,
@@ -68,7 +78,12 @@ Example response:
   "pinned": false,
   "name": "tool.wasm",
   "created_at": 1756656000,
-  "updated_at": 1756656000
+  "updated_at": 1756656000,
+  "classification": {
+    "source": "user_uploaded",
+    "kind": "executable_wasm",
+    "task_executable_types": ["wasm"]
+  }
 }
 ```
 
@@ -88,6 +103,7 @@ Request body:
 - optional headers:
   - `Content-Type`
   - `x-file-name`
+- the admin upload path classifies uploaded WASM files as `executable_wasm` and other files as `generic_file`
 
 Example response:
 

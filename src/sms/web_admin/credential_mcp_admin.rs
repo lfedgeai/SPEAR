@@ -427,7 +427,9 @@ fn build_mcp_record(
     budgets: Option<McpBudgetsBody>,
     require_server_id: bool,
 ) -> Result<crate::proto::sms::McpServerRecord, String> {
-    use crate::proto::sms::{McpBudgets, McpHttpConfig, McpServerRecord, McpStdioConfig, McpTransport};
+    use crate::proto::sms::{
+        McpBudgets, McpHttpConfig, McpServerRecord, McpStdioConfig, McpTransport,
+    };
 
     let server_id = server_id.unwrap_or_default();
     let server_id = server_id.trim().to_string();

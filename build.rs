@@ -27,6 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "proto/sms/execution.proto",
                 "proto/sms/execution_log_ingest.proto",
                 "proto/sms/global_settings.proto",
+                "proto/sms/mailbox.proto",
                 "proto/sms/node.proto",
                 "proto/sms/task_assignment.proto",
                 "proto/sms/task.proto",

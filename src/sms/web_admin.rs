@@ -625,64 +625,24 @@ async fn list_nodes(
     Query(q): Query<ListQuery>,
 ) -> Json<AdminNodeListResponse> {
     let mut client = state.node_client.clone();
+    let (sort_by, sort_desc) = q.normalized_sort();
     let req = ListNodesRequest {
         status_filter: q.status.unwrap_or_default(),
+        limit: q.limit.map(|value| value as i32).unwrap_or(0),
+        offset: q.offset.map(|value| value as i32).unwrap_or(0),
+        q: q.q.unwrap_or_default(),
+        sort_by: sort_by.unwrap_or_default(),
+        sort_desc,
     };
     let resp = client.list_nodes(req).await.unwrap().into_inner();
-    let total = resp.nodes.len();
-    let mut list = resp
+    let list = resp
         .nodes
         .into_iter()
         .map(node_to_admin_list_item)
         .collect::<Vec<_>>();
-    if let Some(q) = q.q.as_ref().map(|s| s.to_lowercase()) {
-        list.retain(|item| {
-            let meta_hit = item
-                .metadata
-                .iter()
-                .any(|(k, v)| k.to_lowercase().contains(&q) || v.to_lowercase().contains(&q));
-            item.uuid.to_lowercase().contains(&q)
-                || item.ip_address.to_lowercase().contains(&q)
-                || meta_hit
-        });
-    }
-    let (field, asc) = if let Some(sort) = &q.sort {
-        let mut parts = sort.split(':');
-        let field = parts.next().unwrap_or("").to_string();
-        let order = parts.next().unwrap_or("asc");
-        let asc = order != "desc";
-        (field, asc)
-    } else if let Some(field) = &q.sort_by {
-        let asc = q.order.as_deref().unwrap_or("asc") != "desc";
-        (field.clone(), asc)
-    } else {
-        (String::new(), true)
-    };
-    if !field.is_empty() {
-        match field.as_str() {
-            "last_heartbeat" => list.sort_by_key(|item| item.last_heartbeat),
-            "registered_at" => list.sort_by_key(|item| item.registered_at),
-            _ => {}
-        }
-        if !asc {
-            list.reverse();
-        }
-    }
-    if let Some(offset) = q.offset {
-        if offset < list.len() {
-            list = list.split_off(offset);
-        } else {
-            list.clear();
-        }
-    }
-    if let Some(limit) = q.limit {
-        if limit < list.len() {
-            list.truncate(limit);
-        }
-    }
     Json(AdminNodeListResponse {
         nodes: list,
-        total_count: total,
+        total_count: resp.total_count as usize,
     })
 }
 
@@ -986,6 +946,11 @@ async fn get_stats(state: GatewayState) -> Json<serde_json::Value> {
     let resp = client
         .list_nodes(ListNodesRequest {
             status_filter: String::new(),
+            limit: 0,
+            offset: 0,
+            q: String::new(),
+            sort_by: String::new(),
+            sort_desc: false,
         })
         .await
         .unwrap()
@@ -1128,6 +1093,11 @@ async fn nodes_stream(
         let event = match client
             .list_nodes(ListNodesRequest {
                 status_filter: String::new(),
+                limit: 0,
+                offset: 0,
+                q: String::new(),
+                sort_by: String::new(),
+                sort_desc: false,
             })
             .await
         {
@@ -1156,6 +1126,11 @@ async fn nodes_stream(
                     match client
                         .list_nodes(ListNodesRequest {
                             status_filter: String::new(),
+                            limit: 0,
+                            offset: 0,
+                            q: String::new(),
+                            sort_by: String::new(),
+                            sort_desc: false,
                         })
                         .await
                     {

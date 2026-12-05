@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { ListPagination } from '@/features/shared/ListPagination'
 import { cn } from '@/lib/utils'
 
 function formatTs(ts: number) {
@@ -31,16 +32,25 @@ function StatusBadge({ status }: { status: string }) {
 export default function NodesPage() {
   const navigate = useNavigate()
   const [q, setQ] = useState('')
+  const [pageSize, setPageSize] = useState(20)
+  const [page, setPage] = useState(1)
 
   const nodesQuery = useQuery({
-    queryKey: ['nodes', q],
+    queryKey: ['nodes', q, pageSize, page],
     queryFn: () =>
-      listNodes({ q, sort_by: 'last_heartbeat', order: 'desc', limit: 200 }),
+      listNodes({
+        q,
+        sort_by: 'last_heartbeat',
+        order: 'desc',
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+      }),
     refetchInterval: 15_000,
   })
 
   const rows = nodesQuery.data?.nodes || []
   const total = nodesQuery.data?.total_count ?? 0
+  const currentPage = Math.max(1, Math.min(page, Math.ceil(Math.max(total, 1) / pageSize)))
   const title = useMemo(() => `Nodes (${rows.length}/${total})`, [rows.length, total])
 
   return (
@@ -67,7 +77,10 @@ export default function NodesPage() {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
               <Input
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onChange={(e) => {
+                  setQ(e.target.value)
+                  setPage(1)
+                }}
                 placeholder="Search uuid/ip/name/metadata"
                 className="pl-9"
               />
@@ -136,6 +149,19 @@ export default function NodesPage() {
               </div>
             )}
           </div>
+          <ListPagination
+            page={currentPage}
+            pageSize={pageSize}
+            currentCount={rows.length}
+            totalCount={total}
+            loading={nodesQuery.isLoading}
+            itemLabel="nodes"
+            onPageChange={setPage}
+            onPageSizeChange={(nextPageSize) => {
+              setPageSize(nextPageSize)
+              setPage(1)
+            }}
+          />
         </CardContent>
       </Card>
     </div>

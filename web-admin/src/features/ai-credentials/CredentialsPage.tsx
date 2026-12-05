@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import CredentialEditorDialog from '@/features/ai-credentials/CredentialEditorDialog'
+import { ListPagination } from '@/features/shared/ListPagination'
 
 function formatTimestamp(ts: number) {
   if (!ts) return '-'
@@ -18,12 +19,20 @@ function formatTimestamp(ts: number) {
 export default function CredentialsPage() {
   const [queryText, setQueryText] = useState('')
   const [status, setStatus] = useState<'all' | 'enabled' | 'disabled'>('all')
+  const [pageSize, setPageSize] = useState(20)
+  const [page, setPage] = useState(1)
   const [createOpen, setCreateOpen] = useState(false)
   const [editingCredential, setEditingCredential] = useState<CredentialInfo | null>(null)
 
   const query = useQuery({
-    queryKey: ['credentials'],
-    queryFn: () => listCredentials(),
+    queryKey: ['credentials', queryText, status, pageSize, page],
+    queryFn: () =>
+      listCredentials({
+        q: queryText,
+        status,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+      }),
     refetchInterval: 15_000,
   })
 
@@ -31,27 +40,13 @@ export default function CredentialsPage() {
     () => query.data?.credentials ?? [],
     [query.data?.credentials],
   )
-  const filteredCredentials = useMemo(() => {
-    const needle = queryText.trim().toLowerCase()
-    return [...credentials]
-      .filter((credential) => {
-        if (status === 'enabled' && credential.disabled) return false
-        if (status === 'disabled' && !credential.disabled) return false
-        if (!needle) return true
-        return [
-          credential.name,
-          credential.provider_kind,
-          credential.description || '',
-        ].some((value) => value.toLowerCase().includes(needle))
-      })
-      .sort((left, right) => right.updated_at_ms - left.updated_at_ms)
-  }, [credentials, queryText, status])
   const stats = useMemo(() => {
-    const total = credentials.length
-    const enabled = credentials.filter((credential) => !credential.disabled).length
-    const disabled = total - enabled
+    const enabled = query.data?.enabled_count ?? 0
+    const disabled = query.data?.disabled_count ?? 0
+    const total = enabled + disabled
     return { total, enabled, disabled }
-  }, [credentials])
+  }, [query.data?.disabled_count, query.data?.enabled_count])
+  const totalCount = query.data?.total_count ?? 0
 
   return (
     <div className="space-y-4">
@@ -126,14 +121,20 @@ export default function CredentialsPage() {
               <Input
                 placeholder="Search by name, kind, or description"
                 value={queryText}
-                onChange={(e) => setQueryText(e.target.value)}
+                onChange={(e) => {
+                  setQueryText(e.target.value)
+                  setPage(1)
+                }}
                 className="pl-8"
               />
             </div>
             <select
               className="h-9 rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
               value={status}
-              onChange={(e) => setStatus(e.target.value as typeof status)}
+              onChange={(e) => {
+                setStatus(e.target.value as typeof status)
+                setPage(1)
+              }}
               aria-label="Credential status"
             >
               <option value="all">All statuses</option>
@@ -148,7 +149,7 @@ export default function CredentialsPage() {
             </div>
           ) : null}
 
-          {filteredCredentials.length === 0 ? (
+          {credentials.length === 0 ? (
             <div className="rounded-[var(--radius)] border border-dashed border-[hsl(var(--border))] bg-[hsl(var(--background))] px-4 py-8 text-center">
               <div className="text-sm font-medium">No credentials found</div>
               <div className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
@@ -171,7 +172,7 @@ export default function CredentialsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredCredentials.map((credential) => (
+                  {credentials.map((credential) => (
                     <tr key={credential.name} className="border-t border-[hsl(var(--border))]">
                       <td className="px-3 py-2 font-medium">{credential.name}</td>
                       <td className="px-3 py-2">{credential.provider_kind}</td>
@@ -227,6 +228,19 @@ export default function CredentialsPage() {
               </table>
             </div>
           )}
+          <ListPagination
+            page={page}
+            pageSize={pageSize}
+            currentCount={credentials.length}
+            totalCount={totalCount}
+            loading={query.isLoading}
+            itemLabel="credentials"
+            onPageChange={setPage}
+            onPageSizeChange={(nextPageSize) => {
+              setPageSize(nextPageSize)
+              setPage(1)
+            }}
+          />
         </CardContent>
       </Card>
 

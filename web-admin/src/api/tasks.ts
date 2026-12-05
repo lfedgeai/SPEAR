@@ -16,6 +16,8 @@ export type ListTasksParams = {
   order?: 'asc' | 'desc'
   /** Maximum number of items / 最大返回条数 */
   limit?: number
+  /** Offset for pagination / 分页偏移量 */
+  offset?: number
 }
 
 /**
@@ -29,6 +31,7 @@ export async function listTasks(params: ListTasksParams) {
       sort_by: params.sort_by,
       order: params.order,
       limit: params.limit,
+      offset: params.offset,
     }),
   )
 }

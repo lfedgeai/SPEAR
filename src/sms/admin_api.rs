@@ -50,6 +50,9 @@ pub(crate) fn credential_info_to_response(
 pub(crate) struct AdminCredentialListResponse {
     pub(crate) success: bool,
     pub(crate) revision: u64,
+    pub(crate) total_count: usize,
+    pub(crate) enabled_count: usize,
+    pub(crate) disabled_count: usize,
     pub(crate) credentials: Vec<AdminCredentialInfoResponse>,
     pub(crate) message: Option<String>,
 }
@@ -124,6 +127,7 @@ pub(crate) fn mcp_server_to_response(record: McpServerRecord) -> AdminMcpServerR
 pub(crate) struct AdminMcpServerListResponse {
     pub(crate) success: bool,
     pub(crate) revision: u64,
+    pub(crate) total_count: usize,
     pub(crate) servers: Vec<AdminMcpServerResponse>,
     pub(crate) message: Option<String>,
 }

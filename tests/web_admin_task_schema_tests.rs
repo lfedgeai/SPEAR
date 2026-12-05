@@ -4,17 +4,16 @@ use spear_next::sms::gateway::GatewayState;
 use spear_next::sms::web_admin::create_admin_router;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+use tonic::transport::Server;
 use uuid::Uuid;
 
-#[tokio::test]
-async fn test_admin_tasks_schema_contains_expected_fields() {
+async fn create_task_admin_test_server() -> (TestServer, tokio::task::JoinHandle<()>) {
     use spear_next::proto::sms::{
         node_service_server::NodeServiceServer, placement_service_server::PlacementServiceServer,
         task_service_server::TaskServiceServer,
     };
     use spear_next::sms::service::SmsServiceImpl;
     use tokio::net::TcpListener;
-    use tonic::transport::Server;
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -103,6 +102,13 @@ async fn test_admin_tasks_schema_contains_expected_fields() {
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
 
+    (server, handle)
+}
+
+#[tokio::test]
+async fn test_admin_tasks_schema_contains_expected_fields() {
+    let (server, handle) = create_task_admin_test_server().await;
+
     let create_body = serde_json::json!({
         "name": "task-a",
         "description": "d",
@@ -135,6 +141,64 @@ async fn test_admin_tasks_schema_contains_expected_fields() {
     ] {
         assert!(obj.contains_key(k));
     }
+
+    handle.abort();
+}
+
+#[tokio::test]
+async fn test_admin_tasks_query_uses_server_side_search_sort_and_pagination() {
+    let (server, handle) = create_task_admin_test_server().await;
+
+    for (name, endpoint) in [
+        ("task-search-a", "task-search-a"),
+        ("task-search-b", "task-search-b"),
+        ("task-other", "task-other"),
+    ] {
+        let create_body = serde_json::json!({
+            "name": name,
+            "description": "query coverage",
+            "priority": "normal",
+            "desired_replicas": 1,
+            "scheduling_strategy": "spread",
+            "endpoint": endpoint,
+            "version": "v1",
+            "capabilities": ["c"]
+        });
+        let resp = server.post("/admin/api/tasks").json(&create_body).await;
+        resp.assert_status_ok();
+    }
+
+    let resp = server
+        .get("/admin/api/tasks")
+        .add_query_params(serde_json::json!({
+            "q": "task-search",
+            "sort_by": "name",
+            "order": "desc",
+            "limit": 1,
+            "offset": 0
+        }))
+        .await;
+    resp.assert_status_ok();
+    let body: serde_json::Value = resp.json();
+    assert_eq!(body["total_count"].as_u64().unwrap(), 2);
+    assert_eq!(body["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tasks"][0]["name"], "task-search-b");
+
+    let resp = server
+        .get("/admin/api/tasks")
+        .add_query_params(serde_json::json!({
+            "q": "task-search",
+            "sort_by": "name",
+            "order": "desc",
+            "limit": 1,
+            "offset": 1
+        }))
+        .await;
+    resp.assert_status_ok();
+    let body: serde_json::Value = resp.json();
+    assert_eq!(body["total_count"].as_u64().unwrap(), 2);
+    assert_eq!(body["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(body["tasks"][0]["name"], "task-search-a");
 
     handle.abort();
 }

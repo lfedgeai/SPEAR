@@ -1,5 +1,6 @@
 //! Node service implementation / 节点服务实现
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -21,6 +22,24 @@ pub struct NodeOfflineMark {
 pub struct NodeService {
     /// In-memory storage for nodes / 节点的内存存储
     nodes: Arc<RwLock<HashMap<String, Node>>>,
+}
+
+/// Query options for node listing / 节点列表查询选项
+#[derive(Debug, Clone, Default)]
+pub struct NodeListQuery {
+    pub status_filter: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+    pub q: Option<String>,
+    pub sort_by: Option<String>,
+    pub sort_desc: bool,
+}
+
+/// Paged node listing result / 分页节点列表结果
+#[derive(Debug, Clone, Default)]
+pub struct NodeListPage {
+    pub nodes: Vec<Node>,
+    pub total_count: usize,
 }
 
 impl NodeService {
@@ -48,6 +67,53 @@ impl NodeService {
     pub async fn list_nodes(&self) -> SmsResult<Vec<Node>> {
         let nodes = self.nodes.read().await;
         Ok(nodes.values().cloned().collect())
+    }
+
+    /// List nodes with filters, sorting, and pagination / 使用过滤、排序与分页列出节点
+    pub async fn list_nodes_with_query(&self, query: &NodeListQuery) -> SmsResult<NodeListPage> {
+        let nodes = self.nodes.read().await;
+        let mut filtered_nodes: Vec<Node> = nodes
+            .values()
+            .filter(|node| {
+                if let Some(status_filter) = query.status_filter.as_deref() {
+                    let status_filter = status_filter.trim();
+                    if !status_filter.is_empty() && !node.status.eq_ignore_ascii_case(status_filter)
+                    {
+                        return false;
+                    }
+                }
+
+                if let Some(search_query) = query.q.as_deref() {
+                    if !node_matches_query(node, search_query) {
+                        return false;
+                    }
+                }
+
+                true
+            })
+            .cloned()
+            .collect();
+
+        sort_nodes(
+            &mut filtered_nodes,
+            query.sort_by.as_deref(),
+            query.sort_desc,
+        );
+
+        let total_count = filtered_nodes.len();
+        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(total_count.saturating_sub(offset));
+        let nodes = if offset >= total_count {
+            Vec::new()
+        } else {
+            filtered_nodes
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .collect()
+        };
+
+        Ok(NodeListPage { nodes, total_count })
     }
 
     /// Update node heartbeat / 更新节点心跳
@@ -162,10 +228,146 @@ impl Default for NodeService {
     }
 }
 
+fn normalize_search_query(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_ascii_lowercase())
+}
+
+fn string_matches_query(value: &str, query: &str) -> bool {
+    value.to_ascii_lowercase().contains(query)
+}
+
+fn node_matches_query(node: &Node, query: &str) -> bool {
+    let Some(query) = normalize_search_query(query) else {
+        return true;
+    };
+
+    string_matches_query(&node.uuid, &query)
+        || string_matches_query(&node.ip_address, &query)
+        || string_matches_query(&node.status, &query)
+        || string_matches_query(&node.port.to_string(), &query)
+        || string_matches_query(&node.http_port.to_string(), &query)
+        || node.metadata.iter().any(|(key, value)| {
+            string_matches_query(key, &query) || string_matches_query(value, &query)
+        })
+}
+
+fn cmp_lowercase(lhs: &str, rhs: &str) -> Ordering {
+    lhs.to_ascii_lowercase()
+        .cmp(&rhs.to_ascii_lowercase())
+        .then_with(|| lhs.cmp(rhs))
+}
+
+fn sort_nodes(nodes: &mut [Node], sort_by: Option<&str>, sort_desc: bool) {
+    let normalized_sort = sort_by
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase);
+
+    match normalized_sort.as_deref() {
+        Some("ip_address") => nodes.sort_by(|lhs, rhs| {
+            cmp_lowercase(&lhs.ip_address, &rhs.ip_address).then_with(|| lhs.uuid.cmp(&rhs.uuid))
+        }),
+        Some("status") => nodes.sort_by(|lhs, rhs| {
+            cmp_lowercase(&lhs.status, &rhs.status).then_with(|| lhs.uuid.cmp(&rhs.uuid))
+        }),
+        Some("last_heartbeat") => nodes.sort_by(|lhs, rhs| {
+            lhs.last_heartbeat
+                .cmp(&rhs.last_heartbeat)
+                .then_with(|| lhs.uuid.cmp(&rhs.uuid))
+        }),
+        Some("registered_at") => nodes.sort_by(|lhs, rhs| {
+            lhs.registered_at
+                .cmp(&rhs.registered_at)
+                .then_with(|| lhs.uuid.cmp(&rhs.uuid))
+        }),
+        _ => nodes.sort_by(|lhs, rhs| lhs.uuid.cmp(&rhs.uuid)),
+    }
+
+    if sort_desc {
+        nodes.reverse();
+    }
+}
+
 /// Node status enumeration / 节点状态枚举
 #[derive(Debug, Clone, PartialEq)]
 pub enum NodeStatus {
     Online,
     Offline,
     Maintenance,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_node(
+        uuid: &str,
+        ip_address: &str,
+        status: &str,
+        registered_at: i64,
+        metadata: &[(&str, &str)],
+    ) -> Node {
+        Node {
+            uuid: uuid.to_string(),
+            ip_address: ip_address.to_string(),
+            port: 7000,
+            http_port: 7100,
+            status: status.to_string(),
+            last_heartbeat: registered_at + 10,
+            registered_at,
+            metadata: metadata
+                .iter()
+                .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+                .collect(),
+        }
+    }
+
+    #[tokio::test]
+    async fn list_nodes_with_query_applies_filters_and_total_count() {
+        let mut svc = NodeService::new();
+        svc.register_node(make_node(
+            "node-1",
+            "10.0.0.1",
+            "online",
+            10,
+            &[("rack", "search-a")],
+        ))
+        .await
+        .unwrap();
+        svc.register_node(make_node(
+            "node-2",
+            "10.0.0.2",
+            "online",
+            30,
+            &[("rack", "search-b")],
+        ))
+        .await
+        .unwrap();
+        svc.register_node(make_node(
+            "node-3",
+            "10.0.0.3",
+            "offline",
+            20,
+            &[("rack", "other")],
+        ))
+        .await
+        .unwrap();
+
+        let page = svc
+            .list_nodes_with_query(&NodeListQuery {
+                status_filter: Some("online".to_string()),
+                q: Some("search".to_string()),
+                sort_by: Some("registered_at".to_string()),
+                sort_desc: true,
+                limit: Some(1),
+                offset: Some(0),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(page.total_count, 2);
+        assert_eq!(page.nodes.len(), 1);
+        assert_eq!(page.nodes[0].uuid, "node-2");
+    }
 }

@@ -7,6 +7,7 @@ use crate::spearlet::execution::archive::ExecutionArchiveWriter;
 use crate::spearlet::execution::host_api::iface::{HttpCallResult, SpearHostApi};
 use crate::spearlet::execution::hostcall::fd_table::FdTable;
 use crate::spearlet::execution::ExecutionError;
+use crate::spearlet::mcp::builtin::provider::{BuiltinMcpRegistry, BuiltinToolContext};
 use crate::spearlet::mcp::registry_sync::{global_mcp_registry_sync, McpRegistrySyncService};
 use crate::spearlet::mcp::task_subset::McpTaskPolicy;
 use dashmap::DashMap;
@@ -205,6 +206,7 @@ pub struct DefaultHostApi {
     pub(super) fd_table: Arc<FdTable>,
     pub(super) ai_engine_holder: Arc<EngineHolder>,
     pub(super) mcp_registry_sync: Option<Arc<McpRegistrySyncService>>,
+    pub(super) builtin_mcp_registry: Arc<BuiltinMcpRegistry>,
     pub(super) task_id: Option<String>,
     pub(super) mcp_task_policy: Option<Arc<McpTaskPolicy>>,
     pub(super) instance_id: Option<String>,
@@ -287,11 +289,14 @@ impl DefaultHostApi {
             .spearlet_config
             .clone()
             .map(|cfg| global_mcp_registry_sync(Arc::new(cfg)));
+        let builtin_mcp_registry =
+            Arc::new(BuiltinMcpRegistry::from_runtime_config(&runtime_config));
         Self {
             runtime_config,
             fd_table: Arc::new(FdTable::new(1000)),
             ai_engine_holder,
             mcp_registry_sync,
+            builtin_mcp_registry,
             task_id: None,
             mcp_task_policy: None,
             instance_id: None,
@@ -321,6 +326,16 @@ impl DefaultHostApi {
     pub fn with_instance_id(mut self, instance_id: String) -> Self {
         self.instance_id = Some(instance_id);
         self
+    }
+
+    /// Build one trusted builtin-tool context from host-api state.
+    /// 基于 host-api 状态构建一个可信的 builtin-tool 上下文。
+    pub(super) fn builtin_tool_context(&self) -> BuiltinToolContext {
+        BuiltinToolContext {
+            instance_id: self.instance_id.clone(),
+            task_id: self.task_id.clone(),
+            execution_id: self.execution_id.clone(),
+        }
     }
 
     /// Attach an execution archive writer for future execution-scoped persistence hooks.

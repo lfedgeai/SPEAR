@@ -115,9 +115,12 @@ async fn test_gateway_state_memory_usage() {
     let state = create_mock_gateway_state().await;
     let state_size = std::mem::size_of_val(&state);
 
-    // Gateway state should not use excessive memory / 网关状态不应使用过多内存
+    // Gateway state should stay reasonably compact even as the gateway accumulates more shared
+    // clients and stores. Keep a guardrail, but allow modest structural growth.
+    // 网关状态即使随着 gateway 增加共享 client 和 store，也应保持相对紧凑。这里保留一个护栏，
+    // 但允许适度的结构性增长。
     assert!(
-        state_size <= 2304,
+        state_size <= 2560,
         "Gateway state uses too much memory: {} bytes",
         state_size
     );

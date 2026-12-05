@@ -11,6 +11,7 @@ use crate::proto::sms::{
 };
 use crate::sms::running_execution_reconciler::reconcile_running_executions_for_task;
 use crate::sms::service::SmsServiceImpl;
+use crate::sms::services::task_service::TaskListQuery;
 
 impl SmsServiceImpl {
     /// Build a canonical SMS task from a register request / 从注册请求构建规范的 SMS task
@@ -126,25 +127,32 @@ impl TaskServiceTrait for SmsServiceImpl {
         let limit = if req.limit <= 0 {
             None
         } else {
-            Some(req.limit)
+            Some(req.limit as usize)
         };
         let offset = if req.offset < 0 {
             None
         } else {
-            Some(req.offset)
+            Some(req.offset as usize)
         };
+        let q = (!req.q.trim().is_empty()).then_some(req.q);
+        let sort_by = (!req.sort_by.trim().is_empty()).then_some(req.sort_by);
 
         match task_service
-            .list_tasks_with_filters(status_filter, priority_filter, limit, offset)
+            .list_tasks_with_filters(&TaskListQuery {
+                status_filter,
+                priority_filter,
+                limit,
+                offset,
+                q,
+                sort_by,
+                sort_desc: req.sort_desc,
+            })
             .await
         {
-            Ok(tasks) => {
-                let all_tasks = task_service.list_tasks().await.unwrap_or_default();
-                Ok(Response::new(ListTasksResponse {
-                    tasks: tasks.clone(),
-                    total_count: all_tasks.len() as i32,
-                }))
-            }
+            Ok(page) => Ok(Response::new(ListTasksResponse {
+                tasks: page.tasks,
+                total_count: page.total_count as i32,
+            })),
             Err(error) => Err(Status::internal(format!("Failed to list tasks: {}", error))),
         }
     }
@@ -204,6 +212,17 @@ impl TaskServiceTrait for SmsServiceImpl {
         let mut task_service = self.task_service.write().await;
         match task_service.remove_task(&req.task_id).await {
             Ok(_) => {
+                if let Err(error) = self
+                    .mailbox_service
+                    .mark_mailbox_orphaned(&format!("task/{}", req.task_id))
+                    .await
+                {
+                    warn!(
+                        error = %error,
+                        task_id = %req.task_id,
+                        "failed to mark task mailbox orphaned after unregister"
+                    );
+                }
                 self.remove_task_assignments_and_publish(
                     &req.task_id,
                     chrono::Utc::now().timestamp_millis(),
@@ -351,6 +370,17 @@ impl TaskServiceTrait for SmsServiceImpl {
         let mut task_service = self.task_service.write().await;
         match task_service.complete_task_deletion(&req.task_id).await {
             Ok(true) => {
+                if let Err(error) = self
+                    .mailbox_service
+                    .mark_mailbox_orphaned(&format!("task/{}", req.task_id))
+                    .await
+                {
+                    warn!(
+                        error = %error,
+                        task_id = %req.task_id,
+                        "failed to mark task mailbox orphaned after deletion"
+                    );
+                }
                 self.remove_task_assignments_and_publish(&req.task_id, now_ms)
                     .await;
                 Ok(Response::new(CompleteTaskDeletionResponse {

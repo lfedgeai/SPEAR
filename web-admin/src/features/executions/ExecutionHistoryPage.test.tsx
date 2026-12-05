@@ -116,4 +116,59 @@ describe('ExecutionHistoryPage', () => {
       expect(mockListExecutionHistory).toHaveBeenCalledTimes(2)
     })
   })
+
+  it('continues cursor pagination with the current filters', async () => {
+    mockListExecutionHistory.mockResolvedValueOnce({
+      success: true,
+      executions: [
+        {
+          execution_id: 'e-1',
+          task_id: 't-1',
+          instance_id: 'i-1',
+          node_uuid: 'n-1',
+          status: 'completed',
+          started_at_ms: 1000,
+          completed_at_ms: 1100,
+          function_name: 'main',
+        },
+      ],
+      next_page_token: 'cursor-2',
+    })
+    mockListExecutionHistory.mockResolvedValueOnce({
+      success: true,
+      executions: [
+        {
+          execution_id: 'e-2',
+          task_id: 't-1',
+          instance_id: 'i-2',
+          node_uuid: 'n-1',
+          status: 'completed',
+          started_at_ms: 1200,
+          completed_at_ms: 1300,
+          function_name: 'main',
+        },
+      ],
+      next_page_token: '',
+    })
+
+    renderPage('/executions?task_id=t-1&status=completed')
+
+    await screen.findByRole('link', { name: 'e-1' })
+    expect(mockListExecutionHistory).toHaveBeenNthCalledWith(1, {
+      task_id: 't-1',
+      status: 'completed',
+      limit: 20,
+      page_token: undefined,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+
+    await screen.findByRole('link', { name: 'e-2' })
+    expect(mockListExecutionHistory).toHaveBeenNthCalledWith(2, {
+      task_id: 't-1',
+      status: 'completed',
+      limit: 20,
+      page_token: 'cursor-2',
+    })
+  })
 })

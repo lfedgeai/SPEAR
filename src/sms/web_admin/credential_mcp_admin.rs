@@ -1,4 +1,7 @@
-use axum::{extract::Path, Json};
+use axum::{
+    extract::{Path, Query},
+    Json,
+};
 use serde::Deserialize;
 
 use crate::proto::sms::{
@@ -11,6 +14,21 @@ use crate::sms::admin_api::{
     AdminMcpServerDetailResponse, AdminMcpServerListResponse, AdminRevisionMutationResponse,
 };
 use crate::sms::gateway::GatewayState;
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct CredentialListQuery {
+    pub(crate) q: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) limit: Option<usize>,
+    pub(crate) offset: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct McpServerListQuery {
+    pub(crate) q: Option<String>,
+    pub(crate) limit: Option<usize>,
+    pub(crate) offset: Option<usize>,
+}
 
 #[derive(Deserialize)]
 pub(crate) struct McpServerUpsertBody {
@@ -64,7 +82,9 @@ pub(crate) struct McpBudgetsBody {
 
 pub(crate) async fn list_credentials_admin(
     state: GatewayState,
+    query: Query<CredentialListQuery>,
 ) -> Json<AdminCredentialListResponse> {
+    let query = query.0;
     let mut client = state.admin_credential_client.clone();
     match client.list_credentials(ListCredentialsRequest {}).await {
         Ok(resp) => {
@@ -95,7 +115,7 @@ pub(crate) async fn list_credentials_admin(
                 }
                 Err(_) => std::collections::HashMap::new(),
             };
-            let credentials = inner
+            let mut credentials = inner
                 .credentials
                 .into_iter()
                 .map(|credential| {
@@ -106,9 +126,53 @@ pub(crate) async fn list_credentials_admin(
                     credential_info_to_response(credential, referenced)
                 })
                 .collect::<Vec<_>>();
+            credentials.sort_by(|left, right| right.updated_at_ms.cmp(&left.updated_at_ms));
+
+            let enabled_count = credentials
+                .iter()
+                .filter(|credential| !credential.disabled)
+                .count();
+            let disabled_count = credentials.len().saturating_sub(enabled_count);
+
+            if let Some(status) = query.status.as_deref().map(str::trim) {
+                match status {
+                    "enabled" => credentials.retain(|credential| !credential.disabled),
+                    "disabled" => credentials.retain(|credential| credential.disabled),
+                    _ => {}
+                }
+            }
+            if let Some(needle) = query
+                .q
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                let needle = needle.to_lowercase();
+                credentials.retain(|credential| {
+                    [
+                        credential.name.as_str(),
+                        credential.provider_kind.as_str(),
+                        credential.description.as_deref().unwrap_or(""),
+                    ]
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&needle))
+                });
+            }
+
+            let total_count = credentials.len();
+            let offset = query.offset.unwrap_or(0).min(total_count);
+            let limit = query.limit.unwrap_or(total_count.saturating_sub(offset));
+            let credentials = credentials
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .collect::<Vec<_>>();
             Json(AdminCredentialListResponse {
                 success: true,
                 revision: inner.revision,
+                total_count,
+                enabled_count,
+                disabled_count,
                 credentials,
                 message: None,
             })
@@ -116,6 +180,9 @@ pub(crate) async fn list_credentials_admin(
         Err(error) => Json(AdminCredentialListResponse {
             success: false,
             revision: 0,
+            total_count: 0,
+            enabled_count: 0,
+            disabled_count: 0,
             credentials: Vec::new(),
             message: Some(error.to_string()),
         }),
@@ -199,7 +266,11 @@ pub(crate) async fn delete_credential_admin(
     })
 }
 
-pub(crate) async fn list_mcp_servers(state: GatewayState) -> Json<AdminMcpServerListResponse> {
+pub(crate) async fn list_mcp_servers(
+    state: GatewayState,
+    query: Query<McpServerListQuery>,
+) -> Json<AdminMcpServerListResponse> {
+    let query = query.0;
     let mut client = state.mcp_registry_client.clone();
     match client
         .list_mcp_servers(crate::proto::sms::ListMcpServersRequest { since_revision: 0 })
@@ -207,14 +278,55 @@ pub(crate) async fn list_mcp_servers(state: GatewayState) -> Json<AdminMcpServer
     {
         Ok(response) => {
             let inner = response.into_inner();
-            let servers = inner
+            let mut servers = inner
                 .servers
                 .into_iter()
                 .map(mcp_server_to_response)
                 .collect::<Vec<_>>();
+            if let Some(needle) = query
+                .q
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                let needle = needle.to_lowercase();
+                servers.retain(|server| {
+                    let transport = match server.transport {
+                        1 => "stdio",
+                        2 => "streamable_http",
+                        _ => "",
+                    };
+                    [
+                        server.server_id.as_str(),
+                        server.display_name.as_str(),
+                        transport,
+                        server
+                            .stdio
+                            .as_ref()
+                            .map(|stdio| stdio.command.as_str())
+                            .unwrap_or(""),
+                        server
+                            .http
+                            .as_ref()
+                            .map(|http| http.url.as_str())
+                            .unwrap_or(""),
+                    ]
+                    .iter()
+                    .any(|value| value.to_lowercase().contains(&needle))
+                });
+            }
+            let total_count = servers.len();
+            let offset = query.offset.unwrap_or(0).min(total_count);
+            let limit = query.limit.unwrap_or(total_count.saturating_sub(offset));
+            let servers = servers
+                .into_iter()
+                .skip(offset)
+                .take(limit)
+                .collect::<Vec<_>>();
             Json(AdminMcpServerListResponse {
                 success: true,
                 revision: inner.revision,
+                total_count,
                 servers,
                 message: None,
             })
@@ -222,6 +334,7 @@ pub(crate) async fn list_mcp_servers(state: GatewayState) -> Json<AdminMcpServer
         Err(error) => Json(AdminMcpServerListResponse {
             success: false,
             revision: 0,
+            total_count: 0,
             servers: Vec::new(),
             message: Some(error.to_string()),
         }),

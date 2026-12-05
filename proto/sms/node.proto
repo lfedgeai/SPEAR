@@ -86,11 +86,17 @@ message HeartbeatResponse {
 // List nodes request / 列出节点请求
 message ListNodesRequest {
   string status_filter = 1; // Optional status filter / 可选状态过滤器
+  int32 limit = 2;          // Maximum number of nodes to return / 返回的最大节点数
+  int32 offset = 3;         // Offset for pagination / 分页偏移量
+  string q = 4;             // Search query across node fields / 跨节点字段的搜索关键字
+  string sort_by = 5;       // Sort field / 排序字段
+  bool sort_desc = 6;       // Descending order / 是否降序
 }
 
 // List nodes response / 列出节点响应
 message ListNodesResponse {
   repeated Node nodes = 1;
+  int32 total_count = 2;    // Total number of nodes after filtering / 过滤后的节点总数
 }
 
 // Get node request / 获取节点请求

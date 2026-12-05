@@ -4,16 +4,16 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, beforeEach, describe, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockListMcpServers = vi.fn()
 const mockDeleteMcpServer = vi.fn()
 const mockUpsertMcpServer = vi.fn()
 
 vi.mock('@/api/mcp', () => ({
-  listMcpServers: () => mockListMcpServers(),
+  listMcpServers: (params?: unknown) => mockListMcpServers(params),
   deleteMcpServer: (serverId: string) => mockDeleteMcpServer(serverId),
   upsertMcpServer: (input: unknown) => mockUpsertMcpServer(input),
 }))
@@ -42,6 +42,7 @@ describe('McpPage', () => {
     mockListMcpServers.mockReset()
     mockListMcpServers.mockResolvedValue({
       success: true,
+      total_count: 2,
       servers: [
         {
           server_id: 'local-fs',
@@ -83,9 +84,106 @@ describe('McpPage', () => {
     renderPage()
 
     await screen.findByText('MCP Servers')
+    expect(mockListMcpServers).toHaveBeenCalledWith({
+      q: '',
+      limit: 20,
+      offset: 0,
+    })
     await screen.findByText('Local Command')
     await screen.findByText('Remote HTTP')
     await screen.findByText('uvx')
     await screen.findByText('https://example.com/mcp')
+  })
+
+  it('filters and paginates MCP servers locally', async () => {
+    mockListMcpServers.mockResolvedValueOnce({
+      success: true,
+      total_count: 25,
+      servers: Array.from({ length: 20 }, (_, index) => ({
+        server_id: `server-${index + 1}`,
+        display_name: `Server ${index + 1}`,
+        transport: 'stdio',
+        stdio: {
+          command: 'uvx',
+          args: ['demo'],
+          env: {},
+          cwd: '',
+        },
+        http: null,
+        budgets: null,
+        updated_at_ms: 0,
+      })),
+    })
+    mockListMcpServers.mockResolvedValueOnce({
+      success: true,
+      total_count: 25,
+      servers: Array.from({ length: 5 }, (_, index) => ({
+        server_id: `server-${index + 21}`,
+        display_name: `Server ${index + 21}`,
+        transport: 'stdio',
+        stdio: {
+          command: 'uvx',
+          args: ['demo'],
+          env: {},
+          cwd: '',
+        },
+        http: null,
+        budgets: null,
+        updated_at_ms: 0,
+      })),
+    })
+    mockListMcpServers.mockResolvedValueOnce({
+      success: true,
+      total_count: 1,
+      servers: [
+        {
+          server_id: 'server-25',
+          display_name: 'Server 25',
+          transport: 'stdio',
+          stdio: {
+            command: 'uvx',
+            args: ['demo'],
+            env: {},
+            cwd: '',
+          },
+          http: null,
+          budgets: null,
+          updated_at_ms: 0,
+        },
+      ],
+    })
+
+    renderPage()
+
+    await screen.findByText('server-1')
+    expect(screen.queryByText('server-21')).toBeNull()
+    expect(mockListMcpServers).toHaveBeenNthCalledWith(1, {
+      q: '',
+      limit: 20,
+      offset: 0,
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await screen.findByText('server-21')
+    expect(mockListMcpServers).toHaveBeenNthCalledWith(2, {
+      q: '',
+      limit: 20,
+      offset: 20,
+    })
+
+    fireEvent.change(
+      screen.getByPlaceholderText('Search by server id, display name, transport, or target'),
+      {
+        target: { value: 'server-25' },
+      },
+    )
+
+    await screen.findByText('server-25')
+    expect(screen.queryByText('server-21')).toBeNull()
+    expect(mockListMcpServers).toHaveBeenNthCalledWith(3, {
+      q: 'server-25',
+      limit: 20,
+      offset: 0,
+    })
   })
 })

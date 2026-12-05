@@ -17,6 +17,7 @@ use crate::proto::sms::{
     execution_registry_service_server::ExecutionRegistryServiceServer,
     global_settings_service_server::GlobalSettingsServiceServer,
     instance_registry_service_server::InstanceRegistryServiceServer,
+    mailbox_service_server::MailboxServiceServer,
     mcp_registry_service_server::McpRegistryServiceServer, node_service_server::NodeServiceServer,
     placement_service_server::PlacementServiceServer,
     task_placement_assignment_service_server::TaskPlacementAssignmentServiceServer,
@@ -52,6 +53,7 @@ impl GrpcServer {
             .add_service(ExecutionArtifactServiceServer::new(sms_service.clone()))
             .add_service(ExecutionLogIngestServiceServer::new(sms_service.clone()))
             .add_service(GlobalSettingsServiceServer::new(sms_service.clone()))
+            .add_service(MailboxServiceServer::new(sms_service.clone()))
             .add_service(TaskPlacementAssignmentServiceServer::new(
                 sms_service.clone(),
             ))
@@ -91,6 +93,7 @@ impl GrpcServer {
             .add_service(ExecutionArtifactServiceServer::new(sms_service.clone()))
             .add_service(ExecutionLogIngestServiceServer::new(sms_service.clone()))
             .add_service(GlobalSettingsServiceServer::new(sms_service.clone()))
+            .add_service(MailboxServiceServer::new(sms_service.clone()))
             .add_service(TaskPlacementAssignmentServiceServer::new(
                 sms_service.clone(),
             ))

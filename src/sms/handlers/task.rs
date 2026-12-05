@@ -191,6 +191,9 @@ pub async fn list_tasks(
         priority_filter,
         limit: params.limit.unwrap_or(100),
         offset: params.offset.unwrap_or(0),
+        q: String::new(),
+        sort_by: String::new(),
+        sort_desc: false,
     });
 
     match gateway_state.task_client.clone().list_tasks(request).await {

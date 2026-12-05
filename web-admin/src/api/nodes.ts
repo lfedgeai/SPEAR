@@ -10,6 +10,8 @@ export type ListNodesParams = {
   order?: 'asc' | 'desc'
   /** Maximum number of items / 最大返回条数 */
   limit?: number
+  /** Offset for pagination / 分页偏移量 */
+  offset?: number
 }
 
 /**
@@ -22,6 +24,7 @@ export async function listNodes(params: ListNodesParams) {
   if (params.sort_by) url.searchParams.set('sort_by', params.sort_by)
   if (params.order) url.searchParams.set('order', params.order)
   if (params.limit) url.searchParams.set('limit', String(params.limit))
+  if (typeof params.offset === 'number') url.searchParams.set('offset', String(params.offset))
   return fetchJson<{ nodes: NodeSummary[]; total_count: number }>(
     url.pathname + url.search,
   )

@@ -195,6 +195,11 @@ fn mcp_transport_name(transport: i32) -> &'static str {
 /// depending on SMS or Web Admin APIs directly.
 /// 构造 task/session 作用域下的 MCP 发现视图，让 WASM 可以直接查看当前可用 server，
 /// 无需直接依赖 SMS 或 Web Admin API。
+///
+/// This view only reports registry-backed external MCP servers. Builtin providers such as `core`
+/// are injected separately at runtime and therefore do not appear in this registry snapshot.
+/// 该视图只返回由 registry 管理的外部 MCP server。像 `core` 这样的 builtin provider
+/// 会在运行时单独注入，因此不会出现在这个 registry 快照里。
 fn available_mcp_servers_json(
     registry_available: bool,
     servers: &[McpServerRecord],
@@ -907,7 +912,7 @@ impl DefaultHostApi {
         let metrics_enabled = (flags & 1) != 0;
         let snapshot = self.cchat_get_session_snapshot(fd)?;
         let mut mcp_client = ScopedMcpClient::new();
-        let injected = self.cchat_inject_mcp_tools(&snapshot, &mut mcp_client);
+        let injected = self.cchat_inject_mcp_tools(&snapshot, &mut mcp_client, false);
         let resp_fd = self.fd_table.alloc(FdEntry {
             kind: FdKind::ChatResponse,
             flags: FdFlags::default(),
@@ -1034,7 +1039,7 @@ impl DefaultHostApi {
                 Err(e) => return Err(e),
             };
 
-            let injected = self.cchat_inject_mcp_tools(&snapshot, &mut mcp_client);
+            let injected = self.cchat_inject_mcp_tools(&snapshot, &mut mcp_client, true);
 
             let max_iterations = snapshot
                 .params
@@ -1355,85 +1360,19 @@ impl DefaultHostApi {
         &self,
         snapshot: &ChatSessionSnapshot,
         mcp_client: &mut ScopedMcpClient,
+        include_builtin_tools: bool,
     ) -> InjectedMcpToolsSnapshot {
         let session = &snapshot.mcp;
-        if !session.is_effectively_enabled() {
-            return InjectedMcpToolsSnapshot {
-                snapshot: snapshot.clone(),
-                mcp_tool_catalog: McpToolCallCatalog::default(),
-            };
-        }
-
-        let Some(sync) = self.mcp_registry_sync.as_ref() else {
-            tracing::debug!(
-                chat_fd = snapshot.fd,
-                server_ids = ?session.server_ids,
-                "mcp tool injection skipped: registry sync unavailable"
-            );
-            return InjectedMcpToolsSnapshot {
-                snapshot: snapshot.clone(),
-                mcp_tool_catalog: McpToolCallCatalog::default(),
-            };
-        };
-
-        let reg = sync.cache().snapshot();
         let mut out = snapshot.clone();
         let mut appended: Vec<(i32, String)> = Vec::new();
         let mut mcp_tool_catalog = McpToolCallCatalog::default();
 
-        for sid in session.server_ids.iter() {
-            let Some(server) = reg.servers.iter().find(|s| s.server_id == *sid) else {
-                tracing::debug!(
-                    chat_fd = snapshot.fd,
-                    server_id = sid,
-                    known_servers = reg.servers.len(),
-                    "mcp tool injection skipped: unknown server_id"
-                );
-                continue;
-            };
-
-            let timeout_ms =
-                clamp_mcp_list_tools_timeout_ms(server.budgets.as_ref().map(|b| b.tool_timeout_ms));
-            let tools_res = self.block_on(async {
-                tokio::time::timeout(
-                    Duration::from_millis(timeout_ms),
-                    mcp_client.list_tools(server),
-                )
-                .await
-            });
-
-            let tools = match tools_res {
-                Ok(Ok(t)) => t,
-                Ok(Err(e)) => {
-                    tracing::debug!(
-                        chat_fd = snapshot.fd,
-                        server_id = sid,
-                        error = %e,
-                        "mcp tool injection: list_tools failed"
-                    );
-                    Vec::new()
-                }
-                Err(_) => {
-                    tracing::debug!(
-                        chat_fd = snapshot.fd,
-                        server_id = sid,
-                        timeout_ms,
-                        "mcp tool injection: list_tools timeout"
-                    );
-                    Vec::new()
-                }
-            };
-
-            let presented = present_openai_mcp_tools(sid, &tools);
-            if presented.is_empty() {
-                tracing::debug!(
-                    chat_fd = snapshot.fd,
-                    server_id = sid,
-                    tools_count = tools.len(),
-                    "mcp tool injection produced no tools"
-                );
-            }
-            for tool in presented.into_iter() {
+        if include_builtin_tools {
+            for tool in self
+                .builtin_mcp_registry
+                .present_tools(&self.builtin_tool_context())
+                .into_iter()
+            {
                 mcp_tool_catalog.insert(
                     tool.public_name.clone(),
                     tool.server_id.clone(),
@@ -1441,6 +1380,91 @@ impl DefaultHostApi {
                 );
                 appended.push((0, tool.tool_def_json));
             }
+        }
+
+        if session.is_effectively_enabled() {
+            let Some(sync) = self.mcp_registry_sync.as_ref() else {
+                tracing::debug!(
+                    chat_fd = snapshot.fd,
+                    server_ids = ?session.server_ids,
+                    "mcp tool injection skipped: registry sync unavailable for external servers"
+                );
+                out.tools.extend(appended);
+                return InjectedMcpToolsSnapshot {
+                    snapshot: out,
+                    mcp_tool_catalog,
+                };
+            };
+
+            let reg = sync.cache().snapshot();
+            for sid in session.server_ids.iter() {
+                let Some(server) = reg.servers.iter().find(|s| s.server_id == *sid) else {
+                    tracing::debug!(
+                        chat_fd = snapshot.fd,
+                        server_id = sid,
+                        known_servers = reg.servers.len(),
+                        "mcp tool injection skipped: unknown server_id"
+                    );
+                    continue;
+                };
+
+                let timeout_ms = clamp_mcp_list_tools_timeout_ms(
+                    server.budgets.as_ref().map(|b| b.tool_timeout_ms),
+                );
+                let tools_res = self.block_on(async {
+                    tokio::time::timeout(
+                        Duration::from_millis(timeout_ms),
+                        mcp_client.list_tools(server),
+                    )
+                    .await
+                });
+
+                let tools = match tools_res {
+                    Ok(Ok(t)) => t,
+                    Ok(Err(e)) => {
+                        tracing::debug!(
+                            chat_fd = snapshot.fd,
+                            server_id = sid,
+                            error = %e,
+                            "mcp tool injection: list_tools failed"
+                        );
+                        Vec::new()
+                    }
+                    Err(_) => {
+                        tracing::debug!(
+                            chat_fd = snapshot.fd,
+                            server_id = sid,
+                            timeout_ms,
+                            "mcp tool injection: list_tools timeout"
+                        );
+                        Vec::new()
+                    }
+                };
+
+                let presented = present_openai_mcp_tools(sid, &tools);
+                if presented.is_empty() {
+                    tracing::debug!(
+                        chat_fd = snapshot.fd,
+                        server_id = sid,
+                        tools_count = tools.len(),
+                        "mcp tool injection produced no tools"
+                    );
+                }
+                for tool in presented.into_iter() {
+                    mcp_tool_catalog.insert(
+                        tool.public_name.clone(),
+                        tool.server_id.clone(),
+                        tool.tool_name.clone(),
+                    );
+                    appended.push((0, tool.tool_def_json));
+                }
+            }
+        } else {
+            tracing::debug!(
+                chat_fd = snapshot.fd,
+                builtin_tools = appended.len(),
+                "external mcp disabled for session; builtin tools remain available"
+            );
         }
 
         tracing::debug!(
@@ -1464,11 +1488,27 @@ impl DefaultHostApi {
         namespaced: &str,
         args: &str,
     ) -> Result<String, String> {
+        let target = resolve_mcp_tool_target(catalog, namespaced)?;
+        if let Some(outcome) = self.block_on(self.builtin_mcp_registry.call_tool(
+            self.builtin_tool_context(),
+            &target,
+            args,
+        )) {
+            let mut s = serde_json::to_string(&outcome?).map_err(|e| e.to_string())?;
+            let max_tool_output_bytes = snapshot
+                .params
+                .get(chat_keys::MAX_TOOL_OUTPUT_BYTES)
+                .and_then(|v| v.as_u64())
+                .unwrap_or(64 * 1024);
+            if s.len() > max_tool_output_bytes as usize {
+                s.truncate(max_tool_output_bytes as usize);
+            }
+            return Ok(s);
+        }
+
         let Some(sync) = self.mcp_registry_sync.as_ref() else {
             return Err("mcp registry not available".to_string());
         };
-
-        let target = resolve_mcp_tool_target(catalog, namespaced)?;
         let server_id = target.server_id.clone();
         let reg = sync.cache().snapshot();
         let server = reg
@@ -1626,10 +1666,12 @@ fn extract_openai_assistant_message(v: &serde_json::Value) -> Option<ChatMessage
 mod tests {
     use super::*;
     use crate::proto::sms::McpBudgets;
+    use crate::spearlet::execution::runtime::{ResourcePoolConfig, RuntimeConfig, RuntimeType};
     use crate::spearlet::mcp::budgets::{
         DEFAULT_MCP_LIST_TOOLS_TIMEOUT_MS, MAX_MCP_LIST_TOOLS_TIMEOUT_MS,
     };
     use crate::spearlet::mcp::task_subset::McpTaskPolicy;
+    use crate::spearlet::param_keys::mcp::param as mcp_param_keys;
 
     fn test_server(
         server_id: &str,
@@ -1802,6 +1844,54 @@ mod tests {
 
         assert_eq!(parsed.1.len(), 1);
         assert_eq!(parsed.1[0].function.name, "mcp__fs__read_file");
+    }
+
+    #[test]
+    fn test_builtin_core_tools_remain_visible_when_external_mcp_is_disabled() {
+        let api = DefaultHostApi::new(RuntimeConfig {
+            runtime_type: RuntimeType::Wasm,
+            settings: HashMap::new(),
+            global_environment: HashMap::new(),
+            spearlet_config: None,
+            resource_pool: ResourcePoolConfig::default(),
+        })
+        .with_instance_id("instance-1".to_string());
+        let fd = api.cchat_create();
+        assert!(fd > 0);
+        assert_eq!(
+            api.cchat_ctl_set_param(fd, mcp_param_keys::ENABLED.to_string(), Value::Bool(false),),
+            0
+        );
+
+        let snapshot = api.cchat_snapshot(fd).expect("snapshot");
+        assert!(!snapshot.mcp.enabled);
+
+        let mut mcp_client = ScopedMcpClient::new();
+        let injected = api.cchat_inject_mcp_tools(&snapshot, &mut mcp_client, true);
+        let tool_names = injected
+            .snapshot
+            .tools
+            .iter()
+            .filter_map(|(_, raw)| serde_json::from_str::<Value>(raw).ok())
+            .filter_map(|value| {
+                value
+                    .get("function")
+                    .and_then(|function| function.get("name"))
+                    .or_else(|| value.get("name"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned)
+            })
+            .collect::<Vec<_>>();
+
+        let resolved_mailbox_state = tool_names.iter().find_map(|name| {
+            injected.mcp_tool_catalog.resolve(name).filter(|target| {
+                target.server_id == "core" && target.tool_name == "mailbox.get_state"
+            })
+        });
+        assert!(
+            resolved_mailbox_state.is_some(),
+            "expected builtin mailbox.get_state tool in injected tools, got {tool_names:?}"
+        );
     }
 
     #[test]

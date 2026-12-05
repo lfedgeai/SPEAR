@@ -1,5 +1,6 @@
 //! Task service implementation / 任务服务实现
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -9,6 +10,25 @@ use crate::sms::error::{SmsError, SmsResult};
 use crate::sms::task_semantics::is_routable_task;
 
 const ENDPOINT_MAX_LEN: usize = 64;
+
+/// Query options for task listing / 任务列表查询选项
+#[derive(Debug, Clone, Default)]
+pub struct TaskListQuery {
+    pub status_filter: Option<i32>,
+    pub priority_filter: Option<i32>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+    pub q: Option<String>,
+    pub sort_by: Option<String>,
+    pub sort_desc: bool,
+}
+
+/// Paged task listing result / 分页任务列表结果
+#[derive(Debug, Clone, Default)]
+pub struct TaskListPage {
+    pub tasks: Vec<Task>,
+    pub total_count: usize,
+}
 
 /// Task service for managing distributed tasks / 管理分布式任务的服务
 #[derive(Debug, Clone)]
@@ -157,28 +177,28 @@ impl TaskService {
         self.remove_task(task_id).await
     }
 
-    /// List tasks with filters / 使用过滤器列出任务
-    pub async fn list_tasks_with_filters(
-        &self,
-        status_filter: Option<i32>,
-        priority_filter: Option<i32>,
-        limit: Option<i32>,
-        offset: Option<i32>,
-    ) -> SmsResult<Vec<Task>> {
+    /// List tasks with filters and pagination / 使用过滤、排序与分页列出任务
+    pub async fn list_tasks_with_filters(&self, query: &TaskListQuery) -> SmsResult<TaskListPage> {
         let tasks = self.tasks.read().await;
         let mut filtered_tasks: Vec<Task> = tasks
             .values()
             .filter(|task| {
                 // Filter by status if specified / 如果指定则按状态过滤
-                if let Some(status) = status_filter {
-                    if status >= 0 && task.status != status {
+                if let Some(status) = query.status_filter {
+                    if task.status != status {
                         return false;
                     }
                 }
 
                 // Filter by priority if specified / 如果指定则按优先级过滤
-                if let Some(priority) = priority_filter {
-                    if priority >= 0 && task.priority != priority {
+                if let Some(priority) = query.priority_filter {
+                    if task.priority != priority {
+                        return false;
+                    }
+                }
+
+                if let Some(search_query) = query.q.as_deref() {
+                    if !task_matches_query(task, search_query) {
                         return false;
                     }
                 }
@@ -188,21 +208,27 @@ impl TaskService {
             .cloned()
             .collect();
 
-        // Apply offset and limit / 应用偏移量和限制
-        let offset = offset.unwrap_or(0) as usize;
-        let limit = limit.unwrap_or(100) as usize;
+        sort_tasks(
+            &mut filtered_tasks,
+            query.sort_by.as_deref(),
+            query.sort_desc,
+        );
 
-        if offset < filtered_tasks.len() {
-            filtered_tasks = filtered_tasks
+        let total_count = filtered_tasks.len();
+        let offset = query.offset.unwrap_or(0);
+        let limit = query.limit.unwrap_or(total_count.saturating_sub(offset));
+
+        let tasks = if offset >= total_count {
+            Vec::new()
+        } else {
+            filtered_tasks
                 .into_iter()
                 .skip(offset)
                 .take(limit)
-                .collect();
-        } else {
-            filtered_tasks.clear();
-        }
+                .collect()
+        };
 
-        Ok(filtered_tasks)
+        Ok(TaskListPage { tasks, total_count })
     }
 }
 
@@ -236,6 +262,81 @@ fn normalize_gateway_endpoint(v: &str) -> SmsResult<String> {
     Ok(trimmed.to_ascii_lowercase())
 }
 
+fn normalize_search_query(query: &str) -> Option<String> {
+    let trimmed = query.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_ascii_lowercase())
+}
+
+fn string_matches_query(value: &str, query: &str) -> bool {
+    value.to_ascii_lowercase().contains(query)
+}
+
+fn task_matches_query(task: &Task, query: &str) -> bool {
+    let Some(query) = normalize_search_query(query) else {
+        return true;
+    };
+
+    string_matches_query(&task.task_id, &query)
+        || string_matches_query(&task.name, &query)
+        || string_matches_query(&task.description, &query)
+        || string_matches_query(&task.endpoint, &query)
+        || string_matches_query(&task.version, &query)
+        || task
+            .capabilities
+            .iter()
+            .any(|capability| string_matches_query(capability, &query))
+        || task.metadata.iter().any(|(key, value)| {
+            string_matches_query(key, &query) || string_matches_query(value, &query)
+        })
+}
+
+fn cmp_lowercase(lhs: &str, rhs: &str) -> Ordering {
+    lhs.to_ascii_lowercase()
+        .cmp(&rhs.to_ascii_lowercase())
+        .then_with(|| lhs.cmp(rhs))
+}
+
+fn sort_tasks(tasks: &mut [Task], sort_by: Option<&str>, sort_desc: bool) {
+    let normalized_sort = sort_by
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_ascii_lowercase);
+
+    match normalized_sort.as_deref() {
+        Some("name") => tasks.sort_by(|lhs, rhs| {
+            cmp_lowercase(&lhs.name, &rhs.name).then_with(|| lhs.task_id.cmp(&rhs.task_id))
+        }),
+        Some("endpoint") => tasks.sort_by(|lhs, rhs| {
+            cmp_lowercase(&lhs.endpoint, &rhs.endpoint).then_with(|| lhs.task_id.cmp(&rhs.task_id))
+        }),
+        Some("status") => tasks.sort_by(|lhs, rhs| {
+            lhs.status
+                .cmp(&rhs.status)
+                .then_with(|| lhs.task_id.cmp(&rhs.task_id))
+        }),
+        Some("priority") => tasks.sort_by(|lhs, rhs| {
+            lhs.priority
+                .cmp(&rhs.priority)
+                .then_with(|| lhs.task_id.cmp(&rhs.task_id))
+        }),
+        Some("last_heartbeat") => tasks.sort_by(|lhs, rhs| {
+            lhs.last_heartbeat
+                .cmp(&rhs.last_heartbeat)
+                .then_with(|| lhs.task_id.cmp(&rhs.task_id))
+        }),
+        Some("registered_at") => tasks.sort_by(|lhs, rhs| {
+            lhs.registered_at
+                .cmp(&rhs.registered_at)
+                .then_with(|| lhs.task_id.cmp(&rhs.task_id))
+        }),
+        _ => tasks.sort_by(|lhs, rhs| lhs.task_id.cmp(&rhs.task_id)),
+    }
+
+    if sort_desc {
+        tasks.reverse();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +346,28 @@ mod tests {
         t.task_id = task_id.to_string();
         t.endpoint = endpoint.to_string();
         t
+    }
+
+    fn make_list_task(
+        task_id: &str,
+        name: &str,
+        endpoint: &str,
+        registered_at: i64,
+        status: i32,
+        priority: i32,
+        metadata: &[(&str, &str)],
+    ) -> Task {
+        let mut task = make_task(task_id, endpoint);
+        task.name = name.to_string();
+        task.registered_at = registered_at;
+        task.last_heartbeat = registered_at + 10;
+        task.status = status;
+        task.priority = priority;
+        task.metadata = metadata
+            .iter()
+            .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+            .collect();
+        task
     }
 
     #[tokio::test]
@@ -379,5 +502,60 @@ mod tests {
             .await
             .unwrap()
             .is_some());
+    }
+
+    #[tokio::test]
+    async fn list_tasks_with_filters_applies_search_sort_and_total_count() {
+        let mut svc = TaskService::new();
+        svc.register_task(make_list_task(
+            "task-1",
+            "Alpha",
+            "alpha",
+            10,
+            TaskStatus::Active as i32,
+            1,
+            &[("team", "search")],
+        ))
+        .await
+        .unwrap();
+        svc.register_task(make_list_task(
+            "task-2",
+            "Beta",
+            "beta",
+            30,
+            TaskStatus::Active as i32,
+            3,
+            &[("team", "search")],
+        ))
+        .await
+        .unwrap();
+        svc.register_task(make_list_task(
+            "task-3",
+            "Gamma",
+            "gamma",
+            20,
+            TaskStatus::Inactive as i32,
+            2,
+            &[("team", "other")],
+        ))
+        .await
+        .unwrap();
+
+        let page = svc
+            .list_tasks_with_filters(&TaskListQuery {
+                status_filter: Some(TaskStatus::Active as i32),
+                q: Some("search".to_string()),
+                sort_by: Some("registered_at".to_string()),
+                sort_desc: true,
+                limit: Some(1),
+                offset: Some(0),
+                ..TaskListQuery::default()
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(page.total_count, 2);
+        assert_eq!(page.tasks.len(), 1);
+        assert_eq!(page.tasks[0].task_id, "task-2");
     }
 }

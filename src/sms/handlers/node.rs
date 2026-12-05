@@ -135,7 +135,14 @@ pub async fn list_nodes(
         status_filter
     );
 
-    let grpc_req = ListNodesRequest { status_filter };
+    let grpc_req = ListNodesRequest {
+        status_filter,
+        limit: 0,
+        offset: 0,
+        q: String::new(),
+        sort_by: String::new(),
+        sort_desc: false,
+    };
 
     match client.list_nodes(grpc_req).await {
         Ok(response) => {

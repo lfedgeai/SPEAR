@@ -19,6 +19,8 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { formatObjectSize, formatObjectTs } from '@/features/objects/object-format'
+import { ListPagination } from '@/features/shared/ListPagination'
+import { useCursorPagination } from '@/features/shared/useCursorPagination'
 
 /**
  * Object catalog list page.
@@ -31,19 +33,23 @@ export default function ObjectsPage() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [uploading, setUploading] = useState(false)
   const [query, setQuery] = useState('')
+  const pagination = useCursorPagination(20)
 
   const objectsQuery = useQuery({
-    queryKey: ['objects', query],
+    queryKey: ['objects', query, pagination.pageSize, pagination.pageToken],
     queryFn: () =>
       listObjects({
         prefix: query || undefined,
         source: 'user_uploaded',
-        limit: 200,
+        limit: pagination.pageSize,
+        pageToken: pagination.pageToken,
       }),
     staleTime: 5_000,
   })
 
   const rows = useMemo(() => objectsQuery.data?.items || [], [objectsQuery.data])
+  const totalCount = objectsQuery.data?.totalCount
+  const nextPageToken = objectsQuery.data?.nextPageToken
 
   async function runObjectAction(action: () => Promise<unknown>, successMessage: string) {
     try {
@@ -157,7 +163,10 @@ export default function ObjectsPage() {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
               <Input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  pagination.reset()
+                }}
                 placeholder="Search uploaded object key"
                 className="pl-9"
                 data-testid="objects-search"
@@ -289,6 +298,25 @@ export default function ObjectsPage() {
               </div>
             )}
           </div>
+          <ListPagination
+            page={pagination.page}
+            pageSize={pagination.pageSize}
+            currentCount={rows.length}
+            totalCount={totalCount}
+            hasNextPage={!!nextPageToken}
+            loading={objectsQuery.isLoading}
+            itemLabel="objects"
+            onPageChange={(nextPage) => {
+              if (nextPage < pagination.page) {
+                pagination.goPrev()
+                return
+              }
+              if (nextPage > pagination.page) {
+                pagination.goNext(nextPageToken)
+              }
+            }}
+            onPageSizeChange={pagination.setPageSize}
+          />
         </CardContent>
       </Card>
     </div>

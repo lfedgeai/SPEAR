@@ -9,7 +9,9 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { ExecutionTable } from '@/features/executions/ExecutionTable'
+import { ListPagination } from '@/features/shared/ListPagination'
 import { ReasonConfirmDialog } from '@/features/shared/ReasonConfirmDialog'
+import { useCursorPagination } from '@/features/shared/useCursorPagination'
 
 // History deletion is only valid for terminal archive rows.
 // 只有终态 archive 行才允许执行历史删除。
@@ -25,20 +27,23 @@ export default function ExecutionHistoryPage() {
   const [deleteReason, setDeleteReason] = useState('')
   const [deleteError, setDeleteError] = useState('')
   const [deleteLoading, setDeleteLoading] = useState(false)
+  const pagination = useCursorPagination(20)
 
   const q = useQuery({
-    queryKey: ['execution-history', params.toString()],
+    queryKey: ['execution-history', params.toString(), pagination.pageSize, pagination.pageToken],
     queryFn: () =>
       listExecutionHistory({
         task_id: params.get('task_id') || undefined,
         status: params.get('status') || undefined,
-        limit: 100,
+        limit: pagination.pageSize,
+        page_token: pagination.pageToken,
       }),
   })
 
   // Keep the applied filters in the URL so the archive view is linkable and
   // back/forward navigation preserves the current search.
   const rows = useMemo(() => q.data?.executions || [], [q.data])
+  const nextPageToken = q.data?.next_page_token
 
   return (
     <div className="space-y-4">
@@ -76,6 +81,7 @@ export default function ExecutionHistoryPage() {
                   const next = new URLSearchParams()
                   if (taskFilter.trim()) next.set('task_id', taskFilter.trim())
                   if (statusFilter.trim()) next.set('status', statusFilter.trim())
+                  pagination.reset()
                   setParams(next)
                 }}
               >
@@ -86,6 +92,7 @@ export default function ExecutionHistoryPage() {
                 onClick={() => {
                   setTaskFilter('')
                   setStatusFilter('')
+                  pagination.reset()
                   setParams(new URLSearchParams())
                 }}
               >
@@ -114,34 +121,54 @@ export default function ExecutionHistoryPage() {
               No archived executions matched the current filters.
             </div>
           ) : (
-            <ExecutionTable
-              rows={rows}
-              columns={[
-                'execution',
-                'task',
-                'status',
-                'function',
-                'instance',
-                'node',
-                'started',
-                'completed',
-              ]}
-              renderRowActions={(row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={!canDeleteHistory(row.status)}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setDeleteError('')
-                    setDeleteReason('')
-                    setDeleteTarget(row)
-                  }}
-                >
-                  Delete
-                </Button>
-              )}
-            />
+            <>
+              <ExecutionTable
+                rows={rows}
+                columns={[
+                  'execution',
+                  'task',
+                  'status',
+                  'function',
+                  'instance',
+                  'node',
+                  'started',
+                  'completed',
+                ]}
+                renderRowActions={(row) => (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={!canDeleteHistory(row.status)}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setDeleteError('')
+                      setDeleteReason('')
+                      setDeleteTarget(row)
+                    }}
+                  >
+                    Delete
+                  </Button>
+                )}
+              />
+              <ListPagination
+                page={pagination.page}
+                pageSize={pagination.pageSize}
+                currentCount={rows.length}
+                hasNextPage={!!nextPageToken}
+                loading={q.isLoading}
+                itemLabel="executions"
+                onPageChange={(nextPage) => {
+                  if (nextPage < pagination.page) {
+                    pagination.goPrev()
+                    return
+                  }
+                  if (nextPage > pagination.page) {
+                    pagination.goNext(nextPageToken)
+                  }
+                }}
+                onPageSizeChange={pagination.setPageSize}
+              />
+            </>
           )}
         </CardContent>
       </Card>

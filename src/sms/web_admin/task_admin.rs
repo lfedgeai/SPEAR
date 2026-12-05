@@ -114,78 +114,32 @@ pub(crate) async fn list_tasks(
 ) -> Json<AdminTaskListResponse> {
     use crate::proto::sms::ListTasksRequest;
 
+    let (sort_by, sort_desc) = q.normalized_sort();
     let mut client = state.task_client.clone();
     let resp = client
         .list_tasks(ListTasksRequest {
             status_filter: -1,
             priority_filter: -1,
-            limit: 0,
-            offset: 0,
+            limit: q.limit.map(|value| value as i32).unwrap_or(0),
+            offset: q.offset.map(|value| value as i32).unwrap_or(0),
+            q: q.q.unwrap_or_default(),
+            sort_by: sort_by.unwrap_or_default(),
+            sort_desc,
         })
         .await
         .unwrap()
         .into_inner();
-    let total = resp.total_count as usize;
-    let tasks = resp.tasks;
-    let mut list = Vec::with_capacity(tasks.len());
-    for task in tasks {
+    let mut list = Vec::with_capacity(resp.tasks.len());
+    for task in resp.tasks {
         let counts = task_replica_counts(&state, &task.task_id)
             .await
             .unwrap_or((0, 0));
         list.push(task_to_admin_summary_response(task, counts.0, counts.1));
     }
 
-    if let Some(qs) = q.q.as_ref().map(|s| s.to_lowercase()) {
-        list.retain(|item| {
-            let meta_hit = item
-                .metadata
-                .iter()
-                .any(|(k, v)| k.to_lowercase().contains(&qs) || v.to_lowercase().contains(&qs));
-            item.task_id.to_lowercase().contains(&qs)
-                || item.name.to_lowercase().contains(&qs)
-                || item.endpoint.to_lowercase().contains(&qs)
-                || meta_hit
-        });
-    }
-
-    let (field, asc) = if let Some(sort) = &q.sort {
-        let mut parts = sort.split(':');
-        let field = parts.next().unwrap_or("").to_string();
-        let order = parts.next().unwrap_or("asc");
-        let asc = order != "desc";
-        (field, asc)
-    } else if let Some(field) = &q.sort_by {
-        let asc = q.order.as_deref().unwrap_or("asc") != "desc";
-        (field.clone(), asc)
-    } else {
-        (String::new(), true)
-    };
-    if !field.is_empty() {
-        match field.as_str() {
-            "last_heartbeat" => list.sort_by_key(|item| item.last_heartbeat),
-            "registered_at" => list.sort_by_key(|item| item.registered_at),
-            _ => {}
-        }
-        if !asc {
-            list.reverse();
-        }
-    }
-
-    if let Some(offset) = q.offset {
-        if offset < list.len() {
-            list = list.split_off(offset);
-        } else {
-            list.clear();
-        }
-    }
-    if let Some(limit) = q.limit {
-        if limit < list.len() {
-            list.truncate(limit);
-        }
-    }
     Json(AdminTaskListResponse {
         tasks: list,
-        total_count: total,
+        total_count: resp.total_count as usize,
     })
 }
 

@@ -11,6 +11,8 @@ use crate::sms::config::SmsConfig;
 use crate::sms::execution_artifacts::ExecutionArtifactIndex;
 use crate::sms::global_settings::GlobalSettingsState;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
+use crate::sms::mailbox::repository_kv::KvMailboxRepository;
+use crate::sms::mailbox::service::MailboxServiceImpl;
 use crate::sms::registry::repository_kv::KvMcpRegistryRepository;
 use crate::sms::running_execution_reconciler::reconcile_stale_running_executions;
 use crate::sms::service::SmsServiceImpl;
@@ -28,6 +30,7 @@ pub(crate) struct SmsRuntimeStores {
     pub(crate) admin_credentials: Arc<AdminCredentialsState>,
     pub(crate) ai_backend_repository: Arc<KvAiBackendRepository>,
     pub(crate) mcp_registry_repository: Arc<KvMcpRegistryRepository>,
+    pub(crate) mailbox_repository: Arc<KvMailboxRepository>,
     pub(crate) global_settings: Arc<GlobalSettingsState>,
 }
 
@@ -106,6 +109,7 @@ pub(crate) async fn build_runtime_stores(config: Arc<SmsConfig>) -> SmsRuntimeSt
     let execution_artifact_index = Arc::new(ExecutionArtifactIndex::new(admin_kv.clone()));
     let ai_backend_repository = Arc::new(KvAiBackendRepository::new(admin_kv.clone()));
     let mcp_registry_repository = Arc::new(KvMcpRegistryRepository::new(admin_kv.clone()));
+    let mailbox_repository = Arc::new(KvMailboxRepository::new(admin_kv.clone()));
     let global_settings = Arc::new(GlobalSettingsState::new(admin_kv));
 
     SmsRuntimeStores {
@@ -115,6 +119,7 @@ pub(crate) async fn build_runtime_stores(config: Arc<SmsConfig>) -> SmsRuntimeSt
         admin_credentials,
         ai_backend_repository,
         mcp_registry_repository,
+        mailbox_repository,
         global_settings,
     }
 }
@@ -123,6 +128,7 @@ pub(crate) fn start_cleanup_loop(
     node_service: Arc<RwLock<NodeService>>,
     resource_service: Arc<ResourceService>,
     task_service: Arc<RwLock<TaskServiceImpl>>,
+    mailbox_service: Arc<MailboxServiceImpl>,
     config: Arc<SmsConfig>,
     instance_execution_index: Arc<InstanceExecutionIndex>,
     unified_events: Arc<UnifiedEventBus>,
@@ -159,6 +165,12 @@ pub(crate) fn start_cleanup_loop(
             let _ = resource_service
                 .cleanup_stale_resources(config.heartbeat_timeout)
                 .await;
+            if let Err(error) = mailbox_service
+                .collect_garbage(chrono::Utc::now().timestamp_millis().max(0) as u64)
+                .await
+            {
+                warn!(error = %error, "failed to collect orphaned mailbox records");
+            }
             match reconcile_stale_running_executions(
                 &instance_execution_index,
                 &task_service,

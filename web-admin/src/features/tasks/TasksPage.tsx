@@ -13,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import ObjectPickerModal from '@/features/objects/ObjectPickerModal'
+import { ListPagination } from '@/features/shared/ListPagination'
 import { TaskStatusBadge } from '@/features/shared/status-badges'
 import TaskTemplatePickerDialog from '@/features/tasks/TaskTemplatePickerDialog'
 import {
@@ -100,7 +101,7 @@ function CreateTaskDialog(props: {
 }) {
   const mcpServersQuery = useQuery({
     queryKey: ['mcp-servers-for-task'],
-    queryFn: listMcpServers,
+    queryFn: () => listMcpServers(),
     staleTime: 10_000,
   })
 
@@ -675,20 +676,33 @@ function CreateTaskDialog(props: {
 export default function TasksPage() {
   const navigate = useNavigate()
   const [q, setQ] = useState('')
+  const [pageSize, setPageSize] = useState(20)
+  const [page, setPage] = useState(1)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [selectedTemplateId, setSelectedTemplateId] = useState<TaskTemplateId>('wasm')
   const [deletingTask, setDeletingTask] = useState<TaskSummary | null>(null)
 
   const tasksQuery = useQuery({
-    queryKey: ['tasks', q],
-    queryFn: () => listTasks({ q, sort_by: 'registered_at', order: 'desc', limit: 200 }),
+    queryKey: ['tasks', q, pageSize, page],
+    queryFn: () =>
+      listTasks({
+        q,
+        sort_by: 'registered_at',
+        order: 'desc',
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+      }),
     refetchInterval: 15_000,
   })
 
   const rows = tasksQuery.data?.tasks || []
   const total = tasksQuery.data?.total_count ?? 0
-  const title = useMemo(() => `Tasks (${rows.length}/${total})`, [rows.length, total])
+  const currentPage = Math.max(1, Math.min(page, Math.ceil(Math.max(total, 1) / pageSize)))
+  const title = useMemo(
+    () => `Tasks (${rows.length}/${total})`,
+    [rows.length, total],
+  )
 
   return (
     <div className="space-y-4">
@@ -720,7 +734,10 @@ export default function TasksPage() {
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
               <Input
                 value={q}
-                onChange={(e) => setQ(e.target.value)}
+                onChange={(e) => {
+                  setQ(e.target.value)
+                  setPage(1)
+                }}
                 placeholder="Search task/name/endpoint"
                 className="pl-9"
               />
@@ -819,6 +836,19 @@ export default function TasksPage() {
               </div>
             )}
           </div>
+          <ListPagination
+            page={currentPage}
+            pageSize={pageSize}
+            currentCount={rows.length}
+            totalCount={total}
+            loading={tasksQuery.isLoading}
+            itemLabel="tasks"
+            onPageChange={setPage}
+            onPageSizeChange={(nextPageSize) => {
+              setPageSize(nextPageSize)
+              setPage(1)
+            }}
+          />
         </CardContent>
       </Card>
 

@@ -270,8 +270,27 @@ async fn test_admin_list_nodes_filter_and_sort() {
         .await;
     resp2.assert_status_ok();
     let list2: serde_json::Value = resp2.json();
+    assert_eq!(list2["total_count"].as_u64().unwrap(), 1);
     assert_eq!(list2["nodes"].as_array().unwrap().len(), 1);
     assert_eq!(list2["nodes"][0]["uuid"], "n1");
+
+    // Filtered pagination should keep the filtered total_count while slicing the page.
+    // 过滤后的分页需要保留过滤后的 total_count，同时只返回当前页数据。
+    let resp3 = server
+        .get("/admin/api/nodes")
+        .add_query_params(serde_json::json!({
+            "q":"10.0.0.",
+            "sort_by":"registered_at",
+            "order":"desc",
+            "limit":1,
+            "offset":1
+        }))
+        .await;
+    resp3.assert_status_ok();
+    let list3: serde_json::Value = resp3.json();
+    assert_eq!(list3["total_count"].as_u64().unwrap(), 2);
+    assert_eq!(list3["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(list3["nodes"][0]["uuid"], "n1");
 }
 
 #[tokio::test]

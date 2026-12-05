@@ -11,6 +11,7 @@ use crate::sms::config::SmsConfig;
 use crate::sms::execution_artifacts::ExecutionArtifactIndex;
 use crate::sms::global_settings::GlobalSettingsState;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
+use crate::sms::mailbox::service::MailboxServiceImpl;
 use crate::sms::orphan_instance_cleanup::{
     cleanup_orphan_instances, task_exists, tombstone_orphan_instance,
 };
@@ -26,7 +27,8 @@ use crate::sms::runtime::{
     build_runtime_stores, start_assignment_reconcile_loop, start_cleanup_loop,
 };
 use crate::sms::services::{
-    node_service::NodeService, resource_service::ResourceService,
+    node_service::{NodeListQuery, NodeService},
+    resource_service::ResourceService,
     task_assignment_service::TaskAssignmentService as TaskAssignmentServiceImpl,
     task_service::TaskService as TaskServiceImpl,
 };
@@ -49,6 +51,7 @@ use crate::proto::sms::{
     execution_registry_service_server::ExecutionRegistryService as ExecutionRegistryServiceTrait,
     global_settings_service_server::GlobalSettingsService as GlobalSettingsServiceTrait,
     instance_registry_service_server::InstanceRegistryService as InstanceRegistryServiceTrait,
+    mailbox_service_server::MailboxService as MailboxServiceTrait,
     mcp_registry_service_server::McpRegistryService as McpRegistryServiceTrait,
     node_service_server::NodeService as NodeServiceTrait,
     placement_service_server::PlacementService as PlacementServiceTrait,
@@ -82,6 +85,10 @@ use crate::proto::sms::{
     GetGlobalExecutionArchiveSettingsResponse,
     GetInstanceRequest,
     GetInstanceResponse,
+    GetMailboxMessageRequest,
+    GetMailboxMessageResponse,
+    GetMailboxStateRequest,
+    GetMailboxStateResponse,
     GetNodeBackendsRequest,
     GetNodeBackendsResponse,
     GetNodeRequest,
@@ -103,6 +110,8 @@ use crate::proto::sms::{
     ListExecutionsResponse,
     ListInstanceExecutionsRequest,
     ListInstanceExecutionsResponse,
+    ListMailboxMessagesRequest,
+    ListMailboxMessagesResponse,
     ListMcpServersRequest,
     ListMcpServersResponse,
     ListNodeBackendSnapshotsRequest,
@@ -113,6 +122,8 @@ use crate::proto::sms::{
     ListNodesResponse,
     ListTaskInstancesRequest,
     ListTaskInstancesResponse,
+    MarkMailboxMessageReadRequest,
+    MarkMailboxMessageReadResponse,
     McpServerRecord,
     McpTransport,
     NodeBackendSnapshot,
@@ -129,6 +140,8 @@ use crate::proto::sms::{
     ReportInvocationOutcomeResponse,
     ReportNodeBackendsRequest,
     ReportNodeBackendsResponse,
+    SendMailboxMessageRequest,
+    SendMailboxMessageResponse,
     SubscribeEventsRequest,
     UpdateGlobalExecutionArchiveSettingsRequest,
     UpdateGlobalExecutionArchiveSettingsResponse,
@@ -177,6 +190,7 @@ pub struct SmsServiceImpl {
     backend_registry: Arc<BackendRegistryState>,
     admin_credentials: Arc<AdminCredentialsState>,
     pub(crate) ai_backend_repository: Arc<KvAiBackendRepository>,
+    pub(crate) mailbox_service: Arc<MailboxServiceImpl>,
     global_settings: Arc<GlobalSettingsState>,
     router_filter_engine: Arc<RouterFilterEngine>,
 }
@@ -374,7 +388,13 @@ impl SmsServiceImpl {
         let admin_credentials = runtime.admin_credentials.clone();
         let ai_backend_repository = runtime.ai_backend_repository.clone();
         let mcp_registry_repository = runtime.mcp_registry_repository.clone();
+        let mailbox_repository = runtime.mailbox_repository.clone();
         let global_settings = runtime.global_settings.clone();
+        let mailbox_service = Arc::new(MailboxServiceImpl::new(
+            mailbox_repository,
+            task_service.clone(),
+            instance_execution_index.clone(),
+        ));
         let blob_store = build_blob_store(&config)
             .await
             .expect("Failed to build SMS blob store");
@@ -390,6 +410,7 @@ impl SmsServiceImpl {
             node_service.clone(),
             resource_service.clone(),
             task_service.clone(),
+            mailbox_service.clone(),
             config.clone(),
             instance_execution_index.clone(),
             unified_events.clone(),
@@ -414,6 +435,7 @@ impl SmsServiceImpl {
             backend_registry: Arc::new(BackendRegistryState::new()),
             admin_credentials,
             ai_backend_repository,
+            mailbox_service,
             global_settings,
             router_filter_engine: Arc::new(RouterFilterEngine::Builtin(
                 BuiltinRouterFilterEngine::default(),
@@ -609,6 +631,58 @@ impl McpRegistryServiceTrait for SmsServiceImpl {
         let revision =
             delete_mcp_record(&self.mcp_registry, request.into_inner().server_id).await?;
         Ok(Response::new(DeleteMcpServerResponse { revision }))
+    }
+}
+
+#[tonic::async_trait]
+impl MailboxServiceTrait for SmsServiceImpl {
+    async fn get_mailbox_state(
+        &self,
+        request: Request<GetMailboxStateRequest>,
+    ) -> Result<Response<GetMailboxStateResponse>, Status> {
+        let response = self.mailbox_service.get_state(request.into_inner()).await?;
+        Ok(Response::new(response))
+    }
+
+    async fn list_mailbox_messages(
+        &self,
+        request: Request<ListMailboxMessagesRequest>,
+    ) -> Result<Response<ListMailboxMessagesResponse>, Status> {
+        let response = self
+            .mailbox_service
+            .list_messages(request.into_inner())
+            .await?;
+        Ok(Response::new(response))
+    }
+
+    async fn get_mailbox_message(
+        &self,
+        request: Request<GetMailboxMessageRequest>,
+    ) -> Result<Response<GetMailboxMessageResponse>, Status> {
+        let response = self
+            .mailbox_service
+            .get_message(request.into_inner())
+            .await?;
+        Ok(Response::new(response))
+    }
+
+    async fn mark_mailbox_message_read(
+        &self,
+        request: Request<MarkMailboxMessageReadRequest>,
+    ) -> Result<Response<MarkMailboxMessageReadResponse>, Status> {
+        let response = self.mailbox_service.mark_read(request.into_inner()).await?;
+        Ok(Response::new(response))
+    }
+
+    async fn send_mailbox_message(
+        &self,
+        request: Request<SendMailboxMessageRequest>,
+    ) -> Result<Response<SendMailboxMessageResponse>, Status> {
+        let response = self
+            .mailbox_service
+            .send_message(request.into_inner())
+            .await?;
+        Ok(Response::new(response))
     }
 }
 
@@ -987,14 +1061,39 @@ impl NodeServiceTrait for SmsServiceImpl {
         &self,
         request: Request<ListNodesRequest>,
     ) -> Result<Response<ListNodesResponse>, Status> {
-        let _req = request.into_inner();
+        let req = request.into_inner();
         let node_service = self.node_service.read().await;
+        let status_filter = (!req.status_filter.trim().is_empty()).then_some(req.status_filter);
+        let q = (!req.q.trim().is_empty()).then_some(req.q);
+        let sort_by = (!req.sort_by.trim().is_empty()).then_some(req.sort_by);
+        let limit = if req.limit <= 0 {
+            None
+        } else {
+            Some(req.limit as usize)
+        };
+        let offset = if req.offset < 0 {
+            None
+        } else {
+            Some(req.offset as usize)
+        };
 
-        let nodes = node_service.list_nodes().await;
+        let nodes = node_service
+            .list_nodes_with_query(&NodeListQuery {
+                status_filter,
+                limit,
+                offset,
+                q,
+                sort_by,
+                sort_desc: req.sort_desc,
+            })
+            .await;
 
         match nodes {
-            Ok(node_list) => {
-                let response = ListNodesResponse { nodes: node_list };
+            Ok(page) => {
+                let response = ListNodesResponse {
+                    nodes: page.nodes,
+                    total_count: page.total_count as i32,
+                };
                 Ok(Response::new(response))
             }
             Err(e) => Err(Status::internal(format!("List nodes failed: {}", e))),
@@ -1191,9 +1290,10 @@ impl EventsServiceTrait for SmsServiceImpl {
             }
             crate::proto::sms::subscribe_events_selector::Selector::NodeUuid(node_uuid) => {
                 if node_uuid.is_empty() {
-                    return Err(Status::invalid_argument("node_uuid is required"));
-                }
-                format!("node.{}", node_uuid)
+                    Err(Status::invalid_argument("node_uuid is required"))
+                } else {
+                    Ok(format!("node.{}", node_uuid))
+                }?
             }
             crate::proto::sms::subscribe_events_selector::Selector::ResourceType(rt) => {
                 let s = match crate::proto::sms::ResourceType::try_from(rt) {
@@ -1336,6 +1436,17 @@ impl InstanceRegistryServiceTrait for SmsServiceImpl {
                     error = %e,
                     instance_id = %inst.instance_id,
                     "Publish unified instance delete event failed"
+                );
+            }
+            if let Err(error) = self
+                .mailbox_service
+                .mark_mailbox_orphaned(&format!("agent/{}", inst.instance_id))
+                .await
+            {
+                warn!(
+                    error = %error,
+                    instance_id = %inst.instance_id,
+                    "failed to mark agent mailbox orphaned after instance delete"
                 );
             }
         }

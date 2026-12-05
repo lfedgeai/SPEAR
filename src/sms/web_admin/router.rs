@@ -190,7 +190,7 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             "/admin/api/credentials",
             get({
                 let state = state.clone();
-                move || super::list_credentials_admin(state.clone())
+                move |query| super::list_credentials_admin(state.clone(), query)
             }),
         )
         .route(
@@ -213,7 +213,7 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             "/admin/api/ai/credentials",
             get({
                 let state = state.clone();
-                move || super::list_credentials_admin(state.clone())
+                move |query| super::list_credentials_admin(state.clone(), query)
             }),
         )
         .route(
@@ -236,7 +236,7 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             "/admin/api/mcp/servers",
             get({
                 let state = state.clone();
-                move || super::list_mcp_servers(state.clone())
+                move |query| super::list_mcp_servers(state.clone(), query)
             }),
         )
         .route(

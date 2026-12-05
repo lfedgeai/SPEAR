@@ -17,7 +17,7 @@ export default function CredentialRefPicker(props: {
 }) {
   const query = useQuery({
     queryKey: ['ai-credentials'],
-    queryFn: listCredentials,
+    queryFn: () => listCredentials(),
     staleTime: 30_000,
   })
 

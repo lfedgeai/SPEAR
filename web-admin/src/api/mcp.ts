@@ -49,10 +49,17 @@ export type ListMcpServersResponse = {
   success: boolean
   /** Registry revision (optional) / 注册表版本（可选） */
   revision?: number
+  total_count?: number
   /** Servers list (optional) / server 列表（可选） */
   servers?: McpServerWire[]
   /** Human readable message (optional) / 人类可读信息（可选） */
   message?: string
+}
+
+export type ListMcpServersParams = {
+  q?: string
+  limit?: number
+  offset?: number
 }
 
 export type GetMcpServerResponse = {
@@ -79,8 +86,12 @@ function normalizeServer(server: McpServerWire): McpServer {
  * List MCP servers.
  * 列出 MCP servers。
  */
-export async function listMcpServers() {
-  const response = await fetchJson<ListMcpServersResponse>('/admin/api/mcp/servers')
+export async function listMcpServers(params: ListMcpServersParams = {}) {
+  const url = new URL('/admin/api/mcp/servers', window.location.origin)
+  if (params.q) url.searchParams.set('q', params.q)
+  if (typeof params.limit === 'number') url.searchParams.set('limit', String(params.limit))
+  if (typeof params.offset === 'number') url.searchParams.set('offset', String(params.offset))
+  const response = await fetchJson<ListMcpServersResponse>(url.pathname + url.search)
   return {
     ...response,
     servers: response.servers?.map(normalizeServer),

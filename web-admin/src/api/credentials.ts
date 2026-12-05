@@ -15,7 +15,17 @@ export type ListCredentialsResponse = {
   success: boolean
   message?: string
   revision?: number
+  total_count?: number
+  enabled_count?: number
+  disabled_count?: number
   credentials?: CredentialInfo[]
+}
+
+export type ListCredentialsParams = {
+  q?: string
+  status?: 'all' | 'enabled' | 'disabled'
+  limit?: number
+  offset?: number
 }
 
 export type UpsertCredentialBody = {
@@ -44,8 +54,15 @@ const JSON_REQUEST_HEADERS = {
 
 const CREDENTIALS_API_BASE = '/admin/api/credentials'
 
-export function listCredentials() {
-  return fetchJson<ListCredentialsResponse>(CREDENTIALS_API_BASE)
+export function listCredentials(params: ListCredentialsParams = {}) {
+  const url = new URL(CREDENTIALS_API_BASE, window.location.origin)
+  if (params.q) url.searchParams.set('q', params.q)
+  if (params.status && params.status !== 'all') {
+    url.searchParams.set('status', params.status)
+  }
+  if (typeof params.limit === 'number') url.searchParams.set('limit', String(params.limit))
+  if (typeof params.offset === 'number') url.searchParams.set('offset', String(params.offset))
+  return fetchJson<ListCredentialsResponse>(url.pathname + url.search)
 }
 
 export function upsertCredential(body: UpsertCredentialBody) {

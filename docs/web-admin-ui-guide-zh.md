@@ -18,6 +18,8 @@
 ## 节点（Nodes）
 
 - 列表支持搜索、按时间排序、分页与详情弹窗
+- 搜索结果与完整列表共用同一套分页，名称或 metadata 命中过多时也可以继续翻页
+- 节点列表的过滤、排序与分页已经下沉到 SMS `NodeService` gRPC 查询层，admin handler 只负责组装管理端视图，避免前端或 BFF 先全量拉取再本地切片。
 - SSE：后端 `GET /admin/api/nodes/stream`，用于实时刷新统计与列表
 - 工具栏：包含搜索框、排序选择、Admin Token 输入框与 `Apply Token` 按钮
 
@@ -26,6 +28,7 @@
 - 选择文件：点击 `Choose files` 打开系统文件选择器（隐藏原生 `<input type="file">`，前端使用按钮触发）
 - 上传：点击 `Upload` 将本地文件上传为对象；当前兼容模式下对象 key 由后端适配层生成
 - 列表现在默认聚焦用户上传对象；execution capture artifacts 保留在 execution/captures 视图，不再回流到任务对象选择器
+- 对象主列表现在复用对象 API 的 cursor 分页能力；搜索命中过多时也支持前后翻页
 - 列表操作：
   - `Details`：进入对象详情页查看 metadata
   - `Download`：直接下载对象内容
@@ -37,6 +40,8 @@
 
 ## 任务创建（Tasks → Create Task）
 
+- `Tasks` 主列表现在支持翻页，搜索后的结果集也会继续分页而不是只展示前若干条。
+- `Tasks` 列表的搜索、排序与分页现在由 SMS `TaskService` gRPC 接口直接处理，Web Admin 只补充副本统计等管理视图字段，避免重复实现查询逻辑。
 - 创建流程现在先进入 task template picker。
 - 当前提供的模板包括：
   - `Binary`
@@ -106,6 +111,7 @@
   - stdio 行显示 command
   - 远端 HTTP 行显示 MCP endpoint URL
 - 详情页会根据 transport 自动切换 `Stdio` 或 `HTTP` 摘要卡片。
+- 列表页支持服务端搜索与分页；过滤结果过多时仍可继续翻页浏览，而不是先全量拉取后本地切片。
 
 ## AI Models
 
@@ -240,9 +246,14 @@
 
 ## Credentials
 
+- `Credentials` 顶层列表支持服务端过滤与分页浏览；名字/类型/描述命中过多时会继续按页请求，而不是一次性拉全量。
 - 入口：顶层 `Credentials`
 - 用于创建、轮换、禁用和删除可被 AI Backends 与 MCP servers 复用的 secret 引用
 - Credentials 现作为共享控制面资源管理，不再挂在 AI Models 目录下，也不再隐藏在 AI Backends 子菜单中
+
+## Execution History
+
+- `Execution History` 现在支持基于当前 filter 的 cursor 翻页，筛选后的结果集也可以持续前后翻页查看。
 
 ## 常见问题
 

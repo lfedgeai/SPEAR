@@ -94,6 +94,63 @@ describe('TasksPage', () => {
     await screen.findByText('3 x spread')
   })
 
+  it('passes pagination parameters when browsing task pages', async () => {
+    mockListTasks.mockResolvedValueOnce({
+      tasks: Array.from({ length: 20 }, (_, index) => ({
+        task_id: `t-${index + 1}`,
+        name: `demo-task-${index + 1}`,
+        endpoint: `demo-${index + 1}`,
+        status: 'registered',
+        priority: 'normal',
+        desired_replicas: 1,
+        active_instances: 1,
+        ready_instances: 1,
+        reconciling: false,
+        underprovisioned: false,
+        scheduling_strategy: 'spread',
+        registered_at: 1_700_000_000,
+        version: 'v1',
+        last_heartbeat: 1_700_000_000,
+      })),
+      total_count: 25,
+    })
+    mockListTasks.mockResolvedValueOnce({
+      tasks: Array.from({ length: 5 }, (_, index) => ({
+        task_id: `t-${index + 21}`,
+        name: `demo-task-${index + 21}`,
+        endpoint: `demo-${index + 21}`,
+        status: 'registered',
+        priority: 'normal',
+        desired_replicas: 1,
+        active_instances: 1,
+        ready_instances: 1,
+        reconciling: false,
+        underprovisioned: false,
+        scheduling_strategy: 'spread',
+        registered_at: 1_700_000_000,
+        version: 'v1',
+        last_heartbeat: 1_700_000_000,
+      })),
+      total_count: 25,
+    })
+
+    renderPage()
+
+    await screen.findByText('demo-task-1')
+    expect(mockListTasks).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ limit: 20, offset: 0 }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+
+    await screen.findByText('demo-task-21')
+    expect(mockListTasks).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ limit: 20, offset: 20 }),
+    )
+  })
+
   it('submits object executable references as structured payloads', async () => {
     renderPage()
 

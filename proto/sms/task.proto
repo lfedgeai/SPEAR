@@ -152,6 +152,9 @@ message ListTasksRequest {
   TaskPriority priority_filter = 3;      // Filter by priority (optional) / 按优先级过滤（可选）
   int32 limit = 4;                       // Maximum number of tasks to return / 返回的最大任务数
   int32 offset = 5;                      // Offset for pagination / 分页偏移量
+  string q = 6;                          // Search query across task fields / 跨任务字段的搜索关键字
+  string sort_by = 7;                    // Sort field / 排序字段
+  bool sort_desc = 8;                    // Descending order / 是否降序
 }
 
 // List tasks response / 列出任务响应

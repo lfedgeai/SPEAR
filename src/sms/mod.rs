@@ -56,6 +56,7 @@ pub mod grpc_server;
 pub mod handlers;
 pub mod http_gateway;
 pub mod instance_execution_index;
+pub mod mailbox;
 pub(crate) mod node_api;
 pub(crate) mod orphan_instance_cleanup;
 pub mod placement;

@@ -176,6 +176,11 @@ async fn test_grpc_node_lifecycle() {
     // 6. List nodes / 列出节点
     let list_req = ListNodesRequest {
         status_filter: String::new(),
+        limit: 0,
+        offset: 0,
+        q: String::new(),
+        sort_by: String::new(),
+        sort_desc: false,
     };
 
     let list_resp = client.list_nodes(list_req).await.unwrap();
@@ -373,6 +378,11 @@ async fn test_grpc_concurrent_operations() {
     let mut client = test_utils::create_test_grpc_client(addr).await;
     let list_req = ListNodesRequest {
         status_filter: String::new(),
+        limit: 0,
+        offset: 0,
+        q: String::new(),
+        sort_by: String::new(),
+        sort_desc: false,
     };
 
     let list_resp = client.list_nodes(list_req).await.unwrap();
@@ -419,6 +429,11 @@ async fn test_node_registry_integration() {
     // Verify all nodes are registered / 验证所有节点都已注册
     let list_req = ListNodesRequest {
         status_filter: String::new(),
+        limit: 0,
+        offset: 0,
+        q: String::new(),
+        sort_by: String::new(),
+        sort_desc: false,
     };
     let list_resp = client.list_nodes(list_req).await.unwrap();
     let all_nodes = list_resp.into_inner().nodes;

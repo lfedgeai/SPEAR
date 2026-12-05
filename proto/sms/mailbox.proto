@@ -1,0 +1,115 @@
+syntax = "proto3";
+
+package sms;
+
+// Mailbox aggregate state / 邮箱聚合状态
+message MailboxState {
+  string mailbox_id = 1;    // Stable mailbox id / 稳定邮箱 ID
+  uint64 latest_seq = 2;    // Latest message sequence / 最新消息序号
+  uint64 unread_count = 3;  // Unread message count / 未读消息数量
+  uint64 updated_at_ms = 4; // Last update timestamp / 最后更新时间
+}
+
+// Mailbox message / 邮件消息
+message MailMessage {
+  string message_id = 1;              // Unique message id / 唯一消息 ID
+  string mailbox_id = 2;              // Owning mailbox id / 所属邮箱 ID
+  uint64 seq = 3;                     // Mailbox-local sequence / 邮箱内序号
+  string subject = 4;                 // Subject / 主题
+  string body = 5;                    // Body / 正文
+  string sender_id = 6;               // Sender identity / 发送方标识
+  optional string sender_label = 7;   // Sender label / 发送方标签
+  uint64 created_at_ms = 8;           // Creation timestamp / 创建时间
+  optional uint64 read_at_ms = 9;     // Read timestamp / 已读时间
+  map<string, string> metadata = 10;  // Extensible metadata / 可扩展元数据
+}
+
+// Get mailbox state request / 获取邮箱状态请求
+message GetMailboxStateRequest {
+  string mailbox_id = 1;        // Target mailbox / 目标邮箱
+  optional uint64 since_seq = 2; // Optional new-mail cursor / 可选新邮件游标
+}
+
+// Get mailbox state response / 获取邮箱状态响应
+message GetMailboxStateResponse {
+  MailboxState state = 1; // Aggregate mailbox state / 聚合邮箱状态
+  bool has_unread = 2;    // Whether unread mail exists / 是否存在未读邮件
+  bool has_new = 3;       // Whether new mail exists / 是否存在新邮件
+}
+
+// List mailbox messages request / 列出邮箱消息请求
+message ListMailboxMessagesRequest {
+  string mailbox_id = 1;   // Target mailbox / 目标邮箱
+  bool unread_only = 2;    // Only unread messages / 仅未读消息
+  optional uint64 cursor = 3; // Pagination cursor / 分页游标
+  uint32 limit = 4;        // Page size / 分页大小
+}
+
+// Message summary / 消息摘要
+message MailMessageSummary {
+  string message_id = 1;             // Unique message id / 唯一消息 ID
+  uint64 seq = 2;                    // Mailbox-local sequence / 邮箱内序号
+  string subject = 3;                // Subject / 主题
+  string sender_id = 4;              // Sender identity / 发送方标识
+  optional string sender_label = 5;  // Sender label / 发送方标签
+  uint64 created_at_ms = 6;          // Creation timestamp / 创建时间
+  optional uint64 read_at_ms = 7;    // Read timestamp / 已读时间
+  map<string, string> metadata = 8;  // Extensible metadata / 可扩展元数据
+}
+
+// List mailbox messages response / 列出邮箱消息响应
+message ListMailboxMessagesResponse {
+  string mailbox_id = 1; // Target mailbox / 目标邮箱
+  repeated MailMessageSummary messages = 2; // Message summaries / 消息摘要列表
+  optional uint64 next_cursor = 3; // Next page cursor / 下一页游标
+}
+
+// Get mailbox message request / 获取消息详情请求
+message GetMailboxMessageRequest {
+  string message_id = 1; // Unique message id / 唯一消息 ID
+}
+
+// Get mailbox message response / 获取消息详情响应
+message GetMailboxMessageResponse {
+  MailMessage message = 1; // Full message / 完整消息
+}
+
+// Mark mailbox message read request / 标记消息已读请求
+message MarkMailboxMessageReadRequest {
+  string message_id = 1; // Unique message id / 唯一消息 ID
+}
+
+// Mark mailbox message read response / 标记消息已读响应
+message MarkMailboxMessageReadResponse {
+  bool ok = 1;                // Whether the update succeeded / 是否成功
+  string message_id = 2;      // Unique message id / 唯一消息 ID
+  optional uint64 read_at_ms = 3; // Effective read timestamp / 生效的已读时间
+}
+
+// Send mailbox message request / 发送消息请求
+message SendMailboxMessageRequest {
+  string to_mailbox_id = 1;          // Receiver mailbox / 接收方邮箱
+  string subject = 2;                // Subject / 主题
+  string body = 3;                   // Body / 正文
+  map<string, string> metadata = 4;  // Extensible metadata / 可扩展元数据
+  optional string idempotency_key = 5; // Optional idempotency key / 可选幂等键
+  string sender_id = 6;              // Derived sender id / 派生的发送方 ID
+  optional string sender_label = 7;  // Derived sender label / 派生的发送方标签
+}
+
+// Send mailbox message response / 发送消息响应
+message SendMailboxMessageResponse {
+  string message_id = 1;   // Unique message id / 唯一消息 ID
+  string mailbox_id = 2;   // Receiver mailbox / 接收方邮箱
+  uint64 seq = 3;          // Assigned mailbox sequence / 分配的邮箱序号
+  uint64 created_at_ms = 4; // Creation timestamp / 创建时间
+}
+
+// Mailbox service / 邮箱服务
+service MailboxService {
+  rpc GetMailboxState(GetMailboxStateRequest) returns (GetMailboxStateResponse);
+  rpc ListMailboxMessages(ListMailboxMessagesRequest) returns (ListMailboxMessagesResponse);
+  rpc GetMailboxMessage(GetMailboxMessageRequest) returns (GetMailboxMessageResponse);
+  rpc MarkMailboxMessageRead(MarkMailboxMessageReadRequest) returns (MarkMailboxMessageReadResponse);
+  rpc SendMailboxMessage(SendMailboxMessageRequest) returns (SendMailboxMessageResponse);
+}

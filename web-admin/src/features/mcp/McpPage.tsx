@@ -1,17 +1,16 @@
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Plus, Trash2 } from 'lucide-react'
+import { Plus, Search, Trash2 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 
 import { deleteMcpServer, listMcpServers, type McpServer } from '@/api/mcp'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import McpEditDialog from '@/features/mcp/McpEditDialog'
-import {
-  formatMcpServerTarget,
-  formatMcpTransportLabel,
-} from '@/features/mcp/mcpTransport'
+import { formatMcpServerTarget, formatMcpTransportLabel } from '@/features/mcp/mcpTransport'
+import { ListPagination } from '@/features/shared/ListPagination'
 
 function errMsg(e: unknown) {
   if (e && typeof e === 'object' && 'message' in e) {
@@ -23,17 +22,21 @@ function errMsg(e: unknown) {
 
 export default function McpPage() {
   const navigate = useNavigate()
+  const [queryText, setQueryText] = useState('')
+  const [pageSize, setPageSize] = useState(20)
+  const [page, setPage] = useState(1)
   const q = useQuery({
-    queryKey: ['mcp-servers'],
-    queryFn: listMcpServers,
+    queryKey: ['mcp-servers', queryText, pageSize, page],
+    queryFn: () =>
+      listMcpServers({
+        q: queryText,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+      }),
     staleTime: 10_000,
   })
-
-  const servers = useMemo(() => {
-    if (!q.data?.success) return []
-    return q.data.servers ?? []
-  }, [q.data])
-
+  const servers = q.data?.success ? (q.data.servers ?? []) : []
+  const totalCount = q.data?.total_count ?? 0
   const [editOpen, setEditOpen] = useState(false)
   const [editing, setEditing] = useState<McpServer | null>(null)
 
@@ -71,6 +74,20 @@ export default function McpPage() {
           {!q.data?.success && q.data?.message ? (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">{q.data.message}</div>
           ) : null}
+          <div className="mb-4">
+            <div className="relative w-full max-w-xl">
+              <Search className="absolute left-2 top-2.5 h-4 w-4 text-[hsl(var(--muted-foreground))]" />
+              <Input
+                placeholder="Search by server id, display name, transport, or target"
+                value={queryText}
+                onChange={(event) => {
+                  setQueryText(event.target.value)
+                  setPage(1)
+                }}
+                className="pl-8"
+              />
+            </div>
+          </div>
           <div className="overflow-auto rounded-[var(--radius)] border border-[hsl(var(--border))]">
             <table className="w-full text-sm">
               <thead className="bg-[hsl(var(--secondary))]">
@@ -136,6 +153,19 @@ export default function McpPage() {
               </tbody>
             </table>
           </div>
+          <ListPagination
+            page={page}
+            pageSize={pageSize}
+            currentCount={servers.length}
+            totalCount={totalCount}
+            loading={q.isLoading}
+            itemLabel="servers"
+            onPageChange={setPage}
+            onPageSizeChange={(nextPageSize) => {
+              setPageSize(nextPageSize)
+              setPage(1)
+            }}
+          />
         </CardContent>
       </Card>
 

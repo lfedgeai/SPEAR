@@ -43,16 +43,6 @@ English README: [README.en.md](./README.en.md)
   - 假定本地 compose 栈已经启动
   - 会上传一个临时对象，并验证 retain/pin/unpin/release/delete 语义后自动删除
 
-### kind-openai-quickstart.sh
-
-- 用途：一键创建 kind 测试集群并部署 Helm chart，同时可选把本机的 `OPENAI_API_KEY` 注入为 K8s Secret，方便快速验证 OpenAI backend。
-- 典型用法：
-  - `OPENAI_API_KEY=... ./scripts/kind-openai-quickstart.sh`
-  - 或先在本机配置 `OPENAI_API_KEY`，然后直接运行脚本
-- 依赖：docker、kind、kubectl、helm
-- 配套 values：`deploy/helm/spear/values-openai.yaml`（不含明文 key，仅引用 Secret）
-- 默认行为：脚本默认保留集群（`KEEP_CLUSTER=1`），并把 kubeconfig 写到仓库目录下的 `.tmp/`，避免污染你的全局 `KUBECONFIG`。
-
 ## 覆盖率
 
 ### coverage.sh

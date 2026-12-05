@@ -212,14 +212,6 @@ helm upgrade --install spear deploy/helm/spear -n spear --create-namespace \
   --set spearlet.image.repository=<REGISTRY>/spear-spearlet --set spearlet.image.tag=<TAG>
 ```
 
-#### 4) kind 一键本地集群（可选）
-
-如果你希望快速在本机创建一个可用于验证 OpenAI backend 的 kind 集群，并且自动把本机的 `OPENAI_API_KEY` 注入到集群内的 Secret：
-
-```bash
-OPENAI_API_KEY=... ./scripts/kind-openai-quickstart.sh
-```
-
 相关文档：
 
 - [AI credential_ref 设计与落地](./implementation/llm-credentials-implementation-zh.md)

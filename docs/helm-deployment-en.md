@@ -213,14 +213,6 @@ helm upgrade --install spear deploy/helm/spear -n spear --create-namespace \
   --set spearlet.image.repository=<REGISTRY>/spear-spearlet --set spearlet.image.tag=<TAG>
 ```
 
-#### 4) One-command kind cluster (optional)
-
-If you want a quick local kind cluster to validate the OpenAI backend, and automatically inject your local `OPENAI_API_KEY` into the cluster as a Secret:
-
-```bash
-OPENAI_API_KEY=... ./scripts/kind-openai-quickstart.sh
-```
-
 Related docs:
 
 - [LLM credentials implementation](./implementation/llm-credentials-implementation-en.md)

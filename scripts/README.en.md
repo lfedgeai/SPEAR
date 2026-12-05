@@ -43,16 +43,6 @@ Chinese README: [README.md](./README.md)
   - Assumes the local compose stack is already up
   - Uploads a temporary object, validates retain/pin/unpin/release/delete semantics, then removes it
 
-### kind-openai-quickstart.sh
-
-- Purpose: Create a kind test cluster and deploy the Helm chart. Optionally inject local `OPENAI_API_KEY` as a Kubernetes Secret for quick OpenAI backend validation.
-- Typical usage:
-  - `OPENAI_API_KEY=... ./scripts/kind-openai-quickstart.sh`
-  - or export `OPENAI_API_KEY` in your shell and run the script
-- Dependencies: docker, kind, kubectl, helm
-- Values file: `deploy/helm/spear/values-openai.yaml` (does not contain the plaintext key; it only references the Secret)
-- Default behavior: keep the cluster (`KEEP_CLUSTER=1`) and write kubeconfig into `.tmp/` under the repo to avoid polluting your global `KUBECONFIG`.
-
 ## Coverage
 
 ### coverage.sh

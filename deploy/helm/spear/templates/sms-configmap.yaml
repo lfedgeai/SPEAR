@@ -1,33 +1,24 @@
 {{- if .Values.sms.enabled -}}
+{{- $rustfsEndpoint := .Values.sms.config.objectStorage.rustfs.endpoint -}}
+{{- if and .Values.rustfs.enabled (eq $rustfsEndpoint "") -}}
+{{- $rustfsEndpoint = printf "http://%s:%d" (include "spear.rustfs.fullname" .) (int .Values.rustfs.service.apiPort) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ include "spear.sms.fullname" . }}
   labels:
     {{- include "spear.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sms
 data:
   config.toml: |
+    enable_console = {{ .Values.sms.config.enableConsole }}
     enable_swagger = {{ .Values.sms.config.enableSwagger }}
     enable_web_admin = {{ .Values.sms.config.enableWebAdmin }}
     heartbeat_timeout = {{ .Values.sms.config.heartbeatTimeout }}
     cleanup_interval = {{ .Values.sms.config.cleanupInterval }}
     max_upload_bytes = {{ .Values.sms.config.maxUploadBytes | int64 }}
     execution_logs_dir = {{ .Values.sms.config.executionLogsDir | quote }}
-
-    [object_storage]
-    backend = "local_fs"
-
-    [object_storage.local_fs]
-    root_dir = {{ .Values.sms.config.objectsDir | quote }}
-
-    [object_storage.rustfs]
-    endpoint = ""
-    bucket = ""
-    root = ""
-    connect_timeout_ms = 3000
-    read_timeout_ms = 10000
-    write_timeout_ms = 10000
-    create_bucket_if_missing = true
 
     [grpc]
     addr = {{ .Values.sms.config.grpcAddr | quote }}
@@ -37,22 +28,36 @@ data:
     addr = {{ .Values.sms.config.httpAddr | quote }}
     enable_tls = false
 
-    [logging]
-    level = {{ .Values.sms.config.logging.level | quote }}
-    format = {{ .Values.sms.config.logging.format | quote }}
-    {{- if .Values.sms.config.logging.file }}
-    file = {{ .Values.sms.config.logging.file | quote }}
-    {{- end }}
-
     [web_admin]
     addr = {{ .Values.sms.config.webAdminAddr | quote }}
     enable_tls = false
+
+    [logging]
+    level = "info"
+    format = "json"
 
     [database]
     db_type = {{ .Values.sms.config.database.type | quote }}
     path = {{ .Values.sms.config.database.path | quote }}
     pool_size = {{ .Values.sms.config.database.poolSize }}
 
+    [object_storage]
+    backend = {{ .Values.sms.config.objectStorage.backend | quote }}
+
+    [object_storage.local_fs]
+    root_dir = {{ .Values.sms.config.objectStorage.localFs.rootDir | quote }}
+
+    [object_storage.rustfs]
+    endpoint = {{ $rustfsEndpoint | quote }}
+    bucket = {{ .Values.sms.config.objectStorage.rustfs.bucket | quote }}
+    root = {{ .Values.sms.config.objectStorage.rustfs.root | quote }}
+    region = {{ .Values.sms.config.objectStorage.rustfs.region | quote }}
+    connect_timeout_ms = {{ .Values.sms.config.objectStorage.rustfs.connectTimeoutMs }}
+    read_timeout_ms = {{ .Values.sms.config.objectStorage.rustfs.readTimeoutMs }}
+    write_timeout_ms = {{ .Values.sms.config.objectStorage.rustfs.writeTimeoutMs }}
+    create_bucket_if_missing = {{ .Values.sms.config.objectStorage.rustfs.createBucketIfMissing }}
+    path_style = {{ .Values.sms.config.objectStorage.rustfs.pathStyle }}
+
     [mcp]
-    dir = {{ .Values.sms.config.mcpDir | quote }}
+    dir = {{ .Values.sms.config.mcp.dir | quote }}
 {{- end -}}

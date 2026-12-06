@@ -8,18 +8,12 @@ Chinese README: [README.md](./README.md)
 
 ### e2e.sh
 
-- Purpose: E2E entrypoint. Selects the kind / docker suite based on the host OS and `E2E_SUITES`.
+- Purpose: E2E entrypoint. Selects the compose / docker suite based on the host OS and `E2E_SUITES`.
 - Typical usage: `make e2e`
 - Environment variables:
-  - `E2E_SUITES=kind|docker|compose|kind,docker|compose,docker` (default: `auto`)
+  - `E2E_SUITES=docker|compose|compose,docker` (default: `auto`)
   - `E2E_LINUX=1` (on non-Linux, run Linux binaries + Docker via `make e2e-linux`)
 - Called by: Makefile `e2e` target.
-
-### e2e-kind.sh
-
-- Purpose: Run E2E on a local kind cluster (build images, load into kind, helm install, health checks, smoke validations).
-- Typical usage: `make e2e` (macOS defaults to kind) or `make e2e-kind`
-- Called by: `e2e.sh` or Makefile `e2e-kind` target.
 
 ### e2e-docker.sh
 

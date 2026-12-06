@@ -1,68 +1,121 @@
-global:
+ingress:
+  enabled: false
+  host: ""
+  rootPath: "/"
+  adminPath: "/admin"
+  tls:
+    enabled: false
+    secretName: ""
+
+rustfs:
+  enabled: false
   image:
-    repository: spear
+    repository: rustfs/rustfs
     tag: latest
     pullPolicy: IfNotPresent
-  imagePullSecrets: []
-
-e2e:
-  enabled: false
+  service:
+    type: ClusterIP
+    apiPort: 9000
+    consolePort: 9001
+  persistence:
+    enabled: false
+    size: 20Gi
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+  auth:
+    accessKey: rustfsadmin
+    secretKey: rustfsadmin
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
 
 sms:
   enabled: true
-  image: {}
+  replicaCount: 1
+  image:
+    repository: ghcr.io/lfedgeai/spear-sms
+    tag: v0.2.2
+    pullPolicy: IfNotPresent
   service:
     type: ClusterIP
     grpcPort: 50051
     httpPort: 8080
     adminPort: 8081
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClassName: ""
+    accessModes:
+      - ReadWriteOnce
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  extraEnv: []
   config:
-    grpcAddr: "0.0.0.0:50051"
-    httpAddr: "0.0.0.0:8080"
+    enableConsole: true
     enableSwagger: true
     enableWebAdmin: true
+    grpcAddr: "0.0.0.0:50051"
+    httpAddr: "0.0.0.0:8080"
     webAdminAddr: "0.0.0.0:8081"
+    heartbeatTimeout: 90
+    cleanupInterval: 30
+    maxUploadBytes: 67108864
     database:
       type: "sled"
       path: "/var/lib/spear/sms"
       poolSize: 10
-    mcpDir: ""
-    logging:
-      level: "info"
-      format: "json"
-      file: ""
-    heartbeatTimeout: 90
-    cleanupInterval: 30
-    maxUploadBytes: 67108864
-    objectsDir: "/var/lib/spear/objects"
-    executionLogsDir: "/var/lib/spear/execution_logs"
-  mcp:
-    enabled: false
-    fs:
-      enabled: false
-      root: "/"
-  persistence:
-    enabled: true
-    size: 10Gi
-    storageClass: ""
-    accessModes:
-      - ReadWriteOnce
-  resources: {}
-  nodeSelector: {}
-  tolerations: []
-  affinity: {}
-  extraEnv: []
-  extraArgs: []
+    executionLogsDir: "/var/lib/spear/execution-logs"
+    objectStorage:
+      backend: "local_fs"
+      localFs:
+        rootDir: "/var/lib/spear/objects"
+      rustfs:
+        endpoint: ""
+        bucket: ""
+        root: ""
+        region: ""
+        connectTimeoutMs: 3000
+        readTimeoutMs: 10000
+        writeTimeoutMs: 10000
+        createBucketIfMissing: true
+        pathStyle: true
+    mcp:
+      dir: ""
 
 spearlet:
   enabled: true
-  kind: DaemonSet
-  image: {}
+  workload:
+    kind: DaemonSet
+    replicaCount: 1
+  image:
+    repository: ghcr.io/lfedgeai/spear-spearlet
+    tag: v0.2.2
+    pullPolicy: IfNotPresent
   service:
     enabled: false
     type: ClusterIP
     grpcPort: 50052
     httpPort: 8081
+  persistence:
+    type: emptyDir
+    hostPath: "/var/lib/spear/spearlet"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
   config:
     grpcAddr: "0.0.0.0:50052"
     httpAddr: "0.0.0.0:8081"
@@ -71,28 +124,7 @@ spearlet:
     autoRegister: true
     heartbeatInterval: 30
     cleanupInterval: 300
-    localModelsDir: ""
-    llm:
-      defaultPolicy: "weighted_random"
-      credentials: []
-      backends: []
-      discovery:
-        ollama:
-          enabled: false
-          scope: "serving"
-          baseUrl: "http://127.0.0.1:11434"
-          allowRemote: false
-          timeoutMs: 1500
-          maxModels: 32
-          allowModels: []
-          denyModels: []
-          namePrefix: "ollama/"
-          nameConflict: "skip"
-          defaultWeight: 100
-          defaultPriority: 0
-          defaultOps: ["chat_completions"]
-          defaultFeatures: []
-          defaultTransports: ["http"]
+    localModelsDir: "/var/lib/spear/local_models"
     storage:
       backend: "memory"
       dataDir: "/var/lib/spear/spearlet"
@@ -103,40 +135,3 @@ spearlet:
       level: "info"
       format: "json"
       file: ""
-    kubernetesRuntime:
-      enabled: false
-  persistence:
-    enabled: false
-    hostPath: "/var/lib/spear/spearlet"
-  serviceAccount:
-    create: true
-    name: ""
-  rbac:
-    create: false
-  resources: {}
-  nodeSelector: {}
-  tolerations: []
-  affinity: {}
-  extraEnv: []
-  extraArgs: []
-
-routerFilter:
-  enabled: false
-  addr: ""
-  decisionTimeoutMs: 2000
-  failOpen: true
-  contentFetchEnabled: false
-  contentFetchMaxBytes: 65536
-
-podSecurityContext:
-  runAsNonRoot: true
-  runAsUser: 10001
-  runAsGroup: 10001
-  fsGroup: 10001
-
-securityContext:
-  allowPrivilegeEscalation: false
-  readOnlyRootFilesystem: true
-  capabilities:
-    drop:
-      - ALL

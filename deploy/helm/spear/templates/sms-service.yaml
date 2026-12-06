@@ -5,6 +5,7 @@ metadata:
   name: {{ include "spear.sms.fullname" . }}
   labels:
     {{- include "spear.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sms
 spec:
   type: {{ .Values.sms.service.type }}
   selector:

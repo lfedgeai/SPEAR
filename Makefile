@@ -67,7 +67,6 @@ help:
 	@echo "  help            - Show this help message / 显示此帮助信息"
 	@echo "  e2e             - Run all E2E tests / 运行所有端到端测试"
 	@echo "  e2e-docker      - Run Docker-based E2E tests / 运行基于Docker的端到端测试"
-	@echo "  e2e-kind        - Run kind+Helm E2E tests / 运行基于kind+Helm的端到端测试"
 	@echo "  e2e-compose     - Run local compose RustFS E2E / 运行本地compose RustFS端到端测试"
 	@echo "  compose-rustfs-smoke - Validate local compose RustFS path / 验证本地compose的RustFS链路"
 	@echo "  samples         - Build WASM samples / 构建WASM示例"
@@ -579,12 +578,6 @@ e2e-docker:
 	@echo -e "$(BLUE)🧪 Running E2E tests with Docker... / 使用Docker运行端到端测试...$(NC)"
 	@bash scripts/e2e-docker.sh
 	@echo -e "$(GREEN)✅ E2E tests (Docker) completed / 端到端测试（Docker）完成$(NC)"
-
-.PHONY: e2e-kind
-e2e-kind:
-	@echo -e "$(BLUE)🧪 Running E2E tests with kind+Helm... / 使用kind+Helm运行端到端测试...$(NC)"
-	@bash scripts/e2e-kind.sh
-	@echo -e "$(GREEN)✅ E2E tests (kind) completed / 端到端测试（kind）完成$(NC)"
 
 .PHONY: e2e-compose
 e2e-compose:

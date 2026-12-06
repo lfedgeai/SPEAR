@@ -1,0 +1,77 @@
+{{- if .Values.rustfs.enabled -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "spear.rustfs.fullname" . }}
+  labels:
+    {{- include "spear.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rustfs
+spec:
+  serviceName: {{ include "spear.rustfs.fullname" . }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "spear.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: rustfs
+  template:
+    metadata:
+      labels:
+        {{- include "spear.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: rustfs
+    spec:
+      containers:
+        - name: rustfs
+          image: "{{ .Values.rustfs.image.repository }}:{{ .Values.rustfs.image.tag }}"
+          imagePullPolicy: {{ .Values.rustfs.image.pullPolicy }}
+          args:
+            - /data
+          env:
+            - name: RUSTFS_ACCESS_KEY
+              value: {{ .Values.rustfs.auth.accessKey | quote }}
+            - name: RUSTFS_SECRET_KEY
+              value: {{ .Values.rustfs.auth.secretKey | quote }}
+          ports:
+            - name: api
+              containerPort: {{ .Values.rustfs.service.apiPort }}
+            - name: console
+              containerPort: {{ .Values.rustfs.service.consolePort }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            tcpSocket:
+              port: api
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket:
+              port: api
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+          resources:
+            {{- toYaml .Values.rustfs.resources | nindent 12 }}
+      {{- if not .Values.rustfs.persistence.enabled }}
+      volumes:
+        - name: data
+          emptyDir: {}
+      {{- end }}
+  {{- if .Values.rustfs.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "spear.labels" . | nindent 10 }}
+          app.kubernetes.io/component: rustfs
+      spec:
+        accessModes:
+          {{- toYaml .Values.rustfs.persistence.accessModes | nindent 10 }}
+        resources:
+          requests:
+            storage: {{ .Values.rustfs.persistence.size }}
+        {{- if .Values.rustfs.persistence.storageClassName }}
+        storageClassName: {{ .Values.rustfs.persistence.storageClassName | quote }}
+        {{- end }}
+  {{- end }}
+{{- end -}}

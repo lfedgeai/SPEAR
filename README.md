@@ -80,9 +80,11 @@ Typical request path:
 
 - `Docker images on GHCR`
   - Best for pulling released `sms` and `spearlet` container images directly
+  - Multi-arch release details: [docs/release-multiarch-phase7-en.md](./docs/release-multiarch-phase7-en.md)
 - `Helm chart on GHCR OCI`
   - Best for installing a released chart with formal default values
   - Detailed guide: [docs/release-installation-phase5-en.md](./docs/release-installation-phase5-en.md)
+  - Release validation guide: [docs/release-validation-phase6-en.md](./docs/release-validation-phase6-en.md)
 
 Current recommended boundary:
 

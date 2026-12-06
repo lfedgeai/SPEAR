@@ -97,6 +97,8 @@
 | Release Delivery Phase 2 | [release-delivery-phase2-en.md](./release-delivery-phase2-en.md) | [release-delivery-phase2-zh.md](./release-delivery-phase2-zh.md) | 发布体系第二阶段：最小 GitHub Release 交付闭环 |
 | Release Distribution Phase 3/4 | [release-distribution-phase34-en.md](./release-distribution-phase34-en.md) | [release-distribution-phase34-zh.md](./release-distribution-phase34-zh.md) | 发布体系第三与第四阶段：GHCR 镜像发布与 Helm OCI 分发 |
 | Formal Installation Phase 5 | [release-installation-phase5-en.md](./release-installation-phase5-en.md) | [release-installation-phase5-zh.md](./release-installation-phase5-zh.md) | 发布体系第五阶段：正式安装默认值与本地开发路径解耦 |
+| Release Validation Phase 6 | [release-validation-phase6-en.md](./release-validation-phase6-en.md) | [release-validation-phase6-zh.md](./release-validation-phase6-zh.md) | 发布体系第六阶段：发布后 smoke test 与可消费性校验 |
+| Multi-Arch Release Phase 7 | [release-multiarch-phase7-en.md](./release-multiarch-phase7-en.md) | [release-multiarch-phase7-zh.md](./release-multiarch-phase7-zh.md) | 发布体系第七阶段：多架构镜像与 Linux GNU 二进制发布 |
 
 ### 🔧 Troubleshooting & Operations / 故障排除与运维
 

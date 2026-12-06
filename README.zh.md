@@ -80,9 +80,11 @@ curl -I -fsS http://127.0.0.1:18082/
 
 - `GHCR 上的 Docker image`
   - 适合直接拉取已发布的 `sms` / `spearlet` 容器镜像
+  - 多架构发布说明见：[docs/release-multiarch-phase7-zh.md](./docs/release-multiarch-phase7-zh.md)
 - `GHCR OCI 上的 Helm chart`
   - 适合使用正式默认值直接安装已发布 chart
   - 详细说明见：[docs/release-installation-phase5-zh.md](./docs/release-installation-phase5-zh.md)
+  - 发布后校验说明见：[docs/release-validation-phase6-zh.md](./docs/release-validation-phase6-zh.md)
 
 当前推荐边界：
 

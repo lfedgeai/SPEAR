@@ -136,9 +136,14 @@ Phase 5 完成后，仓库里的安装路径已经分成两条明确主线：
 
 ## 下一步
 
-在当前阶段之后，更值得继续做的是增强项，而不是继续大改默认安装逻辑：
+在当前阶段之后，更值得继续做的是增强项，而不是继续大改默认安装逻辑。
 
-- 多架构 image
+接下来的两个增强阶段已经由后续发布文档覆盖：
+
+- Phase 6：[release-validation-phase6-zh.md](./release-validation-phase6-zh.md)
+- Phase 7：[release-multiarch-phase7-zh.md](./release-multiarch-phase7-zh.md)
+
+后面仍值得继续补充的增强项包括：
+
 - image/chart 签名
 - SBOM / provenance
-- 发布后 smoke test

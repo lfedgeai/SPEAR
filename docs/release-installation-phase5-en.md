@@ -136,9 +136,14 @@ After Phase 5, the repository installation paths are now split into two clear tr
 
 ## Next Step
 
-From this point, the next worthwhile work is enhancement rather than changing the default installation logic again:
+From this point, the next worthwhile work is enhancement rather than changing the default installation logic again.
 
-- multi-arch images
+The next two enhancements are now covered by later release documents:
+
+- Phase 6: [release-validation-phase6-en.md](./release-validation-phase6-en.md)
+- Phase 7: [release-multiarch-phase7-en.md](./release-multiarch-phase7-en.md)
+
+Remaining later enhancements still include:
+
 - image/chart signing
 - SBOM / provenance
-- post-release smoke tests

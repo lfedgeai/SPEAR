@@ -1,6 +1,16 @@
 name: SPEAR Build and Test
 
-on: push
+on:
+  pull_request:
+  push:
+    branches:
+      - main # Keep one authoritative post-merge CI run on the protected branch. / 在受保护主分支上保留一次合并后的权威 CI 校验。
+  workflow_dispatch:
+
+concurrency:
+  # Cancel superseded PR runs so the latest branch state owns the CI slot. / 取消被后续提交覆盖的 PR 运行，让最新分支状态占用 CI 资源。
+  group: core-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   SPEAR-Build:

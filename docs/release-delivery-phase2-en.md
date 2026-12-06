@@ -27,6 +27,19 @@ git tag v0.2.3
 git push origin v0.2.3
 ```
 
+## Workflow Separation
+
+SPEAR now keeps the normal CI workflow and the formal release workflow separate on purpose:
+
+- `.github/workflows/core-build.yaml`
+  - runs on pull requests
+  - runs on pushes to `main`
+  - supports manual `workflow_dispatch`
+- `.github/workflows/release.yaml`
+  - runs only when a `vX.Y.Z` tag is pushed
+
+This separation keeps the release tag from triggering the generic build-and-test workflow again, which reduces duplicate runs during formal release delivery.
+
 ## Version Alignment Rules
 
 Before building the release, the workflow checks that the following version fields match the tag:

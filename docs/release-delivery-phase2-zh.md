@@ -27,6 +27,19 @@ git tag v0.2.3
 git push origin v0.2.3
 ```
 
+## Workflow 分工
+
+SPEAR 现在有意把常规 CI 和正式 release workflow 分开：
+
+- `.github/workflows/core-build.yaml`
+  - 在 PR 上运行
+  - 在 `main` 分支 push 时运行
+  - 支持手动 `workflow_dispatch`
+- `.github/workflows/release.yaml`
+  - 只在 push `vX.Y.Z` tag 时运行
+
+这样做的目的是避免正式 release tag 再次触发通用 build-and-test workflow，从而减少发版过程中的重复 run。
+
 ## 版本对齐规则
 
 workflow 在真正构建 release 之前，会先检查以下版本字段是否与 tag 对齐：

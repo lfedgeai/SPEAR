@@ -90,7 +90,13 @@
 
 | 文档 / Document | 英文版 / English | 中文版 / Chinese | 描述 / Description |
 |---|---|---|---|
-| Helm Deployment Guide | [helm-deployment-en.md](./helm-deployment-en.md) | [helm-deployment-zh.md](./helm-deployment-zh.md) | 使用 Helm 部署 SPEAR 集群 |
+| Local Docker Compose Quick Guide | [docker-local-guide-en.md](./docker-local-guide-en.md) | [docker-local-guide-zh.md](./docker-local-guide-zh.md) | 本地使用 Docker Compose 启动与访问 SPEAR 的快速指南 |
+| Helm V2 Skeleton | [helm-v2-skeleton-en.md](./helm-v2-skeleton-en.md) | [helm-v2-skeleton-zh.md](./helm-v2-skeleton-zh.md) | 新 Helm 骨架设计与边界说明 |
+| Local Kind + Helm Quick Guide | [kind-local-helm-guide-en.md](./kind-local-helm-guide-en.md) | [kind-local-helm-guide-zh.md](./kind-local-helm-guide-zh.md) | 本地使用 kind 部署与访问 SPEAR 的快速指南 |
+| Release Foundation Phase 1 | [release-foundation-phase1-en.md](./release-foundation-phase1-en.md) | [release-foundation-phase1-zh.md](./release-foundation-phase1-zh.md) | 发布体系第一阶段：统一版本基线、artifact 命名与发布边界 |
+| Release Delivery Phase 2 | [release-delivery-phase2-en.md](./release-delivery-phase2-en.md) | [release-delivery-phase2-zh.md](./release-delivery-phase2-zh.md) | 发布体系第二阶段：最小 GitHub Release 交付闭环 |
+| Release Distribution Phase 3/4 | [release-distribution-phase34-en.md](./release-distribution-phase34-en.md) | [release-distribution-phase34-zh.md](./release-distribution-phase34-zh.md) | 发布体系第三与第四阶段：GHCR 镜像发布与 Helm OCI 分发 |
+| Formal Installation Phase 5 | [release-installation-phase5-en.md](./release-installation-phase5-en.md) | [release-installation-phase5-zh.md](./release-installation-phase5-zh.md) | 发布体系第五阶段：正式安装默认值与本地开发路径解耦 |
 
 ### 🔧 Troubleshooting & Operations / 故障排除与运维
 
@@ -111,7 +117,6 @@
 | 文档 / Document | 英文版 / English | 中文版 / Chinese | 描述 / Description |
 |---|---|---|---|
 | Test Validation & Warning Cleanup | [test-validation-and-warning-cleanup-en.md](./test-validation-and-warning-cleanup-en.md) | [test-validation-and-warning-cleanup-zh.md](./test-validation-and-warning-cleanup-zh.md) | 测试验证和警告清理完整指南 |
-| Kind Helm E2E | [kind-helm-e2e-en.md](./kind-helm-e2e-en.md) | [kind-helm-e2e-zh.md](./kind-helm-e2e-zh.md) | 使用 kind+Helm 运行端到端测试 |
 | Test Fixes | [test-fixes-en.md](./test-fixes-en.md) | [test-fixes-zh.md](./test-fixes-zh.md) | 测试修复和改进 |
 | Code Coverage Testing | [code-coverage-en.md](./code-coverage-en.md) | [code-coverage-zh.md](./code-coverage-zh.md) | 代码覆盖率测试指南 |
 | Code Cleanup | [code-cleanup-en.md](./code-cleanup-en.md) | [code-cleanup-zh.md](./code-cleanup-zh.md) | 代码清理文档 |

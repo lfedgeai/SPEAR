@@ -4,7 +4,7 @@
 
 ## 配置入口
 
-配置通过 `SPEAR_CONFIG`（TOML）加载；在 Kubernetes 场景下由 Helm 渲染为 `config.toml`。
+配置通过 `SPEAR_CONFIG`（TOML）加载；在不同部署场景下由对应的部署层写入 `config.toml`。
 
 ## Credentials（凭证）
 

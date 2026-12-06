@@ -1,0 +1,21 @@
+{{- if .Values.rustfs.enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "spear.rustfs.fullname" . }}
+  labels:
+    {{- include "spear.labels" . | nindent 4 }}
+    app.kubernetes.io/component: rustfs
+spec:
+  type: {{ .Values.rustfs.service.type }}
+  selector:
+    {{- include "spear.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: rustfs
+  ports:
+    - name: api
+      port: {{ .Values.rustfs.service.apiPort }}
+      targetPort: api
+    - name: console
+      port: {{ .Values.rustfs.service.consolePort }}
+      targetPort: console
+{{- end -}}

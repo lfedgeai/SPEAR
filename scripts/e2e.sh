@@ -10,9 +10,9 @@ E2E_SUITES="${E2E_SUITES:-auto}"
 
 if [[ "$E2E_SUITES" == "auto" ]]; then
   if [[ "$OS" == "Linux" ]]; then
-    E2E_SUITES="docker,kind"
+    E2E_SUITES="docker,compose"
   else
-    E2E_SUITES="kind"
+    E2E_SUITES="compose"
   fi
 fi
 
@@ -32,9 +32,6 @@ for suite in "${suites[@]}"; do
   case "$suite" in
     compose)
       bash scripts/e2e-compose-rustfs.sh
-      ;;
-    kind)
-      bash scripts/e2e-kind.sh
       ;;
     docker)
       bash scripts/e2e-docker.sh

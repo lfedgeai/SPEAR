@@ -1,37 +1,188 @@
-name: Create Release
+name: Release Artifacts
 on:
   push:
     tags:
-    - 'v*.*.*' # 仅在版本标签推送时触发
+      - 'v*.*.*' # Only run on version tags. / 仅在版本标签推送时触发
 
 jobs:
   create-release:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # 允许写入内容
+      contents: write # Allow creating releases and uploading assets. / 允许创建 release 并上传附件
+      packages: write # Allow publishing images and OCI charts to GHCR. / 允许发布镜像和 OCI chart 到 GHCR
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-      with:
-        fetch-depth: 0 # 拉取完整提交历史
-        fetch-tags: true # 关键：拉取所有标签
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Fetch full history for release metadata. / 拉取完整历史供 release 使用
+          fetch-tags: true # Ensure tag metadata is available. / 确保 tag 元数据可用
 
-    - name: Install system dependencies & build release
-      run: |
-        sudo apt update
-        sudo apt install portaudio19-dev libx11-dev libxtst-dev
-        make build-release
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
 
-    - name: Create GitHub Release
-      id: create_release
-      uses: softprops/action-gh-release@v1
-      with:
-        tag_name: ${{ github.ref_name }}
-        release_name: Release ${{ github.ref_name }}
-        body: |
-          SPEAR release version ${{ github.ref_name }}.
-        files: |
-          ./target/release/spearlet
-          ./target/release/sms
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # 使用 GitHub 提供的令牌
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute release metadata
+        id: release_meta
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${TAG_NAME#v}"
+          OWNER_LC="$(printf '%s' "${REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "owner_lc=${OWNER_LC}" >> "${GITHUB_OUTPUT}"
+          echo "sms_image=ghcr.io/${OWNER_LC}/spear-sms" >> "${GITHUB_OUTPUT}"
+          echo "spearlet_image=ghcr.io/${OWNER_LC}/spear-spearlet" >> "${GITHUB_OUTPUT}"
+          echo "chart_registry=oci://ghcr.io/${OWNER_LC}/charts" >> "${GITHUB_OUTPUT}"
+
+      - name: Verify release version alignment
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          SMS_IMAGE_REPO: ${{ steps.release_meta.outputs.sms_image }}
+          SPEARLET_IMAGE_REPO: ${{ steps.release_meta.outputs.spearlet_image }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${TAG_NAME#v}"
+          CHART_VERSION="$(grep '^version:' deploy/helm/spear/Chart.yaml | awk '{print $2}')"
+          APP_VERSION="$(grep '^appVersion:' deploy/helm/spear/Chart.yaml | awk '{print $2}' | tr -d '"')"
+          CARGO_VERSION="$(grep '^version = ' Cargo.toml | head -n 1 | sed -E 's/version = "(.*)"/\1/')"
+          SMS_DEFAULT_REPO="$(awk '/^sms:/{in_section=1; next} /^[^[:space:]]/{if(in_section) exit} in_section && /repository:/{print $2; exit}' deploy/helm/spear/values.yaml)"
+          SMS_DEFAULT_TAG="$(awk '/^sms:/{in_section=1; next} /^[^[:space:]]/{if(in_section) exit} in_section && /tag:/{print $2; exit}' deploy/helm/spear/values.yaml)"
+          SPEARLET_DEFAULT_REPO="$(awk '/^spearlet:/{in_section=1; next} /^[^[:space:]]/{if(in_section) exit} in_section && /repository:/{print $2; exit}' deploy/helm/spear/values.yaml)"
+          SPEARLET_DEFAULT_TAG="$(awk '/^spearlet:/{in_section=1; next} /^[^[:space:]]/{if(in_section) exit} in_section && /tag:/{print $2; exit}' deploy/helm/spear/values.yaml)"
+
+          if [ "${VERSION}" != "${CHART_VERSION}" ]; then
+            echo "Chart version mismatch: tag=${VERSION}, chart=${CHART_VERSION}"
+            exit 1
+          fi
+
+          if [ "${VERSION}" != "${APP_VERSION}" ]; then
+            echo "Chart appVersion mismatch: tag=${VERSION}, appVersion=${APP_VERSION}"
+            exit 1
+          fi
+
+          if [ "${VERSION}" != "${CARGO_VERSION}" ]; then
+            echo "Cargo version mismatch: tag=${VERSION}, cargo=${CARGO_VERSION}"
+            exit 1
+          fi
+
+          if [ "${SMS_DEFAULT_REPO}" != "${SMS_IMAGE_REPO}" ]; then
+            echo "sms.image.repository mismatch: values=${SMS_DEFAULT_REPO}, expected=${SMS_IMAGE_REPO}"
+            exit 1
+          fi
+
+          if [ "${SMS_DEFAULT_TAG}" != "${TAG_NAME}" ]; then
+            echo "sms.image.tag mismatch: values=${SMS_DEFAULT_TAG}, expected=${TAG_NAME}"
+            exit 1
+          fi
+
+          if [ "${SPEARLET_DEFAULT_REPO}" != "${SPEARLET_IMAGE_REPO}" ]; then
+            echo "spearlet.image.repository mismatch: values=${SPEARLET_DEFAULT_REPO}, expected=${SPEARLET_IMAGE_REPO}"
+            exit 1
+          fi
+
+          if [ "${SPEARLET_DEFAULT_TAG}" != "${TAG_NAME}" ]; then
+            echo "spearlet.image.tag mismatch: values=${SPEARLET_DEFAULT_TAG}, expected=${TAG_NAME}"
+            exit 1
+          fi
+
+      - name: Install system dependencies and build release binaries
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev
+          make build-release
+
+      - name: Lint and package Helm chart
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release
+          helm lint deploy/helm/spear
+          helm package deploy/helm/spear --destination dist/release
+
+      - name: Login to GHCR for Docker
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push sms image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/sms/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.release_meta.outputs.sms_image }}:${{ github.ref_name }}
+            ${{ steps.release_meta.outputs.sms_image }}:latest
+
+      - name: Build and push spearlet image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/spearlet/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ steps.release_meta.outputs.spearlet_image }}:${{ github.ref_name }}
+            ${{ steps.release_meta.outputs.spearlet_image }}:latest
+
+      - name: Login to GHCR for Helm OCI
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io \
+            --username "${{ github.actor }}" \
+            --password-stdin
+
+      - name: Push Helm chart to OCI registry
+        run: |
+          set -euo pipefail
+          helm push dist/release/spear-*.tgz "${{ steps.release_meta.outputs.chart_registry }}"
+
+      - name: Stage release assets
+        run: |
+          set -euo pipefail
+          cp target/release/sms dist/release/sms-linux-amd64
+          cp target/release/spearlet dist/release/spearlet-linux-amd64
+
+          (
+            cd dist/release
+            sha256sum sms-linux-amd64 spearlet-linux-amd64 spear-*.tgz > SHA256SUMS
+          )
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          release_name: Release ${{ github.ref_name }}
+          fail_on_unmatched_files: true
+          body: |
+            SPEAR release version ${{ github.ref_name }}.
+
+            Assets:
+            - sms-linux-amd64
+            - spearlet-linux-amd64
+            - spear-<chart-version>.tgz
+            - SHA256SUMS
+
+            Container images:
+            - ${{ steps.release_meta.outputs.sms_image }}:${{ github.ref_name }}
+            - ${{ steps.release_meta.outputs.spearlet_image }}:${{ github.ref_name }}
+
+            Helm OCI chart:
+            - oci://ghcr.io/${{ steps.release_meta.outputs.owner_lc }}/charts/spear --version ${{ steps.release_meta.outputs.version }}
+          files: |
+            dist/release/sms-linux-amd64
+            dist/release/spearlet-linux-amd64
+            dist/release/spear-*.tgz
+            dist/release/SHA256SUMS
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # Use the GitHub-provided token. / 使用 GitHub 提供的令牌

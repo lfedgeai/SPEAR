@@ -1,8 +1,34 @@
+rustfs:
+  enabled: true
+
 sms:
+  image:
+    repository: spear-sms
+    tag: latest
+  persistence:
+    enabled: false
   config:
-    enableWebAdmin: true
+    database:
+      type: "rocksdb"
+      path: "/var/lib/spear/sms/rocksdb"
+    objectStorage:
+      backend: "rustfs"
+      rustfs:
+        bucket: "sms-objects"
+        root: "local"
+        region: "us-east-1"
+  extraEnv:
+    - name: SMS_EVENTS_KV_BACKEND
+      value: rocksdb
+    - name: SMS_EVENTS_KV_PATH
+      value: /var/lib/spear/sms/events-rocksdb
 
 spearlet:
-  kind: Deployment
-  config:
-    autoRegister: true
+  image:
+    repository: spear-spearlet
+    tag: latest
+  workload:
+    kind: Deployment
+    replicaCount: 1
+  service:
+    enabled: true

@@ -19,6 +19,36 @@ In this repository, the two core runtime services are:
 - **SMS**: control plane, metadata service, HTTP/gRPC gateway, Console host, Web Admin host
 - **SPEARlet**: node agent and execution runtime that connects to SMS and runs workloads
 
+## Why SPEAR
+
+- Keeps the control plane, node runtime, Console, and Web Admin in one system for easier local validation and unified operations
+- Exposes browser entrypoints, HTTP/gRPC APIs, and node-side execution flows in the same platform for task and execution workloads
+- Supports a fast local path with Docker Compose and a local Kubernetes validation path with `kind + Helm`
+- Ships with substantial architecture, API, implementation, and troubleshooting documentation for future extension and maintenance
+
+## 30-Second Quickstart
+
+For most first-time users, Docker Compose is the recommended starting path:
+
+```bash
+docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+Then verify the main path:
+
+```bash
+curl -fsS http://127.0.0.1:18080/health
+curl -I -fsS http://127.0.0.1:18080/console
+curl -I -fsS http://127.0.0.1:18082/
+```
+
+If the stack is healthy, open:
+
+- Console: `http://127.0.0.1:18080/console`
+- Web Admin: `http://127.0.0.1:18082/`
+
+For the full walkthrough, see: [docs/docker-local-guide-en.md](./docs/docker-local-guide-en.md)
+
 ## Architecture
 
 ![SPEAR architecture](docs/diagrams/spear-architecture.png)
@@ -37,13 +67,34 @@ Typical request path:
 - Docker
 - Docker Compose v2 via `docker compose`
 
-For most first-time users, Docker Compose is the recommended way to start.
+### Local Deployment Paths
+
+- `Docker Compose`
+  - Best for first-time setup and the fastest local validation loop
+  - Detailed guide: [docs/docker-local-guide-en.md](./docs/docker-local-guide-en.md)
+- `kind + Helm`
+  - Best for validating the Helm deployment path on local Kubernetes
+  - Detailed guide: [docs/kind-local-helm-guide-en.md](./docs/kind-local-helm-guide-en.md)
+
+### Formal Release Paths
+
+- `Docker images on GHCR`
+  - Best for pulling released `sms` and `spearlet` container images directly
+- `Helm chart on GHCR OCI`
+  - Best for installing a released chart with formal default values
+  - Detailed guide: [docs/release-installation-phase5-en.md](./docs/release-installation-phase5-en.md)
+
+Current recommended boundary:
+
+- `Docker Compose` is the default path for local development and validation
+- `kind + Helm` is for validating the local Kubernetes deployment path
+- Production deployment boundaries are still evolving; the repository currently prioritizes local development and local Kubernetes validation
 
 ## Run With Docker Compose
 
 ### HTTP Deployment
 
-Start the default local stack:
+Shortest command:
 
 ```bash
 docker compose -f deploy/docker/compose.local.yaml up -d --build
@@ -68,6 +119,10 @@ Remove local data:
 ```bash
 docker compose -f deploy/docker/compose.local.yaml down -v
 ```
+
+Full local Docker guide:
+
+- [docs/docker-local-guide-en.md](./docs/docker-local-guide-en.md)
 
 ### HTTPS Deployment
 
@@ -98,6 +153,20 @@ Detailed HTTPS notes:
 - `spearlet`: node runtime connected to SMS
 - `https-proxy`: optional Caddy-based TLS entrypoint when `compose.https.yaml` is included
 
+## How To Confirm It Works
+
+Minimal validation loop:
+
+```bash
+curl -fsS http://127.0.0.1:18080/health
+curl -fsS http://127.0.0.1:18081/health
+```
+
+If both return `healthy`, and the following pages open, the local stack is usually in good shape:
+
+- Console: `http://127.0.0.1:18080/console`
+- Web Admin: `http://127.0.0.1:18082/`
+
 ## Where To Start In The UI
 
 After the stack is up:
@@ -124,15 +193,32 @@ These paths matter most for first-time exploration:
 - `docs/`: architecture, usage, and design documentation
 - `samples/`: WASM and streaming examples
 
-## Key Docs
+## Docs And Entry Points
 
 - Architecture overview: [docs/project-architecture-overview-en.md](./docs/project-architecture-overview-en.md)
 - Docs index: [docs/INDEX.md](./docs/INDEX.md)
+- Local Docker quick guide: [docs/docker-local-guide-en.md](./docs/docker-local-guide-en.md)
+- Local Kind + Helm quick guide: [docs/kind-local-helm-guide-en.md](./docs/kind-local-helm-guide-en.md)
+- Formal release installation: [docs/release-installation-phase5-en.md](./docs/release-installation-phase5-en.md)
 - Web Admin overview: [docs/web-admin-overview-en.md](./docs/web-admin-overview-en.md)
 - Web Admin guide: [docs/web-admin-ui-guide-en.md](./docs/web-admin-ui-guide-en.md)
 - Console overview: [docs/spear-console-overview-en.md](./docs/spear-console-overview-en.md)
 - Samples guide: [docs/samples-build-guide-en.md](./docs/samples-build-guide-en.md)
 - HTTPS deployment: [deploy/docker/README-https.md](./deploy/docker/README-https.md)
+
+## Development And Contribution
+
+If you plan to extend the codebase or contribute changes, start with:
+
+- Docs index: [docs/INDEX.md](./docs/INDEX.md)
+- Deployment and validation scripts: [scripts/README.en.md](./scripts/README.en.md)
+- Samples and examples: [samples/README-en.md](./samples/README-en.md)
+
+In this repository, the usual local validation order is:
+
+1. Docker Compose
+2. `kind + Helm`
+3. Module-level tests and documentation updates
 
 ## License
 

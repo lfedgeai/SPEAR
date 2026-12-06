@@ -19,6 +19,36 @@ SPEAR 适合下面这类场景：
 - **SMS**：控制面、元数据服务、HTTP/gRPC 网关、Console 托管服务、Web Admin 托管服务
 - **SPEARlet**：节点侧 agent 与执行运行时，连接到 SMS 并实际运行 workload
 
+## 为什么用 SPEAR
+
+- 把控制面、节点运行时、Console 和 Web Admin 放在同一套系统里，便于本地验证和统一运维
+- 同时提供浏览器入口、HTTP/gRPC API 与节点侧执行链路，适合 task / execution 类工作负载
+- 本地默认可以直接用 Docker Compose 跑通，也可以用 `kind + Helm` 验证 Kubernetes 部署路径
+- 仓库内提供较完整的架构、API、实现与排障文档，便于后续扩展和维护
+
+## 30 秒快速开始
+
+对第一次接触 SPEAR 的使用者，最推荐的方式就是直接用 Docker Compose 启动：
+
+```bash
+docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+启动后先验证：
+
+```bash
+curl -fsS http://127.0.0.1:18080/health
+curl -I -fsS http://127.0.0.1:18080/console
+curl -I -fsS http://127.0.0.1:18082/
+```
+
+如果主链路正常，建议先打开：
+
+- Console：`http://127.0.0.1:18080/console`
+- Web Admin：`http://127.0.0.1:18082/`
+
+详细步骤见：[docs/docker-local-guide-zh.md](./docs/docker-local-guide-zh.md)
+
 ## 架构
 
 ![SPEAR 架构](docs/diagrams/spear-architecture.png)
@@ -37,13 +67,34 @@ SPEAR 适合下面这类场景：
 - Docker
 - Docker Compose v2，也就是 `docker compose`
 
-对于第一次接触 SPEAR 的使用者，最推荐的方式就是直接用 Docker Compose 启动。
+### 本地部署路径
+
+- `Docker Compose`
+  - 适合第一次上手和最快速的本地验证
+  - 详细说明见：[docs/docker-local-guide-zh.md](./docs/docker-local-guide-zh.md)
+- `kind + Helm`
+  - 适合在本地 Kubernetes 环境中验证 Helm 部署路径
+  - 详细说明见：[docs/kind-local-helm-guide-zh.md](./docs/kind-local-helm-guide-zh.md)
+
+### 正式 Release 路径
+
+- `GHCR 上的 Docker image`
+  - 适合直接拉取已发布的 `sms` / `spearlet` 容器镜像
+- `GHCR OCI 上的 Helm chart`
+  - 适合使用正式默认值直接安装已发布 chart
+  - 详细说明见：[docs/release-installation-phase5-zh.md](./docs/release-installation-phase5-zh.md)
+
+当前推荐边界：
+
+- `Docker Compose` 是默认本地开发与验证入口
+- `kind + Helm` 用于本地 Kubernetes 部署验证
+- 生产部署边界仍在持续演进，当前仓库优先保证本地开发与本地 K8s 验证体验
 
 ## 用 Docker Compose 运行
 
 ### HTTP 部署
 
-启动默认本地栈：
+最短命令：
 
 ```bash
 docker compose -f deploy/docker/compose.local.yaml up -d --build
@@ -68,6 +119,10 @@ docker compose -f deploy/docker/compose.local.yaml down
 ```bash
 docker compose -f deploy/docker/compose.local.yaml down -v
 ```
+
+更完整的 Docker 本地指南：
+
+- [docs/docker-local-guide-zh.md](./docs/docker-local-guide-zh.md)
 
 ### HTTPS 部署
 
@@ -98,6 +153,20 @@ HTTPS 详细说明：
 - `spearlet`：节点运行时
 - `https-proxy`：当叠加 `compose.https.yaml` 时启用的 Caddy TLS 入口
 
+## 如何确认启动成功
+
+最小验证闭环：
+
+```bash
+curl -fsS http://127.0.0.1:18080/health
+curl -fsS http://127.0.0.1:18081/health
+```
+
+如果返回 `healthy`，并且下面两个页面可以打开，通常说明本地栈已经可用：
+
+- Console：`http://127.0.0.1:18080/console`
+- Web Admin：`http://127.0.0.1:18082/`
+
 ## 启动后先看什么
 
 服务启动后，建议先访问：
@@ -122,15 +191,32 @@ HTTPS 详细说明：
 - `docs/`：架构、使用和设计文档
 - `samples/`：WASM 与流式示例
 
-## 关键文档
+## 文档与入口
 
 - 架构总览：[docs/project-architecture-overview-zh.md](./docs/project-architecture-overview-zh.md)
 - 文档索引：[docs/INDEX.md](./docs/INDEX.md)
+- Docker 本地快速指南：[docs/docker-local-guide-zh.md](./docs/docker-local-guide-zh.md)
+- Kind + Helm 本地快速指南：[docs/kind-local-helm-guide-zh.md](./docs/kind-local-helm-guide-zh.md)
+- 正式 Release 安装：[docs/release-installation-phase5-zh.md](./docs/release-installation-phase5-zh.md)
 - Web Admin 概览：[docs/web-admin-overview-zh.md](./docs/web-admin-overview-zh.md)
 - Web Admin 使用指南：[docs/web-admin-ui-guide-zh.md](./docs/web-admin-ui-guide-zh.md)
 - Console 概览：[docs/spear-console-overview-zh.md](./docs/spear-console-overview-zh.md)
 - Samples 构建指南：[docs/samples-build-guide-zh.md](./docs/samples-build-guide-zh.md)
 - HTTPS 部署说明：[deploy/docker/README-https.md](./deploy/docker/README-https.md)
+
+## 开发与贡献
+
+如果你准备继续开发或修改代码，建议先看：
+
+- 文档索引：[docs/INDEX.md](./docs/INDEX.md)
+- 仓库中的部署与验证脚本：[scripts/README.md](./scripts/README.md)
+- Samples 与示例：[samples/README-zh.md](./samples/README-zh.md)
+
+在这个仓库中，本地验证通常优先走：
+
+1. Docker Compose
+2. `kind + Helm`
+3. 对应模块测试与文档更新
 
 ## License
 

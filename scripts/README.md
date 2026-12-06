@@ -8,18 +8,12 @@ English README: [README.en.md](./README.en.md)
 
 ### e2e.sh
 
-- 用途：E2E 总入口，根据宿主 OS 与 `E2E_SUITES` 选择执行 kind / docker 套件。
+- 用途：E2E 总入口，根据宿主 OS 与 `E2E_SUITES` 选择执行 compose / docker 套件。
 - 典型用法：`make e2e`
 - 相关环境变量：
-  - `E2E_SUITES=kind|docker|compose|kind,docker|compose,docker`（默认 `auto`）
+  - `E2E_SUITES=docker|compose|compose,docker`（默认 `auto`）
   - `E2E_LINUX=1`（在非 Linux 上通过 `make e2e-linux` 走 Linux 二进制 + Docker）
 - 调用关系：被 Makefile 的 `e2e` target 调用。
-
-### e2e-kind.sh
-
-- 用途：使用 kind + Helm 在本机创建临时集群并跑 E2E 校验（包含构建镜像、load 到 kind、helm install、健康检查与简单验证）。
-- 典型用法：`make e2e`（macOS 默认走 kind 套件）或 `make e2e-kind`
-- 调用关系：被 `e2e.sh` 或 Makefile 的 `e2e-kind` target 调用。
 
 ### e2e-docker.sh
 

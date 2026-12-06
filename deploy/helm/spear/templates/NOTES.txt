@@ -1,12 +1,25 @@
-SPEAR installed. / SPEAR 已安装。
+1. Check SMS pods:
+   kubectl get pods -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=sms
 
-SMS Service / SMS 服务:
-  gRPC:  {{ include "spear.sms.fullname" . }}:{{ .Values.sms.service.grpcPort }}
-  HTTP:  {{ include "spear.sms.fullname" . }}:{{ .Values.sms.service.httpPort }}
+2. Port-forward the SMS HTTP endpoint:
+   kubectl port-forward svc/{{ include "spear.sms.fullname" . }} 18080:{{ .Values.sms.service.httpPort }}
 
-SPEARlet Workload / SPEARlet 工作负载:
-  Name:  {{ include "spear.spearlet.fullname" . }}
-  Kind:  {{ default "DaemonSet" .Values.spearlet.kind }}
+3. Open the local endpoints:
+   - Health: http://127.0.0.1:18080/health
+   - Console: http://127.0.0.1:18080/console
+   - Swagger: http://127.0.0.1:18080/swagger-ui
 
-Quick checks / 快速检查:
-  kubectl get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+4. If Web Admin is enabled, port-forward the admin port:
+   kubectl port-forward svc/{{ include "spear.sms.fullname" . }} 18082:{{ .Values.sms.service.adminPort }}
+
+{{- if .Values.rustfs.enabled }}
+5. Port-forward the embedded RustFS endpoints:
+   kubectl port-forward svc/{{ include "spear.rustfs.fullname" . }} 19000:{{ .Values.rustfs.service.apiPort }} 19001:{{ .Values.rustfs.service.consolePort }}
+{{- end }}
+
+{{- if .Values.ingress.enabled }}
+6. Ingress is enabled:
+   - Host: {{ if .Values.ingress.host }}{{ .Values.ingress.host }}{{ else }}<ingress-host>{{ end }}
+   - Console: {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ if .Values.ingress.host }}{{ .Values.ingress.host }}{{ else }}<ingress-host>{{ end }}/console
+   - Web Admin: {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ if .Values.ingress.host }}{{ .Values.ingress.host }}{{ else }}<ingress-host>{{ end }}/admin
+{{- end }}

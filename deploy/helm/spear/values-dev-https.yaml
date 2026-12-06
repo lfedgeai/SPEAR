@@ -1,0 +1,6 @@
+ingress:
+  enabled: true
+  host: spear.local
+  tls:
+    enabled: true
+    secretName: spear-dev-tls

@@ -4,7 +4,7 @@ This document describes how to configure `spearlet` AI backends and credentials.
 
 ## Where it lives
 
-The configuration is loaded from `SPEAR_CONFIG` (TOML) and rendered by Helm into `config.toml` for Kubernetes deployments.
+The configuration is loaded from `SPEAR_CONFIG` (TOML) and materialized into `config.toml` by the deployment layer for each environment.
 
 ## Credentials
 

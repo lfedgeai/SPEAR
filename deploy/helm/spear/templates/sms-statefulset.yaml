@@ -5,9 +5,10 @@ metadata:
   name: {{ include "spear.sms.fullname" . }}
   labels:
     {{- include "spear.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sms
 spec:
   serviceName: {{ include "spear.sms.fullname" . }}
-  replicas: 1
+  replicas: {{ .Values.sms.replicaCount }}
   selector:
     matchLabels:
       {{- include "spear.selectorLabels" . | nindent 6 }}
@@ -19,20 +20,11 @@ spec:
         app.kubernetes.io/component: sms
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/sms-configmap.yaml") . | sha256sum }}
-        {{- if .Values.sms.mcp.enabled }}
-        checksum/mcp: {{ include (print $.Template.BasePath "/sms-mcp-configmap.yaml") . | sha256sum }}
-        {{- end }}
     spec:
-      {{- with .Values.global.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
-      securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: sms
-          image: "{{ include "spear.image.repository" (list . .Values.sms) }}:{{ include "spear.image.tag" (list . .Values.sms) }}"
-          imagePullPolicy: {{ include "spear.image.pullPolicy" (list . .Values.sms) }}
+          image: "{{ .Values.sms.image.repository }}:{{ .Values.sms.image.tag }}"
+          imagePullPolicy: {{ .Values.sms.image.pullPolicy }}
           args:
             - sms
           env:
@@ -40,10 +32,12 @@ spec:
               value: /etc/sms/config.toml
             - name: HOME
               value: /tmp
-            - name: SMS_OBJECT_STORAGE_LOCAL_FS_ROOT_DIR
-              value: {{ .Values.sms.config.objectsDir | quote }}
-            - name: SMS_EXECUTION_LOGS_DIR
-              value: {{ .Values.sms.config.executionLogsDir | quote }}
+            {{- if and .Values.rustfs.enabled (eq .Values.sms.config.objectStorage.backend "rustfs") }}
+            - name: SMS_OBJECT_STORAGE_RUSTFS_ACCESS_KEY
+              value: {{ .Values.rustfs.auth.accessKey | quote }}
+            - name: SMS_OBJECT_STORAGE_RUSTFS_SECRET_KEY
+              value: {{ .Values.rustfs.auth.secretKey | quote }}
+            {{- end }}
           {{- with .Values.sms.extraEnv }}
             {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -58,29 +52,10 @@ spec:
             - name: config
               mountPath: /etc/sms
               readOnly: true
-            {{- if .Values.sms.mcp.enabled }}
-            - name: mcp
-              mountPath: /etc/sms/mcp.d
-              readOnly: true
-            {{- end }}
             - name: tmp
               mountPath: /tmp
             - name: data
-              mountPath: {{ .Values.sms.config.database.path }}
-            - name: data
-              mountPath: {{ .Values.sms.config.objectsDir }}
-            {{- if and (ne .Values.sms.config.executionLogsDir .Values.sms.config.objectsDir) (ne .Values.sms.config.executionLogsDir .Values.sms.config.database.path) }}
-            - name: data
-              mountPath: {{ .Values.sms.config.executionLogsDir }}
-            {{- end }}
-          livenessProbe:
-            httpGet:
-              path: /health
-              port: http
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 2
-            failureThreshold: 6
+              mountPath: /var/lib/spear
           readinessProbe:
             httpGet:
               path: /health
@@ -88,20 +63,19 @@ spec:
             initialDelaySeconds: 2
             periodSeconds: 5
             timeoutSeconds: 2
-            failureThreshold: 6
-          securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
           resources:
             {{- toYaml .Values.sms.resources | nindent 12 }}
       volumes:
         - name: config
           configMap:
             name: {{ include "spear.sms.fullname" . }}
-        {{- if .Values.sms.mcp.enabled }}
-        - name: mcp
-          configMap:
-            name: {{ include "spear.sms.fullname" . }}-mcp
-        {{- end }}
         - name: tmp
           emptyDir: {}
         {{- if not .Values.sms.persistence.enabled }}
@@ -114,14 +88,15 @@ spec:
         name: data
         labels:
           {{- include "spear.labels" . | nindent 10 }}
+          app.kubernetes.io/component: sms
       spec:
         accessModes:
           {{- toYaml .Values.sms.persistence.accessModes | nindent 10 }}
         resources:
           requests:
             storage: {{ .Values.sms.persistence.size }}
-        {{- if .Values.sms.persistence.storageClass }}
-        storageClassName: {{ .Values.sms.persistence.storageClass | quote }}
+        {{- if .Values.sms.persistence.storageClassName }}
+        storageClassName: {{ .Values.sms.persistence.storageClassName | quote }}
         {{- end }}
   {{- end }}
 {{- end -}}

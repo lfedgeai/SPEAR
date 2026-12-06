@@ -5,6 +5,7 @@ metadata:
   name: {{ include "spear.spearlet.fullname" . }}
   labels:
     {{- include "spear.labels" . | nindent 4 }}
+    app.kubernetes.io/component: spearlet
 spec:
   type: {{ .Values.spearlet.service.type }}
   selector:

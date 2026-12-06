@@ -4,8 +4,75 @@ on:
     tags:
       - 'v*.*.*' # Only run on version tags. / 仅在版本标签推送时触发
 
+env:
+  RELEASE_IMAGE_PLATFORMS: linux/amd64,linux/arm64 # Publish release images for both primary Linux CPU architectures. / 为两种主要 Linux CPU 架构发布 release 镜像。
+
 jobs:
-  create-release:
+  build-release-binaries:
+    name: Build release binaries (${{ matrix.asset_suffix }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # Read the release source tree for cross builds. / 读取 release 源码供交叉编译使用
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            asset_suffix: linux-amd64-gnu
+          - target: aarch64-unknown-linux-gnu
+            asset_suffix: linux-arm64-gnu
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Fetch full history for reproducible release metadata. / 拉取完整历史，保证 release 元数据可复现
+          fetch-tags: true # Keep version tag metadata available in matrix jobs. / 保留版本标签元数据供矩阵任务使用
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cross
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cross
+
+      - name: Build web assets
+        run: |
+          set -euo pipefail
+          make web-admin-build web-console-build
+
+      - name: Build release binaries for target
+        env:
+          TARGET_TRIPLE: ${{ matrix.target }}
+          ASSET_SUFFIX: ${{ matrix.asset_suffix }}
+        run: |
+          set -euo pipefail
+          SKIP_PROTOC=1 CROSS_CONTAINER_ENV_SKIP_PROTOC=1 DOCKER_DEFAULT_PLATFORM=linux/amd64 cross build \
+            --release \
+            --locked \
+            --target "${TARGET_TRIPLE}" \
+            --bin sms \
+            --bin spearlet
+
+          mkdir -p "dist/release-binaries/${ASSET_SUFFIX}"
+          cp "target/${TARGET_TRIPLE}/release/sms" "dist/release-binaries/${ASSET_SUFFIX}/sms-${ASSET_SUFFIX}"
+          cp "target/${TARGET_TRIPLE}/release/spearlet" "dist/release-binaries/${ASSET_SUFFIX}/spearlet-${ASSET_SUFFIX}"
+
+      - name: Upload release binary artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-binaries-${{ matrix.asset_suffix }}
+          path: dist/release-binaries/${{ matrix.asset_suffix }}/
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish release artifacts
+    needs: build-release-binaries
     runs-on: ubuntu-latest
     permissions:
       contents: write # Allow creating releases and uploading assets. / 允许创建 release 并上传附件
@@ -20,8 +87,18 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@v4
 
+      - name: Setup QEMU
+        uses: docker/setup-qemu-action@v3
+
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
+
+      - name: Download release binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-binaries-*
+          path: dist/release
+          merge-multiple: true
 
       - name: Compute release metadata
         id: release_meta
@@ -92,13 +169,6 @@ jobs:
             exit 1
           fi
 
-      - name: Install system dependencies and build release binaries
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev
-          make build-release
-
       - name: Lint and package Helm chart
         run: |
           set -euo pipefail
@@ -118,7 +188,7 @@ jobs:
         with:
           context: .
           file: deploy/docker/sms/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ env.RELEASE_IMAGE_PLATFORMS }}
           push: true
           tags: |
             ${{ steps.release_meta.outputs.sms_image }}:${{ github.ref_name }}
@@ -129,7 +199,7 @@ jobs:
         with:
           context: .
           file: deploy/docker/spearlet/Dockerfile
-          platforms: linux/amd64
+          platforms: ${{ env.RELEASE_IMAGE_PLATFORMS }}
           push: true
           tags: |
             ${{ steps.release_meta.outputs.spearlet_image }}:${{ github.ref_name }}
@@ -150,12 +220,22 @@ jobs:
       - name: Stage release assets
         run: |
           set -euo pipefail
-          cp target/release/sms dist/release/sms-linux-amd64
-          cp target/release/spearlet dist/release/spearlet-linux-amd64
+
+          for binary in \
+            sms-linux-amd64-gnu \
+            sms-linux-arm64-gnu \
+            spearlet-linux-amd64-gnu \
+            spearlet-linux-arm64-gnu
+          do
+            if [ ! -f "dist/release/${binary}" ]; then
+              echo "Missing release binary asset: ${binary}"
+              exit 1
+            fi
+          done
 
           (
             cd dist/release
-            sha256sum sms-linux-amd64 spearlet-linux-amd64 spear-*.tgz > SHA256SUMS
+            sha256sum sms-linux-* spearlet-linux-* spear-*.tgz > SHA256SUMS
           )
 
       - name: Create GitHub Release
@@ -168,21 +248,171 @@ jobs:
             SPEAR release version ${{ github.ref_name }}.
 
             Assets:
-            - sms-linux-amd64
-            - spearlet-linux-amd64
+            - sms-linux-amd64-gnu
+            - sms-linux-arm64-gnu
+            - spearlet-linux-amd64-gnu
+            - spearlet-linux-arm64-gnu
             - spear-${{ steps.release_meta.outputs.version }}.tgz
             - SHA256SUMS
 
             Container images:
             - ${{ steps.release_meta.outputs.sms_image }}:${{ github.ref_name }}
             - ${{ steps.release_meta.outputs.spearlet_image }}:${{ github.ref_name }}
+            - platforms: ${{ env.RELEASE_IMAGE_PLATFORMS }}
 
             Helm OCI chart:
             - oci://ghcr.io/${{ steps.release_meta.outputs.owner_lc }}/charts/spear --version ${{ steps.release_meta.outputs.version }}
           files: |
-            dist/release/sms-linux-amd64
-            dist/release/spearlet-linux-amd64
+            dist/release/sms-linux-*
+            dist/release/spearlet-linux-*
             dist/release/spear-*.tgz
             dist/release/SHA256SUMS
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # Use the GitHub-provided token. / 使用 GitHub 提供的令牌
+
+  release-smoke:
+    name: Smoke test published release
+    needs: publish-release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # Read back the published GitHub Release assets. / 读取刚发布的 GitHub Release 附件
+      packages: read # Pull published images and OCI charts for validation. / 拉取已发布镜像和 OCI chart 做校验
+    steps:
+      - name: Setup Helm
+        uses: azure/setup-helm@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Compute release metadata
+        id: release_meta
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+
+          VERSION="${TAG_NAME#v}"
+          OWNER_LC="$(printf '%s' "${REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "owner_lc=${OWNER_LC}" >> "${GITHUB_OUTPUT}"
+          echo "sms_image=ghcr.io/${OWNER_LC}/spear-sms" >> "${GITHUB_OUTPUT}"
+          echo "spearlet_image=ghcr.io/${OWNER_LC}/spear-spearlet" >> "${GITHUB_OUTPUT}"
+          echo "chart_ref=oci://ghcr.io/${OWNER_LC}/charts/spear" >> "${GITHUB_OUTPUT}"
+
+      - name: Download release assets from GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release-smoke/assets
+          downloaded=0
+
+          for attempt in 1 2 3; do
+            if gh release download "${GITHUB_REF_NAME}" \
+              --dir dist/release-smoke/assets \
+              --pattern "sms-linux-*" \
+              --pattern "spearlet-linux-*" \
+              --pattern "spear-*.tgz" \
+              --pattern "SHA256SUMS"
+            then
+              downloaded=1
+              break
+            fi
+
+            echo "Release assets are not visible yet, retrying in 5 seconds... / Release 附件暂时不可见，5 秒后重试..."
+            sleep 5
+          done
+
+          if [ "${downloaded}" -eq 1 ]; then
+            exit 0
+          fi
+
+          echo "Failed to download release assets after retries. / 多次重试后仍无法下载 release 附件。"
+          exit 1
+
+      - name: Verify release asset integrity
+        run: |
+          set -euo pipefail
+          cd dist/release-smoke/assets
+
+          for binary in \
+            sms-linux-amd64-gnu \
+            sms-linux-arm64-gnu \
+            spearlet-linux-amd64-gnu \
+            spearlet-linux-arm64-gnu
+          do
+            if [ ! -f "${binary}" ]; then
+              echo "Missing release asset: ${binary}"
+              exit 1
+            fi
+          done
+
+          sha256sum -c SHA256SUMS
+
+      - name: Login to GHCR for smoke validation
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify multi-arch image manifests
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          SMS_IMAGE: ${{ steps.release_meta.outputs.sms_image }}
+          SPEARLET_IMAGE: ${{ steps.release_meta.outputs.spearlet_image }}
+        run: |
+          set -euo pipefail
+
+          for image in "${SMS_IMAGE}:${TAG_NAME}" "${SPEARLET_IMAGE}:${TAG_NAME}"; do
+            inspect_output="$(docker buildx imagetools inspect "${image}")"
+            printf '%s\n' "${inspect_output}"
+            printf '%s\n' "${inspect_output}" | grep -q 'linux/amd64'
+            printf '%s\n' "${inspect_output}" | grep -q 'linux/arm64'
+          done
+
+      - name: Login to GHCR for Helm OCI smoke validation
+        run: |
+          set -euo pipefail
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io \
+            --username "${{ github.actor }}" \
+            --password-stdin
+
+      - name: Pull and render Helm OCI chart
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          CHART_REF: ${{ steps.release_meta.outputs.chart_ref }}
+          SMS_IMAGE: ${{ steps.release_meta.outputs.sms_image }}
+          SPEARLET_IMAGE: ${{ steps.release_meta.outputs.spearlet_image }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/release-smoke/chart
+
+          for attempt in 1 2 3; do
+            if helm pull "${CHART_REF}" \
+              --version "${TAG_NAME#v}" \
+              --destination dist/release-smoke/chart
+            then
+              break
+            fi
+
+            if [ "${attempt}" -eq 3 ]; then
+              echo "Failed to pull Helm OCI chart after retries. / 多次重试后仍无法拉取 Helm OCI chart。"
+              exit 1
+            fi
+
+            echo "Helm OCI chart is not visible yet, retrying in 5 seconds... / Helm OCI chart 暂时不可见，5 秒后重试..."
+            sleep 5
+          done
+
+          chart_file="$(find dist/release-smoke/chart -maxdepth 1 -type f -name 'spear-*.tgz' | head -n 1)"
+          if [ -z "${chart_file}" ]; then
+            echo "Chart package was not downloaded. / 未下载到 chart 包。"
+            exit 1
+          fi
+
+          helm template spear "${chart_file}" > dist/release-smoke/rendered.yaml
+          grep -q "${SMS_IMAGE}:${TAG_NAME}" dist/release-smoke/rendered.yaml
+          grep -q "${SPEARLET_IMAGE}:${TAG_NAME}" dist/release-smoke/rendered.yaml

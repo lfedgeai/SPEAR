@@ -62,7 +62,7 @@ The current Phase 2 GitHub Release uploads these files:
 
 - `sms-linux-amd64`
 - `spearlet-linux-amd64`
-- `spear-<chart-version>.tgz`
+- `spear-<version>.tgz`
 - `SHA256SUMS`
 
 Where:
@@ -71,8 +71,8 @@ Where:
   - Linux AMD64 release binary for `sms`
 - `spearlet-linux-amd64`
   - Linux AMD64 release binary for `spearlet`
-- `spear-<chart-version>.tgz`
-  - the chart package produced by `helm package deploy/helm/spear`
+- `spear-<version>.tgz`
+  - the chart package produced by `helm package deploy/helm/spear`, such as `spear-0.2.3.tgz`
 - `SHA256SUMS`
   - SHA256 checksums for the assets in the release
 
@@ -107,7 +107,7 @@ chmod +x sms-linux-amd64 spearlet-linux-amd64
 
 Users can download:
 
-- `spear-<chart-version>.tgz`
+- `spear-<version>.tgz`
 
 Then install it directly:
 

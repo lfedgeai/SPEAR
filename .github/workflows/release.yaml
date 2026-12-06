@@ -170,7 +170,7 @@ jobs:
             Assets:
             - sms-linux-amd64
             - spearlet-linux-amd64
-            - spear-<chart-version>.tgz
+            - spear-${{ steps.release_meta.outputs.version }}.tgz
             - SHA256SUMS
 
             Container images:

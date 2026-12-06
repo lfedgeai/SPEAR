@@ -23,7 +23,7 @@
 - 构建并推送 `sms` image 到 GHCR
 - 构建并推送 `spearlet` image 到 GHCR
 - 登录 GHCR 的 Helm OCI registry
-- 把 `spear-<chart-version>.tgz` 推送到 `oci://ghcr.io/<owner>/charts`
+- 把 `spear-<version>.tgz` 推送到 `oci://ghcr.io/<owner>/charts`
 
 其中 `<owner>` 使用 GitHub repository owner 的小写形式。
 
@@ -123,7 +123,7 @@ Phase 3/4 当前不做：
 1. GitHub Release 页面仍有：
    - `sms-linux-amd64`
    - `spearlet-linux-amd64`
-   - `spear-<chart-version>.tgz`
+   - `spear-<version>.tgz`
    - `SHA256SUMS`
 2. GHCR 中存在：
    - `ghcr.io/<owner>/spear-sms:vX.Y.Z`

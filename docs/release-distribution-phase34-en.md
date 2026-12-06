@@ -23,7 +23,7 @@ When a `vX.Y.Z` tag is pushed, in addition to the existing Phase 2 binary and ch
 - builds and pushes the `sms` image to GHCR
 - builds and pushes the `spearlet` image to GHCR
 - logs in to the GHCR Helm OCI registry
-- pushes `spear-<chart-version>.tgz` to `oci://ghcr.io/<owner>/charts`
+- pushes `spear-<version>.tgz` to `oci://ghcr.io/<owner>/charts`
 
 Here `<owner>` is the lowercased GitHub repository owner.
 
@@ -123,7 +123,7 @@ After a successful release, all of the following should hold:
 1. The GitHub Release page still contains:
    - `sms-linux-amd64`
    - `spearlet-linux-amd64`
-   - `spear-<chart-version>.tgz`
+   - `spear-<version>.tgz`
    - `SHA256SUMS`
 2. GHCR contains:
    - `ghcr.io/<owner>/spear-sms:vX.Y.Z`

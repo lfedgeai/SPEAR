@@ -62,7 +62,7 @@ workflow 在真正构建 release 之前，会先检查以下版本字段是否�
 
 - `sms-linux-amd64`
 - `spearlet-linux-amd64`
-- `spear-<chart-version>.tgz`
+- `spear-<version>.tgz`
 - `SHA256SUMS`
 
 其中：
@@ -71,8 +71,8 @@ workflow 在真正构建 release 之前，会先检查以下版本字段是否�
   - Linux AMD64 的 `sms` release 二进制
 - `spearlet-linux-amd64`
   - Linux AMD64 的 `spearlet` release 二进制
-- `spear-<chart-version>.tgz`
-  - 通过 `helm package deploy/helm/spear` 打包出的 chart
+- `spear-<version>.tgz`
+  - 通过 `helm package deploy/helm/spear` 打包出的 chart，例如 `spear-0.2.3.tgz`
 - `SHA256SUMS`
   - 当前 release 附件的 SHA256 校验和
 
@@ -107,7 +107,7 @@ chmod +x sms-linux-amd64 spearlet-linux-amd64
 
 用户可以从 GitHub Release 页面下载：
 
-- `spear-<chart-version>.tgz`
+- `spear-<version>.tgz`
 
 然后直接安装：
 

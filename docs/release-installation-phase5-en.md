@@ -18,9 +18,9 @@ In the current repository state:
 The current Helm default image values are:
 
 - `sms.image.repository = ghcr.io/lfedgeai/spear-sms`
-- `sms.image.tag = v0.2.2`
+- `sms.image.tag = v0.2.3`
 - `spearlet.image.repository = ghcr.io/lfedgeai/spear-spearlet`
-- `spearlet.image.tag = v0.2.2`
+- `spearlet.image.tag = v0.2.3`
 
 This means the formal chart defaults are already aligned with the formal distribution artifacts from Phase 3/4.
 
@@ -45,8 +45,8 @@ These two paths are now decoupled and no longer interfere with each other.
 ### 1. Pull Docker images directly
 
 ```bash
-docker pull ghcr.io/lfedgeai/spear-sms:v0.2.2
-docker pull ghcr.io/lfedgeai/spear-spearlet:v0.2.2
+docker pull ghcr.io/lfedgeai/spear-sms:v0.2.3
+docker pull ghcr.io/lfedgeai/spear-spearlet:v0.2.3
 ```
 
 If you want to follow the latest stable release instead:
@@ -60,7 +60,7 @@ docker pull ghcr.io/lfedgeai/spear-spearlet:latest
 
 ```bash
 helm install spear oci://ghcr.io/lfedgeai/charts/spear \
-  --version 0.2.2 \
+  --version 0.2.3 \
   -n spear \
   --create-namespace
 ```
@@ -68,8 +68,8 @@ helm install spear oci://ghcr.io/lfedgeai/charts/spear \
 If you only want to inspect it first:
 
 ```bash
-helm pull oci://ghcr.io/lfedgeai/charts/spear --version 0.2.2
-helm show values oci://ghcr.io/lfedgeai/charts/spear --version 0.2.2
+helm pull oci://ghcr.io/lfedgeai/charts/spear --version 0.2.3
+helm show values oci://ghcr.io/lfedgeai/charts/spear --version 0.2.3
 ```
 
 ### 3. Install the dev path

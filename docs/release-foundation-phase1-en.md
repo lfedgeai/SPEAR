@@ -12,14 +12,14 @@ This document defines Phase 1 of the SPEAR release workflow: align the version b
 ## Current Baseline
 
 - Existing GitHub release version: `v0.2.2`
-- Phase 1 continues from `v0.2.2` as the shared baseline
-- Before any new formal release is created, the internal repository version fields are aligned to `0.2.2`
+- Current planned next release: `v0.2.3`
+- Before any new formal release is created, the internal repository version fields are aligned to `0.2.3`
 
 The internal version fields aligned in this phase are:
 
-- `Cargo.toml` -> `0.2.2`
-- `deploy/helm/spear/Chart.yaml` `version` -> `0.2.2`
-- `deploy/helm/spear/Chart.yaml` `appVersion` -> `0.2.2`
+- `Cargo.toml` -> `0.2.3`
+- `deploy/helm/spear/Chart.yaml` `version` -> `0.2.3`
+- `deploy/helm/spear/Chart.yaml` `appVersion` -> `0.2.3`
 
 ## Artifact Boundary
 
@@ -56,7 +56,7 @@ This keeps the release boundary clean and avoids mixing development convenience 
 ### Git tags
 
 - Formal external versions use `vX.Y.Z`
-- The current baseline version is `v0.2.2`
+- The current target version being prepared is `v0.2.3`
 - Future releases must increment from this version instead of restarting from `0.1.x`
 
 ### Cargo version
@@ -68,7 +68,7 @@ This keeps the release boundary clean and avoids mixing development convenience 
 
 - `Chart.yaml version` is the chart version
 - `Chart.yaml appVersion` is the default SPEAR application version the chart points to
-- In the current phase, both are aligned to `0.2.2`
+- In the current phase, both are aligned to `0.2.3`
 
 If the chart and application need to evolve independently later, that decision can be made separately.
 
@@ -101,7 +101,7 @@ Those changes are deferred to later phases:
 
 After Phase 1, the repository should follow these conventions:
 
-1. The release line continues from `v0.2.2`
+1. The release line continues from `v0.2.2` toward `v0.2.3`
 2. SPEAR-owned formal artifacts are limited to three groups:
    - `sms` / `spearlet` binaries
    - `spear-sms` / `spear-spearlet` container images
@@ -114,7 +114,7 @@ After Phase 1, the repository should follow these conventions:
 
 Phase 1 is complete when all of the following are true:
 
-- the internal repository version baseline is aligned to `0.2.2`
+- the internal repository version baseline is aligned to `0.2.3`
 - release artifact names and boundaries are documented
 - the boundary between the local development path and the formal release path is documented
 - the follow-up phase order is clear

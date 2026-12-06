@@ -62,8 +62,8 @@
 
 ### 默认值指向正式 release 镜像
 
-- `values.yaml` 当前默认使用 `ghcr.io/lfedgeai/spear-sms:v0.2.2`
-- `values.yaml` 当前默认使用 `ghcr.io/lfedgeai/spear-spearlet:v0.2.2`
+- `values.yaml` 当前默认使用 `ghcr.io/lfedgeai/spear-sms:v0.2.3`
+- `values.yaml` 当前默认使用 `ghcr.io/lfedgeai/spear-spearlet:v0.2.3`
 - 这让正式 Helm 安装可以直接使用默认值，而不需要再额外 `--set` image repository 和 tag
 
 ### HTTPS 通过 Ingress 提供

@@ -1,6 +1,6 @@
 # SPEAR 发布交付 Phase 2
 
-本文档描述 SPEAR 发布体系的 Phase 2：基于已有的 `v0.2.2` 基线，建立最小可用的 GitHub Release 交付闭环。
+本文档描述 SPEAR 发布体系的 Phase 2：基于现有 `v0.2.2` 发布线继续推进，并以即将发布的 `v0.2.3` 作为当前示例版本，建立最小可用的 GitHub Release 交付闭环。
 
 ## 目标
 
@@ -99,7 +99,7 @@ chmod +x sms-linux-amd64 spearlet-linux-amd64
 然后直接安装：
 
 ```bash
-helm upgrade --install spear ./spear-0.2.2.tgz \
+helm upgrade --install spear ./spear-0.2.3.tgz \
   -n spear \
   --create-namespace \
   -f deploy/helm/spear/values-dev.yaml

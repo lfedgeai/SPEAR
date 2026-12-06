@@ -62,8 +62,8 @@ This document describes the newly rebuilt Helm skeleton in the repository. Its g
 
 ### Default values point to formal release images
 
-- `values.yaml` currently defaults to `ghcr.io/lfedgeai/spear-sms:v0.2.2`
-- `values.yaml` currently defaults to `ghcr.io/lfedgeai/spear-spearlet:v0.2.2`
+- `values.yaml` currently defaults to `ghcr.io/lfedgeai/spear-sms:v0.2.3`
+- `values.yaml` currently defaults to `ghcr.io/lfedgeai/spear-spearlet:v0.2.3`
 - This allows formal Helm installation to use the default values directly without extra `--set` overrides for image repository and tag
 
 ### HTTPS is provided through Ingress

@@ -1,6 +1,6 @@
 # SPEAR Release Delivery Phase 2
 
-This document describes Phase 2 of the SPEAR release workflow: starting from the existing `v0.2.2` baseline, build the minimum GitHub Release delivery loop.
+This document describes Phase 2 of the SPEAR release workflow: continue from the existing `v0.2.2` release line and use the upcoming `v0.2.3` release as the current example while building the minimum GitHub Release delivery loop.
 
 ## Goal
 
@@ -99,7 +99,7 @@ Users can download:
 Then install it directly:
 
 ```bash
-helm upgrade --install spear ./spear-0.2.2.tgz \
+helm upgrade --install spear ./spear-0.2.3.tgz \
   -n spear \
   --create-namespace \
   -f deploy/helm/spear/values-dev.yaml

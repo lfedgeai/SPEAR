@@ -39,7 +39,7 @@ sms:
   replicaCount: 1
   image:
     repository: ghcr.io/lfedgeai/spear-sms
-    tag: v0.2.2
+    tag: v0.2.3
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP
@@ -99,7 +99,7 @@ spearlet:
     replicaCount: 1
   image:
     repository: ghcr.io/lfedgeai/spear-spearlet
-    tag: v0.2.2
+    tag: v0.2.3
     pullPolicy: IfNotPresent
   service:
     enabled: false

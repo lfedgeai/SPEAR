@@ -12,14 +12,14 @@
 ## 当前基线
 
 - GitHub 已存在的发布版本：`v0.2.2`
-- Phase 1 采用 `v0.2.2` 作为统一基线继续推进
-- 在进入新的正式 release 之前，仓库内部版本字段先对齐到 `0.2.2`
+- 当前准备中的下一版发布：`v0.2.3`
+- 在进入新的正式 release 之前，仓库内部版本字段先对齐到 `0.2.3`
 
 当前已对齐的内部版本字段：
 
-- `Cargo.toml` -> `0.2.2`
-- `deploy/helm/spear/Chart.yaml` `version` -> `0.2.2`
-- `deploy/helm/spear/Chart.yaml` `appVersion` -> `0.2.2`
+- `Cargo.toml` -> `0.2.3`
+- `deploy/helm/spear/Chart.yaml` `version` -> `0.2.3`
+- `deploy/helm/spear/Chart.yaml` `appVersion` -> `0.2.3`
 
 ## Artifact 边界
 
@@ -56,7 +56,7 @@ Phase 1 先明确 SPEAR 的对外发布边界，不在这一阶段完成所有�
 ### Git tag
 
 - 对外正式版本统一使用 `vX.Y.Z`
-- 当前基线版本为 `v0.2.2`
+- 当前准备中的目标版本为 `v0.2.3`
 - 后续新 release 必须从这个版本继续递增，而不是再回退到 `0.1.x`
 
 ### Cargo 版本
@@ -68,7 +68,7 @@ Phase 1 先明确 SPEAR 的对外发布边界，不在这一阶段完成所有�
 
 - `Chart.yaml version` 表示 chart 自身版本
 - `Chart.yaml appVersion` 表示默认对应的 SPEAR 应用版本
-- 在当前阶段，两者都统一对齐到 `0.2.2`
+- 在当前阶段，两者都统一对齐到 `0.2.3`
 
 后续如果 chart 与应用版本演进节奏分离，再单独讨论是否拆开。
 
@@ -101,7 +101,7 @@ Phase 1 刻意不做下面这些事情：
 
 在 Phase 1 完成后，仓库内应遵循以下约定：
 
-1. 发布基线从 `v0.2.2` 继续
+1. 发布线继续从 `v0.2.2` 往 `v0.2.3` 推进
 2. SPEAR 自己维护的正式 artifact 只有三类：
    - `sms` / `spearlet` 二进制
    - `spear-sms` / `spear-spearlet` 镜像
@@ -114,7 +114,7 @@ Phase 1 刻意不做下面这些事情：
 
 满足下面条件即可认为 Phase 1 完成：
 
-- 仓库内部版本基线已统一到 `0.2.2`
+- 仓库内部版本基线已统一到 `0.2.3`
 - 发布 artifact 的命名和边界已文档化
 - 本地开发路径与正式发布路径的职责边界已文档化
 - 后续 phase 的推进顺序已明确

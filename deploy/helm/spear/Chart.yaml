@@ -2,5 +2,5 @@ apiVersion: v2
 name: spear
 description: Clean Helm v2 skeleton for SPEAR SMS and SPEARlet
 type: application
-version: 0.2.2
-appVersion: "0.2.2"
+version: 0.2.3
+appVersion: "0.2.3"

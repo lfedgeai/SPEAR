@@ -18,9 +18,9 @@ Phase 5 的核心目标不是新增新的分发通道，而是让“正式 relea
 当前 Helm 默认镜像值为：
 
 - `sms.image.repository = ghcr.io/lfedgeai/spear-sms`
-- `sms.image.tag = v0.2.2`
+- `sms.image.tag = v0.2.3`
 - `spearlet.image.repository = ghcr.io/lfedgeai/spear-spearlet`
-- `spearlet.image.tag = v0.2.2`
+- `spearlet.image.tag = v0.2.3`
 
 这意味着正式 chart 默认值已经和 Phase 3/4 的正式分发产物对齐。
 
@@ -45,8 +45,8 @@ Phase 5 的核心目标不是新增新的分发通道，而是让“正式 relea
 ### 1. 直接拉取 Docker image
 
 ```bash
-docker pull ghcr.io/lfedgeai/spear-sms:v0.2.2
-docker pull ghcr.io/lfedgeai/spear-spearlet:v0.2.2
+docker pull ghcr.io/lfedgeai/spear-sms:v0.2.3
+docker pull ghcr.io/lfedgeai/spear-spearlet:v0.2.3
 ```
 
 如果你希望跟随最新稳定 release，也可以使用：
@@ -60,7 +60,7 @@ docker pull ghcr.io/lfedgeai/spear-spearlet:latest
 
 ```bash
 helm install spear oci://ghcr.io/lfedgeai/charts/spear \
-  --version 0.2.2 \
+  --version 0.2.3 \
   -n spear \
   --create-namespace
 ```
@@ -68,8 +68,8 @@ helm install spear oci://ghcr.io/lfedgeai/charts/spear \
 如果你只想先拉下来检查：
 
 ```bash
-helm pull oci://ghcr.io/lfedgeai/charts/spear --version 0.2.2
-helm show values oci://ghcr.io/lfedgeai/charts/spear --version 0.2.2
+helm pull oci://ghcr.io/lfedgeai/charts/spear --version 0.2.3
+helm show values oci://ghcr.io/lfedgeai/charts/spear --version 0.2.3
 ```
 
 ### 3. 安装 dev 路径

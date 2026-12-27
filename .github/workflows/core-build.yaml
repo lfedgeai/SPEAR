@@ -15,7 +15,11 @@ concurrency:
 jobs:
   SPEAR-Build:
     name: Make & Run SPEAR Tests
-    runs-on: ubuntu-latest
+    # Pin the Linux runner to the current LTS so vendored RocksDB keeps building
+    # against a stable toolchain instead of drifting with ubuntu-latest images.
+    # / 将 Linux runner 固定在当前 LTS，避免 ubuntu-latest 镜像漂移后让
+    # vendored RocksDB 在新的系统编译链上出现不兼容构建失败。
+    runs-on: ubuntu-24.04
     steps:
     - name: Read warehouse contents
       uses: actions/checkout@v4

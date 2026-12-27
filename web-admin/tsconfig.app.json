@@ -28,6 +28,7 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["src"]
+  "include": ["src"],
+  // Vitest files use the test project's Node and DOM types. / Vitest 文件使用测试项目的 Node 和 DOM 类型。
+  "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"]
 }
-

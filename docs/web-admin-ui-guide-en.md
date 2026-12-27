@@ -328,4 +328,5 @@ identity instead of synchronously resetting state in effects. This is not a task
 - [backend-support-matrix-en.md](./backend-support-matrix-en.md) for supported backend kinds, providers, and operations
 - [ai-backend-unified-control-plane-design-en.md](./ai-backend-unified-control-plane-design-en.md) for the control-plane model behind AI Backends / AI Models
 - [ui-tests-guide-en.md](./ui-tests-guide-en.md) for frontend test guidance
+- Run both `make web-admin-build` and `make web-admin-test` when changing tests. The build type-checks browser code and Vitest files in separate TypeScript projects before bundling; the test target executes the assertions.
 - [ollama-discovery-en.md](./ollama-discovery-en.md) for Ollama-specific discovery behavior

@@ -330,4 +330,5 @@ Console 运行时详情使用
 - [backend-support-matrix-zh.md](./backend-support-matrix-zh.md) 说明当前支持的 backend kind、provider 与 operation
 - [ai-backend-unified-control-plane-design-zh.md](./ai-backend-unified-control-plane-design-zh.md) 说明 AI Backends / AI Models 背后的控制面模型
 - [ui-tests-guide-zh.md](./ui-tests-guide-zh.md) 说明前端测试方式
+- 修改测试后，同时运行 `make web-admin-build` 和 `make web-admin-test`。构建目标会在打包前使用独立的 TypeScript 项目分别检查浏览器代码和 Vitest 文件；测试目标负责执行断言。
 - [ollama-discovery-zh.md](./ollama-discovery-zh.md) 说明 Ollama 发现逻辑

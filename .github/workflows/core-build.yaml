@@ -60,9 +60,12 @@ jobs:
         # does not leave the workflow with stale package metadata.
         # / 在安装 runner 依赖前先刷新 apt 索引，避免镜像切换导致工作流使用过期的包索引。
         sudo apt-get update
-        # Install lld so Linux builds can use a lower-memory linker for the large SMS binary.
-        # / 安装 lld，让 Linux 构建在链接大型 SMS 二进制时使用更省内存的 linker。
-        sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev lld
+        # Install both clang and lld because the Linux Cargo config now selects
+        # clang as the linker and asks it to delegate to lld for lower link-time
+        # memory usage on the large SMS binary.
+        # / 同时安装 clang 与 lld，因为 Linux Cargo 配置现在使用 clang 作为
+        # linker，并委托 lld 降低大型 SMS 二进制在链接阶段的内存占用。
+        sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev clang lld
         # curl -fsSL https://get.docker.com -o get-docker.sh
         # sudo sh get-docker.sh
         make

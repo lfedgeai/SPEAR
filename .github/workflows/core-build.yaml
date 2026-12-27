@@ -64,12 +64,12 @@ jobs:
         # does not leave the workflow with stale package metadata.
         # / 在安装 runner 依赖前先刷新 apt 索引，避免镜像切换导致工作流使用过期的包索引。
         sudo apt-get update
-        # Install both clang and lld because the Linux Cargo config now selects
-        # clang as the linker and asks it to delegate to lld for lower link-time
-        # memory usage on the large SMS binary.
-        # / 同时安装 clang 与 lld，因为 Linux Cargo 配置现在使用 clang 作为
-        # linker，并委托 lld 降低大型 SMS 二进制在链接阶段的内存占用。
-        sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev clang lld
+        # Keep CI on the default GNU linker toolchain because the vendored
+        # RocksDB and Rust test binaries are more stable on the pinned Ubuntu
+        # LTS runner than the temporary clang + lld override.
+        # / 保持 CI 使用默认 GNU linker 工具链；在固定的 Ubuntu LTS runner
+        # 上，vendored RocksDB 和 Rust 测试二进制比临时切换的 clang + lld 更稳定。
+        sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev
         # curl -fsSL https://get.docker.com -o get-docker.sh
         # sudo sh get-docker.sh
         make

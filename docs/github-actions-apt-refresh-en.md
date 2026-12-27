@@ -3,7 +3,8 @@
 ## Summary
 
 The `SPEAR Build and Test` GitHub Actions workflow now refreshes apt package
-indices before installing Ubuntu system dependencies.
+indices before installing Ubuntu system dependencies, pins the Linux runner to
+`ubuntu-24.04`, and keeps the default GNU linker toolchain for Rust builds.
 
 ## Why
 
@@ -17,6 +18,10 @@ errors such as `libasound2-dev`.
 - replace script-oriented `apt` usage with `apt-get`
 - run `sudo apt-get update` before dependency installation
 - install packages with `-y --no-install-recommends` to keep CI behavior stable
+- pin the workflow runner to `ubuntu-24.04` so the build environment does not
+  drift with `ubuntu-latest`
+- remove the temporary Linux `clang + lld` override after GitHub-hosted test
+  links started crashing inside LLVM `ld.lld`
 
 ## Affected Workflow
 
@@ -26,4 +31,6 @@ errors such as `libasound2-dev`.
 
 - makes the CI dependency step resilient to mirror/index skew on GitHub-hosted
   Ubuntu runners
+- keeps Rust and vendored RocksDB builds on the more stable default GNU linker
+  path for the pinned LTS runner
 - does not change the runtime behavior of SMS, Spearlet, Web Admin, or samples

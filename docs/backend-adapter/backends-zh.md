@@ -66,7 +66,8 @@ api_key_env = "OPENAI_REALTIME_API_KEY"
 
 [[spearlet.ai.backends]]
 name = "openai-us"
-kind = "chat_http"
+api_profile = "chat_http"
+provider_name = "openai"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 model = "gpt-4o-mini"
@@ -79,7 +80,8 @@ transports = ["http"]
 
 [[spearlet.ai.backends]]
 name = "openai-realtime"
-kind = "rt_asr_openai_ws"
+api_profile = "rt_asr_openai_ws"
+provider_name = "openai"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 credential_ref = "openai_realtime"
@@ -91,7 +93,8 @@ transports = ["websocket"]
 
 [[spearlet.ai.backends]]
 name = "qwen-asr-realtime"
-kind = "rt_asr_qwen_ws"
+api_profile = "rt_asr_qwen_ws"
+provider_name = "qwen"
 # base_url 需填写包含 DashScope WorkspaceId 的完整主机地址。
 # adapter 会自动把 https 升级为 wss、补齐 /api-ws/v1/realtime 并设置 ?model=<model>。
 base_url = "https://<WorkspaceId>.cn-beijing.maas.aliyuncs.com"

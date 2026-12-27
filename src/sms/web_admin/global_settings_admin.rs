@@ -108,7 +108,7 @@ mod tests {
     };
     use crate::sms::blob_store::local_fs_blob_store;
     use crate::sms::config::SmsConfig;
-    use crate::sms::gateway::{ExecutionStreamPool, StreamSessionStore};
+    use crate::sms::gateway::ExecutionStreamRegistry;
     use crate::sms::service::SmsServiceImpl;
     use crate::sms::services::{node_service::NodeService, resource_service::ResourceService};
     use crate::sms::web_admin::create_admin_router;
@@ -131,7 +131,7 @@ mod tests {
         let logs_dir = tempfile::tempdir().expect("temp logs dir");
         let mut config = SmsConfig::default();
         config.database.db_type = "memory".to_string();
-        config.event_kv = Some(KvStoreConfig::memory());
+        config.index_kv = Some(KvStoreConfig::memory());
         config.object_storage.local_fs.root_dir = blob_dir.path().to_string_lossy().to_string();
         config.execution_logs_dir = logs_dir.path().to_string_lossy().to_string();
 
@@ -140,7 +140,8 @@ mod tests {
             Arc::new(ResourceService::new()),
             Arc::new(config.clone()),
         )
-        .await;
+        .await
+        .unwrap();
 
         let grpc_listener = TcpListener::bind("127.0.0.1:0")
             .await
@@ -166,6 +167,8 @@ mod tests {
             .expect("connect grpc");
 
         let router = create_admin_router(crate::sms::gateway::GatewayState {
+            project_client: crate::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+            project_fs_client: crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
             config: Arc::new(config),
             node_client: NodeServiceClient::new(channel.clone()),
             task_client: TaskServiceClient::new(channel.clone()),
@@ -182,11 +185,14 @@ mod tests {
                 channel.clone(),
             ),
             admin_credential_client: AdminCredentialServiceClient::new(channel.clone()),
-            stream_sessions: StreamSessionStore::new(),
-            execution_stream_pool: ExecutionStreamPool::new(),
+            session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStore::default(
+            ),
+            execution_stream_registry: ExecutionStreamRegistry::new(),
             cancel_token: CancellationToken::new(),
             max_upload_bytes: 8 * 1024 * 1024,
-            blob_store: local_fs_blob_store(blob_dir.path().to_string_lossy().to_string()),
+            blob_store: local_fs_blob_store(blob_dir.path().to_string_lossy().to_string(), std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(crate::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+            object_consumer_repository:
+                crate::sms::object_consumers::test_object_consumer_repository(),
         });
 
         SettingsHarness {

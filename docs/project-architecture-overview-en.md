@@ -1,5 +1,9 @@
 # Spear Project Architecture Overview
 
+**Historical overview.** The Docker runtime, instance pool and storage descriptions below reflect earlier designs. Use [current owners and extension points](module-owners-en.md) for implementation and [Docker runtime removal](docker-runtime-removal-en.md) to distinguish task execution from Docker deployment.
+
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
 ## Project Summary
 Spear is a distributed serverless computing platform built in Rust, designed to provide scalable function execution across multiple runtime environments including WASM, Docker, and native processes.
 

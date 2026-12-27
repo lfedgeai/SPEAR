@@ -1,0 +1,22 @@
+{
+  "settings": "Settings",
+  "local_browser_preferences_and_global_sms_settings": "Local browser preferences and global SMS settings",
+  "admin_token": "Admin token",
+  "optional_bearer_token": "Optional Bearer token",
+  "save": "Save",
+  "clear": "Clear",
+  "sent_as_authorization_bearer_lt_token_gt": "Sent as Authorization: Bearer <token>.",
+  "execution_artifacts": "Execution artifacts",
+  "enable_execution_artifacts": "Enable execution artifacts",
+  "enable_execution_artifact_uploads": "Enable execution artifact uploads",
+  "controls_whether_spearlet_uploads_execution_artifacts_such_as_backend_captu": "Controls whether spearlet uploads execution artifacts such as backend captures to SMS. Changes apply to connected spearlets after their next settings refresh.",
+  "save_changes": "Save changes",
+  "reset": "Reset",
+  "current_persisted_value": "Current persisted value:",
+  "loading": "Loading...",
+  "enabled": "Enabled",
+  "disabled": "Disabled",
+  "message_saved": "Saved",
+  "message_failed_to_update_execution_archive_settings": "Failed to update execution archive settings",
+  "message_cleared": "Cleared"
+}

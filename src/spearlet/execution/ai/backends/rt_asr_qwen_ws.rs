@@ -14,9 +14,7 @@
 
 use crate::spearlet::ai::credential_resolver::{CredentialResolution, CredentialResolver};
 use crate::spearlet::execution::ai::backends::BackendAdapter;
-use crate::spearlet::execution::ai::ir::{
-    CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope, Operation, Payload,
-};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError, Operation, Payload};
 use crate::spearlet::execution::ai::streaming::{
     StreamingPlan, StreamingWebsocketPlan, WebsocketFeatures, WebsocketPlan,
 };
@@ -78,27 +76,7 @@ impl BackendAdapter for QwenAsrRealtimeWsBackendAdapter {
         &self.name
     }
 
-    fn invoke(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<CanonicalResponseEnvelope, CanonicalError> {
-        // Qwen realtime ASR is streaming-only; non-streaming invoke is unsupported.
-        // Qwen 实时 ASR 仅支持流式；不支持非流式 invoke。
-        Err(CanonicalError {
-            code: "unsupported_operation".to_string(),
-            message: format!(
-                "rt_asr_qwen_ws is streaming-only; invoke() is unsupported for {:?}",
-                req.operation
-            ),
-            retryable: false,
-            operation: Some(req.operation.clone()),
-        })
-    }
-
-    fn streaming_plan(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<StreamingPlan, CanonicalError> {
+    fn streaming_plan(&self, req: &AiRequest) -> Result<StreamingPlan, CanonicalError> {
         if req.operation != Operation::SpeechToText {
             return Err(CanonicalError {
                 code: "unsupported_operation".to_string(),
@@ -277,8 +255,8 @@ mod tests {
     use crate::spearlet::config::SpearletConfig;
     use crate::spearlet::execution::ai::ir::SpeechToTextPayload;
 
-    fn s2t_req(model: Option<String>, sample_rate: Option<u32>) -> CanonicalRequestEnvelope {
-        CanonicalRequestEnvelope {
+    fn s2t_req(model: Option<String>, sample_rate: Option<u32>) -> AiRequest {
+        AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::SpeechToText,
@@ -286,7 +264,11 @@ mod tests {
             routing: Default::default(),
             requirements: Default::default(),
             timeout_ms: None,
-            payload: Payload::SpeechToText(SpeechToTextPayload { model, sample_rate }),
+            payload: Payload::SpeechToText(SpeechToTextPayload {
+                model,
+                sample_rate,
+                audio: None,
+            }),
             extra: Default::default(),
         }
     }

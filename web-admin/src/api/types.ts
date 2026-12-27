@@ -91,7 +91,24 @@ export type TaskExecutableReference =
       uri: string
     }
 
+export type TaskOperationalState = {
+  /** Readiness state / 就绪状态 */
+  readiness: string
+  /** Dependency failure classification (optional) / 依赖失败分类（可选） */
+  failure_class?: string | null
+  /** Human-readable status message / 人类可读状态消息 */
+  message: string
+  /** Last validation timestamp in milliseconds / 最近校验时间戳（毫秒） */
+  checked_at_ms: number
+  /** Whether bootstrap/routing should be blocked / 是否阻止启动与路由 */
+  bootstrap_blocked: boolean
+  /** Validation details / 校验细节 */
+  details?: Record<string, string>
+}
+
 export type TaskSummary = {
+  /** Immutable project ownership / 不可变的项目归属 */
+  project_id: string
   /** Task ID / 任务 ID */
   task_id: string
   /** Task name / 任务名称 */
@@ -132,6 +149,8 @@ export type TaskSummary = {
   deletion_requested_at?: number
   /** Deletion reason (optional) / 删除原因（可选） */
   deletion_reason?: string
+  /** Operational readiness / 运行就绪状态 */
+  operational_state?: TaskOperationalState | null
 }
 
 export type TaskDetail = {
@@ -139,6 +158,8 @@ export type TaskDetail = {
   found: boolean
   /** Full task object / 完整任务对象 */
   task?: {
+    /** Immutable project ownership / 不可变的项目归属 */
+    project_id: string
     task_id: string
     name: string
     description?: string
@@ -166,6 +187,7 @@ export type TaskDetail = {
     last_result_metadata?: Record<string, string>
     deletion_requested_at?: number
     deletion_reason?: string
+    operational_state?: TaskOperationalState | null
   }
 }
 
@@ -205,6 +227,7 @@ export type InstanceSummary = {
   updated_at_ms?: number
   last_seen_ms: number
   current_execution_id: string
+  bootstrapped?: boolean
 }
 
 export type ExecutionSummary = {
@@ -291,6 +314,7 @@ export type InstanceDetail = {
   updated_at_ms: number
   last_seen_ms: number
   current_execution_id: string
+  bootstrapped?: boolean
   metadata: Record<string, string>
 }
 
@@ -306,6 +330,68 @@ export type ListInstanceExecutionsResponse = {
   message?: string
   executions?: ExecutionSummary[]
   next_page_token?: string
+  retention_limited?: boolean
+  evicted_before_started_at_ms?: number
+  retention_limit?: number
+}
+
+export type GatewaySessionSnapshot = {
+  session_id: string
+  task_id: string
+  endpoint: string
+  source: string
+  status: string
+  failure_class?: string | null
+  close_code: number
+  close_reason: string
+  created_at_ms: number
+  updated_at_ms: number
+  disconnected_at_ms: number
+}
+
+export type GatewayTriggerSnapshot = {
+  trigger_id: string
+  session_id?: string | null
+  task_id: string
+  source: string
+  call_kind: string
+  requires_bootstrapped_instance: boolean
+  function_name: string
+  timeout_ms: number
+  status: string
+  failure_class?: string | null
+  execution_id: string
+  error_message: string
+  created_at_ms: number
+  updated_at_ms: number
+}
+
+export type ListGatewaySessionsResponse = {
+  sessions: GatewaySessionSnapshot[]
+  next_page_token: string
+  has_more: boolean
+  retention_limited: boolean
+  evicted_before_created_at_ms: number
+  retention_limit: number
+}
+
+export type ListGatewayTriggersResponse = {
+  triggers: GatewayTriggerSnapshot[]
+  next_page_token: string
+  has_more: boolean
+  retention_limited: boolean
+  evicted_before_created_at_ms: number
+  retention_limit: number
+}
+
+export type GatewaySessionDetailResponse = {
+  session: GatewaySessionSnapshot
+  triggers: GatewayTriggerSnapshot[]
+  next_page_token: string
+  has_more: boolean
+  retention_limited: boolean
+  evicted_before_created_at_ms: number
+  retention_limit: number
 }
 
 export type GetExecutionResponse = {

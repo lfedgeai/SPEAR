@@ -1,96 +1,37 @@
 use crate::spearlet::execution::host_api::DefaultHostApi;
-use std::collections::HashMap;
 use std::future::Future;
+use std::sync::OnceLock;
 
-pub(super) fn expand_template(
-    s: &str,
-    vars: &HashMap<String, String>,
-    env: &HashMap<String, String>,
-) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    let bytes = s.as_bytes();
-    while i < bytes.len() {
-        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
-            if let Some(end) = s[i + 2..].find('}') {
-                let key = &s[i + 2..i + 2 + end];
-                let repl = if let Some(rest) = key.strip_prefix("env:") {
-                    env.get(rest)
-                        .cloned()
-                        .or_else(|| std::env::var(rest).ok())
-                        .unwrap_or_default()
-                } else {
-                    vars.get(key).cloned().unwrap_or_default()
-                };
-                out.push_str(&repl);
-                i = i + 2 + end + 1;
-                continue;
-            }
+/// Process-wide configuration for the fallback host I/O runtime used only when no external
+/// Tokio runtime is active.
+/// 仅在外部 Tokio runtime 不存在时生效的进程级 fallback host I/O runtime 配置。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct HostRuntimeConfig {
+    /// Worker thread count for the shared fallback runtime.
+    /// 共享 fallback runtime 的 worker 线程数。
+    pub worker_threads: usize,
+}
+
+impl Default for HostRuntimeConfig {
+    fn default() -> Self {
+        Self { worker_threads: 2 }
+    }
+}
+
+impl HostRuntimeConfig {
+    /// Reject unusable zero values while preserving the existing default.
+    /// 拒绝不可用的 0 值，同时保留现有默认值。
+    fn normalized(self) -> Self {
+        if self.worker_threads == 0 {
+            Self::default()
+        } else {
+            self
         }
-        out.push(bytes[i] as char);
-        i += 1;
-    }
-    out
-}
-
-pub(super) fn expand_json_templates(
-    v: serde_json::Value,
-    vars: &HashMap<String, String>,
-    env: &HashMap<String, String>,
-) -> serde_json::Value {
-    match v {
-        serde_json::Value::String(s) => serde_json::Value::String(expand_template(&s, vars, env)),
-        serde_json::Value::Array(a) => serde_json::Value::Array(
-            a.into_iter()
-                .map(|x| expand_json_templates(x, vars, env))
-                .collect(),
-        ),
-        serde_json::Value::Object(o) => serde_json::Value::Object(
-            o.into_iter()
-                .map(|(k, v)| (k, expand_json_templates(v, vars, env)))
-                .collect(),
-        ),
-        other => other,
     }
 }
 
-pub(super) fn extract_json_path(v: &serde_json::Value, path: &str) -> Option<String> {
-    let mut cur = v;
-    for part in path.split('.') {
-        cur = cur.get(part)?;
-    }
-    match cur {
-        serde_json::Value::String(s) => Some(s.clone()),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        serde_json::Value::Bool(b) => Some(b.to_string()),
-        _ => Some(cur.to_string()),
-    }
-}
-
-pub(super) fn build_ws_request_with_headers(
-    ws_url: &str,
-    headers_kv: &[(String, String)],
-    vars: &HashMap<String, String>,
-    env: &HashMap<String, String>,
-) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, String> {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    use tokio_tungstenite::tungstenite::http::header::{HeaderName, HeaderValue};
-
-    let mut req = ws_url
-        .into_client_request()
-        .map_err(|e| format!("invalid ws url: {e}"))?;
-    let headers = req.headers_mut();
-
-    for (k, v) in headers_kv.iter() {
-        let name = HeaderName::from_bytes(k.as_bytes())
-            .map_err(|_| format!("invalid header name: {k}"))?;
-        let value_s = expand_template(v, vars, env);
-        let value =
-            HeaderValue::from_str(&value_s).map_err(|_| format!("invalid header value for {k}"))?;
-        headers.insert(name, value);
-    }
-    Ok(req)
-}
+static HOST_RUNTIME_CONFIG: OnceLock<HostRuntimeConfig> = OnceLock::new();
+static HOST_RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 /// Run one async host-side operation from a synchronous host API entrypoint.
 /// 从同步 host API 入口执行一次异步 host 侧操作。
@@ -127,25 +68,66 @@ impl DefaultHostApi {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(fut);
-            return;
-        }
-
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            if let Ok(rt) = rt {
-                rt.block_on(fut);
-            }
-        });
+        self.task_runtime.spawn(fut);
     }
+}
+
+/// Install the process-wide fallback host runtime configuration once before first runtime
+/// initialization. Later calls keep the first successful configuration.
+/// 在首次初始化 runtime 之前安装一次进程级 fallback host runtime 配置；
+/// 后续调用保持第一次成功安装的配置。
+pub(super) fn configure_host_runtime(config: HostRuntimeConfig) {
+    let _ = install_host_runtime_config(&HOST_RUNTIME_CONFIG, config);
+}
+
+/// Capture the embedding runtime once; synchronous embedders share one I/O runtime.
+/// 一次性获取宿主 runtime；同步嵌入方共享一个 I/O runtime。
+pub(super) fn host_runtime() -> tokio::runtime::Handle {
+    host_runtime_with_slots(&HOST_RUNTIME_CONFIG, &HOST_RUNTIME)
+}
+
+fn install_host_runtime_config(
+    config_slot: &OnceLock<HostRuntimeConfig>,
+    config: HostRuntimeConfig,
+) -> HostRuntimeConfig {
+    let config = config.normalized();
+    if let Some(current) = config_slot.get().copied() {
+        return current;
+    }
+    let _ = config_slot.set(config);
+    config_slot.get().copied().unwrap_or(config)
+}
+
+fn effective_host_runtime_config(config_slot: &OnceLock<HostRuntimeConfig>) -> HostRuntimeConfig {
+    config_slot.get().copied().unwrap_or_default().normalized()
+}
+
+fn host_runtime_with_slots(
+    config_slot: &OnceLock<HostRuntimeConfig>,
+    runtime_slot: &OnceLock<tokio::runtime::Runtime>,
+) -> tokio::runtime::Handle {
+    tokio::runtime::Handle::try_current().unwrap_or_else(|_| {
+        let config = effective_host_runtime_config(config_slot);
+        runtime_slot
+            .get_or_init(|| {
+                tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(config.worker_threads)
+                    .enable_all()
+                    .build()
+                    .expect("host I/O runtime")
+            })
+            .handle()
+            .clone()
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::block_on_host_future;
+    use super::{
+        block_on_host_future, effective_host_runtime_config, host_runtime_with_slots,
+        install_host_runtime_config, HostRuntimeConfig,
+    };
+    use std::sync::OnceLock;
 
     #[test]
     fn block_on_host_future_runs_without_runtime() {
@@ -167,5 +149,64 @@ mod tests {
         });
 
         assert_eq!(value, 42);
+    }
+
+    #[test]
+    fn host_runtime_config_defaults_to_two_workers() {
+        let config_slot = OnceLock::new();
+
+        assert_eq!(
+            effective_host_runtime_config(&config_slot),
+            HostRuntimeConfig { worker_threads: 2 }
+        );
+    }
+
+    #[test]
+    fn host_runtime_config_first_successful_install_wins() {
+        let config_slot = OnceLock::new();
+
+        assert_eq!(
+            install_host_runtime_config(&config_slot, HostRuntimeConfig { worker_threads: 4 }),
+            HostRuntimeConfig { worker_threads: 4 }
+        );
+        assert_eq!(
+            install_host_runtime_config(&config_slot, HostRuntimeConfig { worker_threads: 8 }),
+            HostRuntimeConfig { worker_threads: 4 }
+        );
+        assert_eq!(
+            effective_host_runtime_config(&config_slot),
+            HostRuntimeConfig { worker_threads: 4 }
+        );
+    }
+
+    #[test]
+    fn host_runtime_config_rejects_zero_and_keeps_default() {
+        let config_slot = OnceLock::new();
+
+        assert_eq!(
+            install_host_runtime_config(&config_slot, HostRuntimeConfig { worker_threads: 0 }),
+            HostRuntimeConfig { worker_threads: 2 }
+        );
+        assert_eq!(
+            effective_host_runtime_config(&config_slot),
+            HostRuntimeConfig { worker_threads: 2 }
+        );
+    }
+
+    #[test]
+    fn host_runtime_uses_configured_worker_count_for_fallback_runtime() {
+        let config_slot = OnceLock::new();
+        let runtime_slot = OnceLock::new();
+        install_host_runtime_config(&config_slot, HostRuntimeConfig { worker_threads: 3 });
+
+        let handle = host_runtime_with_slots(&config_slot, &runtime_slot);
+        let value = handle.block_on(async { 42 });
+
+        assert_eq!(value, 42);
+        assert!(runtime_slot.get().is_some());
+        assert_eq!(
+            effective_host_runtime_config(&config_slot),
+            HostRuntimeConfig { worker_threads: 3 }
+        );
     }
 }

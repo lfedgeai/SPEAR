@@ -1,5 +1,7 @@
 # Docker Runtime Removal Documentation
 
+> Historical removal record. The standalone Docker runtime described here has already been removed; this document is preserved to explain the removal scope and migration impact only.
+
 ## Overview
 
 This document describes the complete removal of Docker runtime support from the Spear execution system. The Docker runtime has been replaced with Kubernetes runtime as the primary container orchestration solution.

@@ -1,248 +1,132 @@
-import { useCallback, useRef } from 'react'
-import { SpearStreamClient, createStreamSession, sameOriginWebSocketUrl } from '../spearStream'
-import {
-  type ChatMessage,
-  type Conversation,
-  guessTitleFromText,
-  newId,
-} from '../models/conversation'
-import { decodeAsUtf8, formatFramePrefix } from '../utils/text'
-import { formatDisconnectError } from '../utils/connection'
-import { finalizeAssistantTurnText, normalizeAssistantChunkText } from '../utils/chat'
+// One live transport per conversation. The conversation store alone owns messages.
+// 每个会话独占一个活动连接；消息只归会话 store 管理。
+import { useCallback, useEffect, useRef } from 'react'
+import { i18n } from '../i18n'
+import { newId, type Conversation, type ChatMessage } from '../models/conversation'
+import { appendAssistantChunkToConversation, disconnected, finalizeAssistantTurnInConversation, startAssistantTurn } from '../models/assistantTurn'
+import { SpearStreamClient } from '../spearStream'
 import { SsfMsgType } from '../ssf'
-import type { AudioOpenMetaV1, TextCommitMetaV1, TextDataMetaV1, TextOpenMetaV1, VoiceConfig } from '../voice'
+import { openEndpoint, sendTextTurn, TEXT_STREAM, VOICE_STREAM } from '../streamProtocol'
+import { formatDisconnectError } from '../utils/connection'
+import { decodeAsUtf8 } from '../utils/text'
+import type { VoiceConfig } from '../voice'
 
-const DEFAULT_STREAM_ID = 1
-const VOICE_STREAM_ID = 2
+type Session = { client: SpearStreamClient; pendingReply: string | null }
+type ConnectionTarget = { kind: 'endpoint'; gatewayEndpoint: string }
 
-type ConnectionTarget =
-  | { kind: 'execution'; executionId: string }
-  | { kind: 'endpoint'; gatewayEndpoint: string }
-
-export function useSpearConnection(params: {
+export function useSpearConnection({ getVoiceConfig, updateConversation, patchConversation, onBeforeDisconnect }: {
   getVoiceConfig: () => VoiceConfig
-  updateConversation: (
-    id: string,
-    fn: (conversation: Conversation) => Conversation,
-  ) => void
-  patchConversation: (id: string, patch: Partial<{ conn_status: 'disconnected' | 'connecting' | 'connected'; conn_error: string }>) => void
-  onBeforeDisconnect?: (conversationId: string) => void
+  updateConversation: (id: string, fn: (conversation: Conversation) => Conversation) => void
+  patchConversation: (id: string, patch: Partial<Pick<Conversation, 'conn_status' | 'conn_error'>>) => void
+  onBeforeDisconnect?: (id: string) => void
 }) {
-  const clientMapRef = useRef<Map<string, SpearStreamClient>>(new Map())
-  const autoConnectKeyRef = useRef<Map<string, string>>(new Map())
-  // Track locally requested disconnects so close events from the same socket do
-  // not look like runtime failures in the UI. / 追踪本地触发的断开，避免同一 socket 的 close 事件被 UI 误判为运行时失败。
-  const intentionalDisconnectRef = useRef<Set<string>>(new Set())
-
-  const appendAssistantChunk = useCallback(
-    (conversationId: string, msgType: number, meta: string, chunk: string) => {
-      if (!chunk) return
-      const normalizedChunk = normalizeAssistantChunkText(chunk)
-      params.updateConversation(conversationId, (conversation) => {
-        const last = conversation.messages[conversation.messages.length - 1]
-        if (last && last.role === 'assistant' && last.streaming) {
-          return {
-            ...conversation,
-            messages: [
-              ...conversation.messages.slice(0, -1),
-              { ...last, text: last.text + normalizedChunk },
-            ],
-          }
-        }
-        const prefix = msgType || meta ? formatFramePrefix(msgType, meta) : ''
-        const text = prefix ? `${prefix}${normalizedChunk}` : normalizedChunk
-        return {
-          ...conversation,
-          messages: [
-            ...conversation.messages,
-            { id: newId(), role: 'assistant', text, createdAt: Date.now(), streaming: true },
-          ],
-        }
-      })
-    },
-    [params],
-  )
-
-  const disconnectConversation = useCallback(
-    (conversationId: string) => {
-      params.onBeforeDisconnect?.(conversationId)
-      const client = clientMapRef.current.get(conversationId)
-      if (client) {
-        intentionalDisconnectRef.current.add(conversationId)
-        client.disconnect()
-        clientMapRef.current.delete(conversationId)
+  const sessions = useRef(new Map<string, Session>())
+  const autoKeys = useRef(new Map<string, string>())
+  useEffect(() => {
+    const live = sessions.current
+    const keys = autoKeys.current
+    return () => {
+      for (const [id, session] of live) {
+        live.delete(id)
+        session.client.disconnect()
       }
-      params.updateConversation(conversationId, (conversation) => ({
-        ...conversation,
-        conn_status: 'disconnected',
-        conn_error: '',
-        messages: conversation.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
-      }))
-    },
-    [params],
-  )
-
-  const getClient = useCallback((conversationId: string) => clientMapRef.current.get(conversationId), [])
-  const isConnected = useCallback((conversationId: string) => !!clientMapRef.current.get(conversationId)?.isConnected(), [])
-
-  const markAutoConnectKey = useCallback((conversationId: string, key: string) => {
-    if (autoConnectKeyRef.current.get(conversationId) === key) return false
-    autoConnectKeyRef.current.set(conversationId, key)
-    return true
+      keys.clear()
+    }
   }, [])
 
-  const connectTo = useCallback(
-    async (conversationId: string, target: ConnectionTarget) => {
-      disconnectConversation(conversationId)
-      params.patchConversation(conversationId, { conn_status: 'connecting', conn_error: '' })
+  const disconnectConversation = useCallback((id: string) => {
+    onBeforeDisconnect?.(id)
+    const previous = sessions.current.get(id)
+    sessions.current.delete(id)
+    autoKeys.current.delete(id)
+    previous?.client.disconnect()
+    updateConversation(id, c => disconnected(c, ''))
+  }, [onBeforeDisconnect, updateConversation])
 
-      let wsUrl = ''
-      let subprotocol: string | undefined
-      try {
-        if (target.kind === 'endpoint') {
-          const endpoint = target.gatewayEndpoint.trim()
-          if (!endpoint) throw new Error('no endpoint selected')
-          wsUrl = sameOriginWebSocketUrl(`/e/${encodeURIComponent(endpoint)}/ws`)
-          subprotocol = 'ssf.v1'
-        } else {
-          const executionId = target.executionId.trim()
-          if (!executionId) throw new Error('no execution selected')
-          const session = await createStreamSession({ executionId })
-          wsUrl = session.ws_url
+  const connectTo = useCallback(async (id: string, target: ConnectionTarget) => {
+    disconnectConversation(id)
+    const endpoint = target.gatewayEndpoint.trim()
+    if (!endpoint) {
+      patchConversation(id, { conn_error: i18n.t('console:message_no_endpoint_selected') })
+      return
+    }
+    autoKeys.current.set(id, `endpoint:${endpoint}`)
+    patchConversation(id, { conn_status: 'connecting', conn_error: '' })
+
+    const current = () => sessions.current.get(id) === session
+    const client: SpearStreamClient = new SpearStreamClient({
+      onOpen: () => {
+        if (current()) patchConversation(id, { conn_status: 'connected', conn_error: '' })
+      },
+      onError: () => {
+        if (current()) patchConversation(id, { conn_error: 'websocket error' })
+      },
+      onClose: event => {
+        if (!current()) return
+        sessions.current.delete(id)
+        const error = formatDisconnectError(event)
+        updateConversation(id, c => disconnected(c, error))
+      },
+      onFrame: ({ streamId, msgType, data, meta }) => {
+        if (!current() || (streamId !== TEXT_STREAM && streamId !== VOICE_STREAM)) return
+        // React may apply the updater after COMMIT or the next send.
+        // React 可能在 COMMIT 或下一次发送后才应用更新，必须先固定回复 ID。
+        const reply = session.pendingReply
+        if (msgType === SsfMsgType.COMMIT) {
+          session.pendingReply = null
+          updateConversation(id, c => finalizeAssistantTurnInConversation(c, reply))
+          return
         }
-      } catch (e) {
-        params.patchConversation(conversationId, {
-          conn_status: 'disconnected',
-          conn_error: String(e instanceof Error ? e.message : e),
-        })
-        return
-      }
+        const chunk = decodeAsUtf8(data)
+        if (!chunk) return
+        const metadata = decodeAsUtf8(meta).trim()
+        const incoming = { id: reply ?? newId(), createdAt: Date.now() }
+        updateConversation(id, c => appendAssistantChunkToConversation(c, reply, msgType, metadata, chunk, incoming))
+      },
+    })
+    const session: Session = { client, pendingReply: null }
+    sessions.current.set(id, session)
+    try {
+      await openEndpoint(client, endpoint, getVoiceConfig())
+    } catch (cause) {
+      if (!current()) return
+      sessions.current.delete(id)
+      client.disconnect()
+      const error = cause instanceof Error ? cause.message : String(cause)
+      updateConversation(id, c => disconnected(c, error))
+    }
+  }, [disconnectConversation, getVoiceConfig, patchConversation, updateConversation])
 
-      const client = new SpearStreamClient({
-        onOpen: () => {
-          if (clientMapRef.current.get(conversationId) !== client) return
-          console.info('[spear-conn] ws open', { conversationId, target, wsUrl })
-          params.patchConversation(conversationId, { conn_status: 'connected', conn_error: '' })
-        },
-        onClose: (ev) => {
-          const wasReplaced = clientMapRef.current.get(conversationId) !== client
-          const wasIntentional = intentionalDisconnectRef.current.delete(conversationId)
-          console.warn('[spear-conn] ws close', {
-            conversationId,
-            target,
-            wsUrl,
-            code: ev.code,
-            reason: ev.reason,
-            wasClean: ev.wasClean,
-            wasIntentional,
-            wasReplaced,
-          })
-          if (wasReplaced) return
-          // Persist unexpected close details into conversation state so the
-          // header/inspector can render the failure and suppress auto reconnect.
-          // / 将非预期关闭详情写回会话状态，供 header/inspector 展示，并阻止自动重连吞掉错误。
-          const disconnectError = wasIntentional ? '' : formatDisconnectError(ev)
-          params.updateConversation(conversationId, (conversation) => ({
-            ...conversation,
-            conn_status: 'disconnected',
-            conn_error: disconnectError,
-            messages: conversation.messages.map((m) => (m.streaming ? { ...m, streaming: false } : m)),
-          }))
-        },
-        onError: (ev) => {
-          if (clientMapRef.current.get(conversationId) !== client) return
-          console.warn('[spear-conn] ws error', { conversationId, target, wsUrl, eventType: ev.type })
-          params.patchConversation(conversationId, { conn_error: 'websocket error' })
-        },
-        onFrame: ({ streamId, msgType, data, meta }) => {
-          if (clientMapRef.current.get(conversationId) !== client) return
-          if (streamId !== DEFAULT_STREAM_ID && streamId !== VOICE_STREAM_ID) return
-          if (msgType === SsfMsgType.COMMIT) {
-            params.updateConversation(conversationId, (conversation) => {
-              const last = conversation.messages[conversation.messages.length - 1]
-              if (last && last.role === 'assistant' && last.streaming) {
-                return {
-                  ...conversation,
-                  messages: [
-                    ...conversation.messages.slice(0, -1),
-                    {
-                      ...last,
-                      text: finalizeAssistantTurnText(last.text),
-                      streaming: false,
-                    },
-                  ],
-                }
-              }
-              return conversation
-            })
-            return
-          }
-          const text = decodeAsUtf8(data)
-          const metaText = decodeAsUtf8(meta).trim()
-          appendAssistantChunk(conversationId, msgType, metaText, text)
-        },
-      })
+  const sendUserText = useCallback((id: string, text: string) => {
+    const session = sessions.current.get(id)
+    if (!session?.client.isConnected()) {
+      patchConversation(id, { conn_error: i18n.t('console:message_not_connected') })
+      return false
+    }
+    if (session.pendingReply) return false
+    const createdAt = Date.now()
+    const user: ChatMessage = { id: newId(), role: 'user', text, createdAt }
+    const assistant: ChatMessage = { id: newId(), role: 'assistant', text: '', createdAt, streaming: true }
+    try {
+      sendTextTurn(session.client, text)
+    } catch (cause) {
+      sessions.current.delete(id)
+      session.client.disconnect()
+      const error = cause instanceof Error ? cause.message : String(cause)
+      updateConversation(id, c => disconnected(c, error))
+      return false
+    }
+    session.pendingReply = assistant.id
+    updateConversation(id, c => startAssistantTurn(c, user, assistant))
+    return true
+  }, [patchConversation, updateConversation])
 
-      clientMapRef.current.set(conversationId, client)
-      try {
-        const now = Date.now()
-        const voiceCfg = params.getVoiceConfig()
-        const textOpen: TextOpenMetaV1 = { v: 1, kind: 'open', modality: 'text', encoding: 'utf-8', ts_ms: now }
-        const audioOpen: AudioOpenMetaV1 = {
-          v: 1,
-          kind: 'open',
-          modality: 'audio',
-          audio: { format: 'pcm_s16le', sample_rate_hz: voiceCfg.sampleRateHz, channels: voiceCfg.channels },
-          ts_ms: now,
-        }
-        const autoOpenStreams = [
-          { streamId: DEFAULT_STREAM_ID, meta: textOpen },
-          { streamId: VOICE_STREAM_ID, meta: audioOpen },
-        ]
-        await client.connect(wsUrl, subprotocol ? { subprotocol, autoOpenStreams } : { autoOpenStreams })
-      } catch (e) {
-        if (clientMapRef.current.get(conversationId) === client) {
-          clientMapRef.current.delete(conversationId)
-        }
-        params.patchConversation(conversationId, {
-          conn_status: 'disconnected',
-          conn_error: String(e instanceof Error ? e.message : e),
-        })
-      }
-    },
-    [appendAssistantChunk, disconnectConversation, params],
-  )
-
-  const sendUserText = useCallback(
-    (conversationId: string, text: string) => {
-      const client = clientMapRef.current.get(conversationId)
-      if (!client?.isConnected()) {
-        params.patchConversation(conversationId, { conn_error: 'not connected' })
-        return false
-      }
-      params.updateConversation(conversationId, (conversation) => {
-        const userMsg: ChatMessage = { id: newId(), role: 'user', text, createdAt: Date.now() }
-        const asstMsg: ChatMessage = { id: newId(), role: 'assistant', text: '', createdAt: Date.now(), streaming: true }
-        const title = conversation.title.trim() ? conversation.title : guessTitleFromText(text)
-        return { ...conversation, title, messages: [...conversation.messages, userMsg, asstMsg] }
-      })
-      const messageId = newId()
-      const now = Date.now()
-      const dataMeta: TextDataMetaV1 = { v: 1, message_id: messageId, seq_in_message: 1, ts_ms: now }
-      const commitMeta: TextCommitMetaV1 = { v: 1, message_id: messageId, ts_ms: now }
-      client.sendText(DEFAULT_STREAM_ID, text, dataMeta)
-      client.sendCommit(DEFAULT_STREAM_ID, commitMeta)
-      return true
-    },
-    [params],
-  )
-
-  return {
-    connectTo,
-    disconnectConversation,
-    getClient,
-    isConnected,
-    markAutoConnectKey,
-    sendUserText,
-  }
+  const getClient = useCallback((id: string) => sessions.current.get(id)?.client, [])
+  const isConnected = useCallback((id: string) => !!getClient(id)?.isConnected(), [getClient])
+  const markAutoConnectKey = useCallback((id: string, key: string) => {
+    if (autoKeys.current.get(id) === key) return false
+    autoKeys.current.set(id, key)
+    return true
+  }, [])
+  return { connectTo, disconnectConversation, getClient, isConnected, markAutoConnectKey, sendUserText }
 }

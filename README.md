@@ -92,6 +92,32 @@ Current recommended boundary:
 - `kind + Helm` is for validating the local Kubernetes deployment path
 - Production deployment boundaries are still evolving; the repository currently prioritizes local development and local Kubernetes validation
 
+## WASM Runtime Backend
+
+The repository now supports two compile-time Wasm runtime backends:
+
+- `wasmi` is now the default backend for local builds, images, and Compose flows
+- `wasmedge` is still supported and can be selected explicitly for local builds, tests, and Docker image creation
+
+Common entrypoints:
+
+```bash
+make build-wasmi
+make test
+make test WASM_BACKEND=wasmi FEATURES=rocksdb
+make image-spear WASM_BACKEND=wasmi
+make compose-up-wasmi
+WASM_BACKEND=wasmi docker compose -f deploy/docker/compose.local.yaml up -d --build
+WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET=runtime docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+Notes:
+
+- `make test` now reuses both `test-wasmedge` and `test-wasmi` by default for Rust tests, then runs one shared frontend test pass
+- When `FEATURES=...` is explicitly provided, `make test` follows the selected `WASM_BACKEND` instead of forcing both backends
+- The lighter `SPEARLET_BUILD_TARGET=runtime` form is usually the right companion when building local `wasmi` Compose images
+- Detailed runtime usage notes: [docs/wasm-runtime-usage-en.md](./docs/wasm-runtime-usage-en.md)
+
 ## Run With Docker Compose
 
 ### HTTP Deployment
@@ -193,11 +219,12 @@ These paths matter most for first-time exploration:
 - `web-console/`: console frontend source
 - `deploy/docker/`: local Docker Compose deployment files
 - `docs/`: architecture, usage, and design documentation
-- `samples/`: WASM and streaming examples
+- `examples/*.rs`: native Rust examples run with `cargo run --example <name>`
+- `examples/guests/`: guest programs run by Spearlet; build with `make guest-examples` or upload a `.wasm` from `prebuilt/`
 
 ## Docs And Entry Points
 
-- Architecture overview: [docs/project-architecture-overview-en.md](./docs/project-architecture-overview-en.md)
+- Current module owners, extension points and architecture tests: [module owners](./docs/module-owners-en.md)
 - Docs index: [docs/INDEX.md](./docs/INDEX.md)
 - Local Docker quick guide: [docs/docker-local-guide-en.md](./docs/docker-local-guide-en.md)
 - Local Kind + Helm quick guide: [docs/kind-local-helm-guide-en.md](./docs/kind-local-helm-guide-en.md)
@@ -214,7 +241,7 @@ If you plan to extend the codebase or contribute changes, start with:
 
 - Docs index: [docs/INDEX.md](./docs/INDEX.md)
 - Deployment and validation scripts: [scripts/README.en.md](./scripts/README.en.md)
-- Samples and examples: [samples/README-en.md](./samples/README-en.md)
+- Samples and examples: [examples/guests/README-en.md](./examples/guests/README-en.md)
 
 In this repository, the usual local validation order is:
 

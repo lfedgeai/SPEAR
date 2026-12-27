@@ -1,9 +1,15 @@
+// Integration binaries share the standard fixture tree, each using only a subset.
+// 集成测试通过标准模块树共享夹具，各测试目标只使用其中一部分。
+#[allow(dead_code)]
+pub mod file_asr;
+
 use spear_next::spearlet::config::{AiBackendConfig, AppConfig, SpearletConfig};
 
 #[allow(dead_code)]
 pub struct ResolvedBackend {
     pub name: String,
-    pub kind: String,
+    pub api_profile: String,
+    pub provider_name: String,
     pub base_url: String,
     pub api_key_env: String,
     pub api_key: String,
@@ -11,7 +17,7 @@ pub struct ResolvedBackend {
 
 /// Return true only when live tests are explicitly enabled.
 /// 仅在显式启用 live tests 时返回 true。
-fn live_tests_enabled() -> bool {
+pub fn live_tests_enabled() -> bool {
     std::env::var("SPEAR_RUN_LIVE_TESTS")
         .ok()
         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
@@ -47,7 +53,7 @@ fn matches_backend_filters(
 ) -> bool {
     backend.ops.iter().any(|x| x == op)
         && backend.transports.iter().any(|x| x == transport)
-        && kinds.iter().any(|k| *k == backend.kind)
+        && kinds.iter().any(|k| *k == backend.api_profile)
 }
 
 /// Resolve one concrete backend entry plus its env-backed credential.
@@ -75,7 +81,10 @@ fn resolve_backend_entry(
 
     Some(ResolvedBackend {
         name: backend.name.clone(),
-        kind: backend.kind.clone(),
+        api_profile: backend.api_profile.clone(),
+        // Preserve configured identity instead of deriving it from the profile.
+        // 保留配置身份，不从 profile 推断厂商。
+        provider_name: backend.provider_name.clone()?,
         base_url,
         api_key_env: env_name,
         api_key,

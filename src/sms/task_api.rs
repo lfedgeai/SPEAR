@@ -9,8 +9,9 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 use crate::proto::sms::{
-    task_executable_reference, ExecutableType, RegisterTaskRequest, Task, TaskExecutable,
-    TaskExecutableReference, TaskObjectReference, TaskSchedulingStrategy, TaskUriReference,
+    task_executable_reference, ExecutableType, RegisterTaskRequest, Task,
+    TaskDependencyFailureClass, TaskExecutable, TaskExecutableReference, TaskObjectReference,
+    TaskOperationalState, TaskReadiness, TaskSchedulingStrategy, TaskUriReference,
 };
 use crate::sms::{task_priority_to_public_str, task_status_to_public_str};
 
@@ -80,6 +81,7 @@ pub enum TaskExecutableReferenceResponse {
 
 #[derive(Debug, Clone)]
 pub(crate) struct RegisterTaskSpec {
+    pub(crate) project_id: String,
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) priority: i32,
@@ -95,6 +97,7 @@ pub(crate) struct RegisterTaskSpec {
 
 pub(crate) fn build_register_task_request(spec: RegisterTaskSpec) -> RegisterTaskRequest {
     RegisterTaskRequest {
+        project_id: spec.project_id,
         name: spec.name,
         description: spec.description,
         priority: spec.priority,
@@ -128,6 +131,16 @@ struct TaskExecutableView {
     executable_env: HashMap<String, String>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct TaskOperationalStateResponse {
+    pub readiness: String,
+    pub failure_class: Option<String>,
+    pub message: String,
+    pub checked_at_ms: i64,
+    pub bootstrap_blocked: bool,
+    pub details: HashMap<String, String>,
+}
+
 impl From<Option<TaskExecutable>> for TaskExecutableView {
     fn from(executable: Option<TaskExecutable>) -> Self {
         let Some(exec) = executable else {
@@ -148,6 +161,7 @@ impl From<Option<TaskExecutable>> for TaskExecutableView {
 #[derive(Debug, Clone)]
 struct TaskPresentation {
     task_id: String,
+    project_id: String,
     name: String,
     description: String,
     status: String,
@@ -169,12 +183,14 @@ struct TaskPresentation {
     deletion_requested_at: i64,
     deletion_reason: String,
     executable: TaskExecutableView,
+    operational_state: Option<TaskOperationalStateResponse>,
 }
 
-impl From<Task> for TaskPresentation {
-    fn from(task: Task) -> Self {
+impl TaskPresentation {
+    fn from_parts(task: Task, operational_state: Option<TaskOperationalState>) -> Self {
         Self {
             task_id: task.task_id,
+            project_id: task.project_id,
             name: task.name,
             description: task.description,
             status: task_status_to_public_str(task.status).to_string(),
@@ -197,6 +213,7 @@ impl From<Task> for TaskPresentation {
             deletion_requested_at: task.deletion_requested_at,
             deletion_reason: task.deletion_reason,
             executable: task.executable.into(),
+            operational_state: task_operational_state_to_response(operational_state),
         }
     }
 }
@@ -204,6 +221,7 @@ impl From<Task> for TaskPresentation {
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicTaskResponse {
     pub task_id: String,
+    pub project_id: String,
     pub name: String,
     pub description: String,
     pub status: String,
@@ -223,12 +241,17 @@ pub struct PublicTaskResponse {
     pub last_result_status: String,
     pub last_completed_at: i64,
     pub last_result_metadata: HashMap<String, String>,
+    pub operational_state: Option<TaskOperationalStateResponse>,
 }
 
-pub(crate) fn task_to_public_response(task: Task) -> PublicTaskResponse {
-    let presentation = TaskPresentation::from(task);
+pub(crate) fn task_to_public_response(
+    task: Task,
+    operational_state: Option<TaskOperationalState>,
+) -> PublicTaskResponse {
+    let presentation = TaskPresentation::from_parts(task, operational_state);
     PublicTaskResponse {
         task_id: presentation.task_id,
+        project_id: presentation.project_id,
         name: presentation.name,
         description: presentation.description,
         status: presentation.status,
@@ -248,12 +271,14 @@ pub(crate) fn task_to_public_response(task: Task) -> PublicTaskResponse {
         last_result_status: presentation.last_result_status,
         last_completed_at: presentation.last_completed_at,
         last_result_metadata: presentation.last_result_metadata,
+        operational_state: presentation.operational_state,
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminTaskSummaryResponse {
     pub(crate) task_id: String,
+    pub(crate) project_id: String,
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) status: String,
@@ -281,17 +306,20 @@ pub(crate) struct AdminTaskSummaryResponse {
     pub(crate) last_result_metadata: HashMap<String, String>,
     pub(crate) deletion_requested_at: i64,
     pub(crate) deletion_reason: String,
+    pub(crate) operational_state: Option<TaskOperationalStateResponse>,
 }
 
 pub(crate) fn task_to_admin_summary_response(
     task: Task,
     active_instances: usize,
     ready_instances: usize,
+    operational_state: Option<TaskOperationalState>,
 ) -> AdminTaskSummaryResponse {
-    let presentation = TaskPresentation::from(task);
+    let presentation = TaskPresentation::from_parts(task, operational_state);
     let underprovisioned = active_instances < presentation.desired_replicas as usize;
     AdminTaskSummaryResponse {
         task_id: presentation.task_id,
+        project_id: presentation.project_id,
         name: presentation.name,
         description: presentation.description,
         status: presentation.status,
@@ -319,12 +347,14 @@ pub(crate) fn task_to_admin_summary_response(
         last_result_metadata: presentation.last_result_metadata,
         deletion_requested_at: presentation.deletion_requested_at,
         deletion_reason: presentation.deletion_reason,
+        operational_state: presentation.operational_state,
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminTaskDetailResponse {
     pub(crate) task_id: String,
+    pub(crate) project_id: String,
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) status: String,
@@ -351,12 +381,17 @@ pub(crate) struct AdminTaskDetailResponse {
     pub(crate) last_result_metadata: HashMap<String, String>,
     pub(crate) deletion_requested_at: i64,
     pub(crate) deletion_reason: String,
+    pub(crate) operational_state: Option<TaskOperationalStateResponse>,
 }
 
-pub(crate) fn task_to_admin_detail_response(task: Task) -> AdminTaskDetailResponse {
-    let presentation = TaskPresentation::from(task);
+pub(crate) fn task_to_admin_detail_response(
+    task: Task,
+    operational_state: Option<TaskOperationalState>,
+) -> AdminTaskDetailResponse {
+    let presentation = TaskPresentation::from_parts(task, operational_state);
     AdminTaskDetailResponse {
         task_id: presentation.task_id,
+        project_id: presentation.project_id,
         name: presentation.name,
         description: presentation.description,
         status: presentation.status,
@@ -383,21 +418,24 @@ pub(crate) fn task_to_admin_detail_response(task: Task) -> AdminTaskDetailRespon
         last_result_metadata: presentation.last_result_metadata,
         deletion_requested_at: presentation.deletion_requested_at,
         deletion_reason: presentation.deletion_reason,
+        operational_state: presentation.operational_state,
     }
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminDeletedTaskSnapshot {
     pub(crate) task_id: String,
+    pub(crate) project_id: String,
     pub(crate) status: String,
     pub(crate) deletion_requested_at: i64,
     pub(crate) deletion_reason: String,
 }
 
 pub(crate) fn task_to_deleted_snapshot(task: Task) -> AdminDeletedTaskSnapshot {
-    let presentation = TaskPresentation::from(task);
+    let presentation = TaskPresentation::from_parts(task, None);
     AdminDeletedTaskSnapshot {
         task_id: presentation.task_id,
+        project_id: presentation.project_id,
         status: presentation.status,
         deletion_requested_at: presentation.deletion_requested_at,
         deletion_reason: presentation.deletion_reason,
@@ -436,6 +474,56 @@ fn task_executable_reference_to_response(
     }
 }
 
+fn task_readiness_to_public_str(value: i32) -> &'static str {
+    match TaskReadiness::try_from(value).unwrap_or(TaskReadiness::Unknown) {
+        TaskReadiness::Ready => "ready",
+        TaskReadiness::Degraded => "degraded",
+        TaskReadiness::Blocked => "blocked",
+        TaskReadiness::Unknown => "unknown",
+    }
+}
+
+fn task_dependency_failure_class_to_public_str(value: i32) -> Option<&'static str> {
+    match TaskDependencyFailureClass::try_from(value)
+        .unwrap_or(TaskDependencyFailureClass::TaskDependencyFailureNone)
+    {
+        TaskDependencyFailureClass::TaskDependencyFailureNone => None,
+        TaskDependencyFailureClass::TaskDependencyFailureArtifactMissing => {
+            Some("artifact_missing")
+        }
+        TaskDependencyFailureClass::TaskDependencyFailureArtifactUnfetchable => {
+            Some("artifact_unfetchable")
+        }
+        TaskDependencyFailureClass::TaskDependencyFailureExecutableMissing => {
+            Some("executable_missing")
+        }
+        TaskDependencyFailureClass::TaskDependencyFailureCredentialMissing => {
+            Some("credential_missing")
+        }
+        TaskDependencyFailureClass::TaskDependencyFailureCredentialDisabled => {
+            Some("credential_disabled")
+        }
+        TaskDependencyFailureClass::TaskDependencyFailureConfigInvalid => Some("config_invalid"),
+        TaskDependencyFailureClass::TaskDependencyFailureRuntimeUnsupported => {
+            Some("runtime_unsupported")
+        }
+    }
+}
+
+fn task_operational_state_to_response(
+    operational_state: Option<TaskOperationalState>,
+) -> Option<TaskOperationalStateResponse> {
+    operational_state.map(|state| TaskOperationalStateResponse {
+        readiness: task_readiness_to_public_str(state.readiness).to_string(),
+        failure_class: task_dependency_failure_class_to_public_str(state.failure_class)
+            .map(str::to_string),
+        message: state.message,
+        checked_at_ms: state.checked_at_ms,
+        bootstrap_blocked: state.bootstrap_blocked,
+        details: state.details,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -443,6 +531,7 @@ mod tests {
 
     fn sample_task() -> Task {
         Task {
+            project_id: "00000000-0000-4000-8000-000000000001".to_string(),
             task_id: "task-1".to_string(),
             name: "demo".to_string(),
             description: "demo task".to_string(),
@@ -484,6 +573,7 @@ mod tests {
     #[test]
     fn build_register_task_request_maps_public_fields() {
         let request = build_register_task_request(RegisterTaskSpec {
+            project_id: "00000000-0000-4000-8000-000000000001".to_string(),
             name: "demo".to_string(),
             description: "demo task".to_string(),
             priority: TaskPriority::Urgent as i32,
@@ -528,16 +618,17 @@ mod tests {
 
     #[test]
     fn task_public_response_uses_public_strings() {
-        let response = task_to_public_response(sample_task());
+        let response = task_to_public_response(sample_task(), None);
         assert_eq!(response.status, "active");
         assert_eq!(response.priority, "high");
         assert_eq!(response.scheduling_strategy, "spread");
         assert_eq!(response.last_result_uri, "s3://bucket/result");
+        assert!(response.operational_state.is_none());
     }
 
     #[test]
     fn admin_detail_response_keeps_executable_fields() {
-        let response = task_to_admin_detail_response(sample_task());
+        let response = task_to_admin_detail_response(sample_task(), None);
         assert_eq!(response.executable_type, "wasm");
         assert_eq!(
             response.executable_reference,
@@ -551,6 +642,43 @@ mod tests {
         assert_eq!(
             response.executable_env.get("RUST_LOG").map(String::as_str),
             Some("debug")
+        );
+    }
+
+    #[test]
+    fn task_response_maps_operational_state() {
+        let response = task_to_admin_summary_response(
+            sample_task(),
+            1,
+            0,
+            Some(TaskOperationalState {
+                task_id: "task-1".to_string(),
+                readiness: TaskReadiness::Blocked as i32,
+                failure_class: TaskDependencyFailureClass::TaskDependencyFailureCredentialMissing
+                    as i32,
+                message: "Credential missing".to_string(),
+                checked_at_ms: 1234,
+                bootstrap_blocked: true,
+                details: HashMap::from([(
+                    "credential_ref".to_string(),
+                    "demo-credential".to_string(),
+                )]),
+            }),
+        );
+
+        assert_eq!(
+            response.operational_state,
+            Some(TaskOperationalStateResponse {
+                readiness: "blocked".to_string(),
+                failure_class: Some("credential_missing".to_string()),
+                message: "Credential missing".to_string(),
+                checked_at_ms: 1234,
+                bootstrap_blocked: true,
+                details: HashMap::from([(
+                    "credential_ref".to_string(),
+                    "demo-credential".to_string(),
+                )]),
+            })
         );
     }
 }

@@ -9,10 +9,27 @@ The design extends the current node-side preflight pattern already used by local
 Current related implementation:
 
 - Web Admin preflight entry: [`../src/sms/web_admin/ai_backend_admin.rs`](../src/sms/web_admin/ai_backend_admin.rs)
-- Current local-only preflight route: `POST /admin/api/ai-backends/preflight`
+- Unified Admin preflight route: `POST /admin/api/ai-backends/preflight`
 - Current node-side local preflight route: `POST /internal/ai/local-models/preflight`
+- Node-side remote protocol preflight: `POST /internal/ai/backends/preflight`
+
+vLLM existing-endpoint assignments reuse the HTTP model-access probe during
+reconciliation, before Ready. They do not use the llama.cpp model-source preflight.
+Real OpenAI/Qwen PCM fixture tests now verify final transcription separately;
+routine preflight still sends no audio. See the
+[acceptance evidence](ai-backend-provider-model-design-en.md#regression-status).
 
 ## Problem Statement
+
+### Filetrans Probe Boundary
+
+`asr_qwen_http` defaults to `connectivity` and `auth` checks. The node
+requests a temporary upload policy with the selected model and credential.
+Success is reported as `upload_authorization`, with `model_accessible=null`.
+An explicit `model_access` check is rejected: obtaining upload permission does not
+prove transcription model execution. No audio upload or billable task is created.
+Web Admin and assignment reconciliation share this boundary. Actual transcription
+is independently verified by the [File ASR contracts](api/spear-hostcall/file-asr-en.md).
 
 Today a remote backend can usually be created even when one of the following is already wrong:
 
@@ -58,9 +75,11 @@ Preflight should prove usability with the smallest reliable request. It must not
 
 The system should return stable error codes and phases rather than only free-form text.
 
-### Provider-Aware Validation
+### Profile-Aware Validation
 
-Standard providers such as OpenAI-compatible backends and remote Ollama can support stronger semantic checks. Generic HTTP backends should use weaker or configurable checks.
+The selected API profile determines the protocol checks. Custom provider names
+receive the same checks as presets using that profile; unknown profiles are
+rejected rather than silently downgraded to weaker HTTP validation.
 
 ### Two-Stage Validation for Large Placements
 
@@ -184,15 +203,38 @@ Preferred probe order:
 2. direct target model lookup if supported
 3. minimal low-cost request only if metadata inspection is insufficient
 
-### Qwen Realtime ASR
+### File ASR Profiles
+
+`asr_openai_http` reuses the bearer-authenticated model-list
+probe. It checks connectivity, credentials and model access, without uploading
+audio or creating a paid transcription. A successful result has model-access
+semantics; it does not verify audio decoding or final transcription.
+`asr_qwen_http` exclusively uses native Filetrans upload authorization, not
+`/models` or `/chat/completions`. Its default checks are `connectivity` and `auth`;
+`model_access` is unsupported and `model_accessible` remains unset.
+Real-file acceptance is documented in the [file-ASR contract](api/spear-hostcall/file-asr-en.md).
+
+### Realtime ASR Profiles
 
 Checks:
 
-- base URL reachability
-- bearer-token credential validity
-- target realtime ASR model visibility through the compatible `models` endpoint
+- WebSocket upgrade using the runtime adapter's URL and authentication headers
+- submission of the adapter's session configuration for the requested model
+- session-update acknowledgement; a handshake alone or a server error cannot pass
 
-The current control-plane implementation reuses the OpenAI HTTP probe shape for Qwen credential and model checks, while runtime traffic still goes through the dedicated `rt_asr_qwen_ws` adapter.
+Both `rt_asr_qwen_ws` and `rt_asr_openai_ws` reuse their runtime streaming plans and
+the same [`RealtimeSession::connect`](../src/spearlet/execution/ai/realtime/connection.rs)
+implementation. This includes optional HTTP preparation, credential extraction, WebSocket
+configuration and acknowledgement. Missing, empty or non-string prepared credentials fail
+before opening the WebSocket. Timeout/cancellation drops in-flight connection resources;
+successful probes close the socket after acknowledgement.
+HTTP `/models` success is not realtime ASR evidence. Probes send no audio and do
+not verify transcription quality. The total timeout is 15 seconds and frame/message
+limits are 64 KiB.
+
+Provider identity is open and preserved, including custom gateways. The admin bridge
+uses one shared `result` containing `provider_name`, `api_profile`, `phase`, checks,
+and optional status/error fields, rather than a vendor-tagged response union.
 
 ### Remote Ollama
 

@@ -7,8 +7,14 @@ use crate::spearlet::mcp::policy::McpSessionParams;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FdKind {
+    /// Authorized Project file / 已授权 Project 文件
+    File,
     ChatSession,
     ChatResponse,
+    /// Buffered file input / 缓冲的文件输入
+    AsrRequest,
+    /// Pending or completed file transcription / 进行中或已完成的文件转写
+    AsrResponse,
     Epoll,
     RtAsr,
     Mic,
@@ -100,7 +106,7 @@ pub struct ChatSessionState {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct ChatResponseState {
+pub struct ChatResponse {
     pub bytes: Vec<u8>,
     pub metrics_bytes: Vec<u8>,
 }
@@ -202,6 +208,12 @@ impl Default for RtAsrSegmentationConfig {
 
 #[derive(Clone, Debug)]
 pub struct RtAsrState {
+    /// FD close cancels the entire connection, including setup and both I/O halves.
+    /// FD 关闭取消整条连接，包括初始化以及读写双方。
+    pub cancel: tokio_util::sync::CancellationToken,
+    /// Wake the single outbound consumer after queue or segmentation changes.
+    /// 队列或分段配置变化后唤醒唯一的发送消费者。
+    pub notify_outbound: std::sync::Arc<tokio::sync::Notify>,
     pub state: RtAsrConnState,
     pub params: HashMap<String, Value>,
     pub send_queue: VecDeque<RtAsrSendItem>,
@@ -226,6 +238,8 @@ impl Default for RtAsrState {
     fn default() -> Self {
         let now = std::time::Instant::now();
         Self {
+            cancel: Default::default(),
+            notify_outbound: Default::default(),
             state: RtAsrConnState::Init,
             params: HashMap::new(),
             send_queue: VecDeque::new(),
@@ -541,8 +555,11 @@ impl Default for EpollState {
 
 #[derive(Debug)]
 pub enum FdInner {
+    File(Arc<crate::spearlet::execution::host_api::files::FileHandle>),
     ChatSession(ChatSessionState),
-    ChatResponse(ChatResponseState),
+    ChatResponse(Arc<super::response::ResponseState<ChatResponse>>),
+    AsrRequest(super::asr::AsrRequestState),
+    AsrResponse(Arc<super::response::ResponseState<Vec<u8>>>),
     Epoll(Arc<EpollState>),
     RtAsr(Box<RtAsrState>),
     Mic(MicState),
@@ -608,7 +625,7 @@ mod tests {
             poll_mask: PollEvents::IN,
             watchers: HashSet::new(),
             closed: true,
-            inner: FdInner::ChatResponse(ChatResponseState::default()),
+            inner: FdInner::ChatResponse(Default::default()),
         };
         assert!(e.effective_poll_mask().intersects(PollEvents::IN));
         assert!(e.effective_poll_mask().intersects(PollEvents::HUP));

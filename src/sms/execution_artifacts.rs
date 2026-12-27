@@ -7,7 +7,7 @@ use crate::sms::blob_store::{
     BlobClassification, BlobContent, BlobKind, BlobSource, BlobStore, BlobStoreError,
     PutBlobRequest, SharedBlobStore,
 };
-use crate::sms::services::error::SmsError;
+use crate::storage::kv::KvError;
 use crate::storage::kv::KvStore;
 
 const EXECUTION_ARTIFACT_KEY_PREFIX: &str = "execution_artifacts/";
@@ -179,7 +179,7 @@ pub enum ExecutionArtifactError {
 
     /// Metadata backend returned an internal error. / 元数据后端返回内部错误。
     #[error("artifact metadata backend error: {0}")]
-    Metadata(#[from] SmsError),
+    Metadata(#[from] KvError),
 
     /// Blob backend returned an internal error. / blob 后端返回内部错误。
     #[error("artifact blob backend error: {0}")]
@@ -593,7 +593,14 @@ mod tests {
     async fn put_and_download_execution_artifact_round_trips_bytes() {
         let index = test_index().await;
         let temp = tempdir().expect("tempdir");
-        let store = local_fs_blob_store(temp.path().display().to_string());
+        let store = local_fs_blob_store(
+            temp.path().display().to_string(),
+            std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(
+                std::sync::Arc::new(crate::storage::MemoryKvStore::new()),
+            )),
+        )
+        .await
+        .expect("initialize test Objects store");
 
         let stored = put_execution_artifact(
             &index,
@@ -637,7 +644,14 @@ mod tests {
     async fn list_execution_artifacts_respects_prefix_and_page_token() {
         let index = test_index().await;
         let temp = tempdir().expect("tempdir");
-        let store = local_fs_blob_store(temp.path().display().to_string());
+        let store = local_fs_blob_store(
+            temp.path().display().to_string(),
+            std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(
+                std::sync::Arc::new(crate::storage::MemoryKvStore::new()),
+            )),
+        )
+        .await
+        .expect("initialize test Objects store");
         for idx in 0..3 {
             let path = format!("backend_calls/capture-{idx}/semantic.json");
             let _ = put_execution_artifact(
@@ -690,7 +704,14 @@ mod tests {
     async fn list_execution_capture_manifest_groups_capture_layers_from_artifact_index() {
         let index = test_index().await;
         let temp = tempdir().expect("tempdir");
-        let store = local_fs_blob_store(temp.path().display().to_string());
+        let store = local_fs_blob_store(
+            temp.path().display().to_string(),
+            std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(
+                std::sync::Arc::new(crate::storage::MemoryKvStore::new()),
+            )),
+        )
+        .await
+        .expect("initialize test Objects store");
         let _ = put_execution_artifact(
             &index,
             store.as_ref(),
@@ -764,7 +785,14 @@ mod tests {
     async fn delete_execution_artifacts_removes_metadata_and_blob_content() {
         let index = test_index().await;
         let temp = tempdir().expect("tempdir");
-        let store = local_fs_blob_store(temp.path().display().to_string());
+        let store = local_fs_blob_store(
+            temp.path().display().to_string(),
+            std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(
+                std::sync::Arc::new(crate::storage::MemoryKvStore::new()),
+            )),
+        )
+        .await
+        .expect("initialize test Objects store");
         let stored = put_execution_artifact(
             &index,
             store.as_ref(),

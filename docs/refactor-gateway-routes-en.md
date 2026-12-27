@@ -1,5 +1,7 @@
 # HTTP Gateway and Routes Module Refactoring Documentation
 
+> Historical refactoring record. The one-time cleanup and module move described here has already landed and is preserved for repository history only.
+
 ## Refactoring Overview
 
 This refactoring moved SMS-specific HTTP gateway and routes components from the generic `http` module to the `sms` module, further improving code modularity and service boundary clarity.
@@ -124,6 +126,19 @@ src/
 - **Internal APIs**: All internal interfaces remain unchanged
 - **External APIs**: HTTP API endpoints and functionality are completely unaffected
 - **Configuration**: No configuration file changes required
+
+## Gateway State Regression Guards
+
+`test_gateway_state_memory_usage` in [gateway_test.rs](../src/sms/gateway_test.rs) checks inline struct size, not total heap usage. It preserves the pre-Project 2560-byte budget and adds exactly two standard `NodeServiceClient<Channel>`-sized slots for Project/ProjectFS clients and one `Arc<ObjectConsumerRepository>` handle. The two new client sizes are checked against the existing client type, so their allowance cannot grow independently. Other state growth still consumes the original budget.
+
+`test_gateway_state_clone` also checks that configuration, blob storage, the Object consumer repository, and the execution stream registry remain shared after cloning. Updating an inline budget must not hide deep copies of shared resources. No production layout or request behavior changed for this test repair.
+
+Targeted checks for both Wasm backends:
+
+```bash
+cargo test --no-default-features --features wasmi --lib sms::gateway_test::
+cargo test --no-default-features --features wasmedge --lib sms::gateway_test::
+```
 
 ## Future Work
 

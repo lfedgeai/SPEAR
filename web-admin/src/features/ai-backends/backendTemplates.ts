@@ -1,3 +1,6 @@
+// Resolve local UI messages at invocation time, not module initialization.
+// 本地界面文案在调用时解析，不在模块初始化时固化。
+import { i18n } from '../../i18n'
 /**
  * Template-first backend creation presets and registry helpers.
  * Web Admin 的 template-first backend 创建预设与注册表辅助函数。
@@ -5,7 +8,7 @@
 
 import type { AiBackendHosting } from '@/api/ai-backends'
 
-import { AI_BACKEND_FAMILIES, AI_BACKEND_PROVIDER_FAMILIES } from './backendFamilyRegistry'
+import { AI_BACKEND_API_PROFILES, AI_BACKEND_PROVIDERS } from './backendProfiles'
 import { guidedField, type GuidedTemplateFieldConfig } from './guidedTemplateSchema'
 
 export type {
@@ -20,16 +23,16 @@ export type AiBackendTemplateId =
   | 'tokenrhythm-api'
   | 'openai-compatible'
   | 'qwen-api'
-  | 'openai-asr'
-  | 'qwen-asr'
   | 'ollama-remote'
   | 'llama-cpp-local'
   | 'vllm-local'
   | 'openai-realtime-asr'
   | 'qwen-realtime-asr'
+  | 'openai-file-asr'
+  | 'qwen-file-asr'
   | 'custom-backend'
 
-export type AiBackendTemplateScenario = 'chat' | 'asr' | 'realtime_asr' | 'advanced'
+export type AiBackendTemplateScenario = 'chat' | 'file_asr' | 'realtime_asr' | 'advanced'
 
 type AiBackendTemplateBase = {
   id: AiBackendTemplateId
@@ -45,8 +48,8 @@ type AiBackendTemplateBase = {
 export type GuidedAiBackendTemplatePreset = AiBackendTemplateBase & {
   input_mode: 'guided'
   hosting: AiBackendHosting
-  provider: string
-  backend_kind: string
+  provider_name: string
+  api_profile: string
   defaults_override?: {
     operations?: string[]
     transports?: string[]
@@ -56,23 +59,56 @@ export type GuidedAiBackendTemplatePreset = AiBackendTemplateBase & {
   }
   guided_fields: GuidedTemplateFieldConfig[]
   placement_scope: 'all_nodes' | 'single_node'
-  strategy_id:
-    | 'structured_openai_remote'
-    | 'top_level_remote'
-    | 'structured_ollama_remote'
-    | 'llamacpp_local'
-    | 'vllm_local'
+  strategy_id: 'structured_remote' | 'llamacpp_local' | 'vllm_local'
 }
 
 export type CustomAiBackendTemplatePreset = AiBackendTemplateBase & {
   input_mode: 'custom'
 }
 
-export type AiBackendTemplatePreset =
-  | GuidedAiBackendTemplatePreset
-  | CustomAiBackendTemplatePreset
+export type AiBackendTemplatePreset = GuidedAiBackendTemplatePreset | CustomAiBackendTemplatePreset
 
 export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
+  // Separate protocol profiles for executable synchronous file transcription.
+  // 可执行的同步文件转写使用独立协议 profile。
+  {
+    id: 'openai-file-asr',
+    title: 'OpenAI File ASR',
+    summary: 'Synchronous WAV, MP3 or FLAC transcription over HTTP (up to 6 MiB).',
+    scenario: 'file_asr', input_mode: 'guided', hosting: 'remote',
+    provider_name: AI_BACKEND_PROVIDERS.OPENAI,
+    api_profile: AI_BACKEND_API_PROFILES.ASR_OPENAI_HTTP,
+    guided_fields: [
+      guidedField('display_name', { required: true }),
+      guidedField('model', { required: true }),
+      guidedField('base_url', { required: true }),
+      guidedField('credential_ref'),
+    ],
+    placement_scope: 'all_nodes', strategy_id: 'structured_remote',
+    setup_hint: 'API base URL ending in /v1, model, and credential',
+    editor_title: 'Add File ASR Backend',
+    editor_description: 'Uses multipart audio/transcriptions. Preflight checks model access, not actual transcription.',
+    submit_label: 'Create Backend',
+  },
+  {
+    id: 'qwen-file-asr',
+    title: 'Qwen File ASR',
+    summary: 'Qwen Audio 3.0 Filetrans with automatic temporary upload and asynchronous transcription.',
+    scenario: 'file_asr', input_mode: 'guided', hosting: 'remote',
+    provider_name: AI_BACKEND_PROVIDERS.QWEN,
+    api_profile: AI_BACKEND_API_PROFILES.ASR_QWEN_HTTP,
+    guided_fields: [
+      guidedField('display_name', { required: true }),
+      guidedField('model', { required: true }),
+      guidedField('base_url', { required: true }),
+      guidedField('credential_ref'),
+    ],
+    placement_scope: 'all_nodes', strategy_id: 'structured_remote',
+    setup_hint: 'Native /api/v1 base URL, Filetrans model, and credential',
+    editor_title: 'Add File ASR Backend',
+    editor_description: 'Automatically uploads WAV, MP3 or FLAC up to 6 MiB. Preflight verifies upload authorization, not transcription.',
+    submit_label: 'Create Backend',
+  },
   {
     id: 'openai-api',
     title: 'OpenAI API',
@@ -80,8 +116,8 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+    provider_name: AI_BACKEND_PROVIDERS.OPENAI,
+    api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     guided_fields: [
       guidedField('display_name', { required: true }),
       guidedField('model', { required: true }),
@@ -89,7 +125,7 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
       guidedField('credential_ref'),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'structured_openai_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'Base URL, model, and a credential reference',
     editor_title: 'Add Backend from Template',
     editor_description:
@@ -103,8 +139,10 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+    // Vendor identity is preset data, not the protocol implementation.
+    // 厂商身份是预设数据，不是协议实现。
+    provider_name: 'deepseek',
+    api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     defaults_override: {
       base_url: 'https://api.deepseek.com/v1',
       model: 'deepseek-chat',
@@ -117,7 +155,7 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
       guidedField('credential_ref'),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'structured_openai_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'Base URL, model, and a credential reference',
     editor_title: 'Add Backend from Template',
     editor_description:
@@ -132,10 +170,11 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+    provider_name: 'tokenrhythm',
+    api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     defaults_override: {
       base_url: 'https://tokenrhythm.studio/v1',
+      features: ['supports_tools'],
     },
     guided_fields: [
       guidedField('display_name', { required: true }),
@@ -144,7 +183,7 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
       guidedField('credential_ref'),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'structured_openai_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'TokenRhythm base URL, model, and a credential reference',
     editor_title: 'Add Backend from Template',
     editor_description:
@@ -158,8 +197,8 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+    provider_name: AI_BACKEND_PROVIDERS.QWEN,
+    api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     guided_fields: [
       guidedField('display_name', { required: true }),
       guidedField('model', { required: true }),
@@ -167,93 +206,40 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
       guidedField('credential_ref'),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'top_level_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'Model and credential reference for DashScope-compatible endpoints',
     editor_title: 'Add Backend from Template',
     editor_description:
-      'Start from the Qwen API template with the standard chat defaults, then update the model or family if needed.',
+      'Start from the Qwen API template with the standard chat defaults, then update the model if needed.',
     submit_label: 'Create Backend',
   },
   {
     id: 'openai-compatible',
     title: 'Other OpenAI Compatible',
-    summary: 'Use for OpenAI-style gateways, hosted APIs, and internal proxies when the provider is not OpenAI or DeepSeek.',
+    summary:
+      'Use for OpenAI-style gateways, hosted APIs, and internal proxies when the provider is not OpenAI or DeepSeek.',
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+    provider_name: 'custom',
+    api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     defaults_override: {
       base_url: '',
       model: '',
     },
     guided_fields: [
       guidedField('display_name', { required: true }),
+      guidedField('provider_name', { required: true }),
       guidedField('model', { required: true }),
       guidedField('base_url', { required: true }),
       guidedField('credential_ref'),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'structured_openai_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'Base URL, model, and a credential reference',
     editor_title: 'Add Backend from Template',
     editor_description:
       'Start from the generic OpenAI-compatible template, then adjust the endpoint, model, and credentials before saving.',
-    submit_label: 'Create Backend',
-  },
-  {
-    id: 'openai-asr',
-    title: 'OpenAI ASR',
-    summary: 'Use for OpenAI-compatible HTTP speech-to-text endpoints for file or request-based transcription.',
-    scenario: 'asr',
-    input_mode: 'guided',
-    hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
-    defaults_override: {
-      operations: ['speech_to_text'],
-      transports: ['http'],
-      model: 'gpt-4o-mini-transcribe',
-    },
-    guided_fields: [
-      guidedField('display_name', { required: true }),
-      guidedField('model', { required: true }),
-      guidedField('base_url', { required: true }),
-      guidedField('credential_ref'),
-    ],
-    placement_scope: 'all_nodes',
-    strategy_id: 'structured_openai_remote',
-    setup_hint: 'Base URL, transcription model, and a credential reference',
-    editor_title: 'Add Backend from Template',
-    editor_description:
-      'Start from the OpenAI ASR template for standard HTTP speech-to-text flows without realtime websocket setup.',
-    submit_label: 'Create Backend',
-  },
-  {
-    id: 'qwen-asr',
-    title: 'Qwen ASR',
-    summary: 'Use for Qwen HTTP speech-to-text endpoints when you want non-realtime transcription.',
-    scenario: 'asr',
-    input_mode: 'guided',
-    hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
-    defaults_override: {
-      operations: ['speech_to_text'],
-      transports: ['http'],
-    },
-    guided_fields: [
-      guidedField('display_name', { required: true }),
-      guidedField('model', { required: true }),
-      guidedField('base_url', { required: true }),
-      guidedField('credential_ref'),
-    ],
-    placement_scope: 'all_nodes',
-    strategy_id: 'top_level_remote',
-    setup_hint: 'Base URL, transcription model, and a credential reference',
-    editor_title: 'Add Backend from Template',
-    editor_description:
-      'Start from the Qwen ASR template for request-based speech-to-text flows over the standard HTTP API shape.',
     submit_label: 'Create Backend',
   },
   {
@@ -263,15 +249,15 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OLLAMA,
-    backend_kind: AI_BACKEND_FAMILIES.OLLAMA_CHAT,
+    provider_name: AI_BACKEND_PROVIDERS.OLLAMA,
+    api_profile: AI_BACKEND_API_PROFILES.OLLAMA_CHAT,
     guided_fields: [
       guidedField('display_name', { required: true }),
       guidedField('model', { required: true }),
       guidedField('base_url', { required: true }),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'structured_ollama_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'Base URL and model for an Ollama server',
     editor_title: 'Add Backend from Template',
     editor_description:
@@ -281,12 +267,13 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
   {
     id: 'llama-cpp-local',
     title: 'llama.cpp Runtime',
-    summary: 'Use for node-local llama.cpp runtimes that download or mount one model per placement.',
+    summary:
+      'Use for node-local llama.cpp runtimes that download or mount one model per placement.',
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'local',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
-    backend_kind: AI_BACKEND_FAMILIES.LLAMACPP,
+    provider_name: AI_BACKEND_PROVIDERS.LLAMACPP,
+    api_profile: AI_BACKEND_API_PROFILES.LLAMACPP,
     guided_fields: [
       guidedField('display_name', { required: true }),
       guidedField('model', { required: true }),
@@ -304,24 +291,26 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
   },
   {
     id: 'vllm-local',
-    title: 'vLLM Runtime',
-    summary: 'Use for node-local vLLM runtimes when a lightweight scaffolded local backend is enough.',
+    title: 'vLLM Endpoint',
+    summary:
+      'Connect an existing node-local vLLM HTTP service. Spear does not start a vLLM process.',
     scenario: 'chat',
     input_mode: 'guided',
     hosting: 'local',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.VLLM,
-    backend_kind: AI_BACKEND_FAMILIES.VLLM,
+    provider_name: AI_BACKEND_PROVIDERS.VLLM,
+    api_profile: AI_BACKEND_API_PROFILES.VLLM,
     guided_fields: [
       guidedField('display_name', { required: true }),
       guidedField('model', { required: true }),
       guidedField('node_uuid', { required: true }),
+      guidedField('base_url', { required: true, visible_when: 'always' }),
     ],
     placement_scope: 'single_node',
     strategy_id: 'vllm_local',
-    setup_hint: 'Model name and the node that should host the runtime',
+    setup_hint: 'Existing endpoint, model name, and target node',
     editor_title: 'Add Backend from Template',
     editor_description:
-      'Start from the vLLM runtime template and keep only the minimal placement and routing settings you need.',
+      'Provide a running vLLM endpoint reachable from the selected node. Managed process launch is not supported.',
     submit_label: 'Create Backend',
   },
   {
@@ -331,8 +320,8 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     scenario: 'realtime_asr',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-    backend_kind: AI_BACKEND_FAMILIES.RT_ASR_OPENAI_WS,
+    provider_name: AI_BACKEND_PROVIDERS.OPENAI,
+    api_profile: AI_BACKEND_API_PROFILES.RT_ASR_OPENAI_WS,
     guided_fields: [
       guidedField('display_name', { required: true }),
       guidedField('model', { required: true }),
@@ -340,7 +329,7 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
       guidedField('credential_ref'),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'structured_openai_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'Base URL, realtime ASR model, and a credential reference',
     editor_title: 'Add Backend from Template',
     editor_description:
@@ -350,12 +339,13 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
   {
     id: 'qwen-realtime-asr',
     title: 'Qwen Realtime ASR',
-    summary: 'Use for Qwen realtime speech recognition endpoints with websocket transport defaults.',
+    summary:
+      'Use for Qwen realtime speech recognition endpoints with websocket transport defaults.',
     scenario: 'realtime_asr',
     input_mode: 'guided',
     hosting: 'remote',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
-    backend_kind: AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS,
+    provider_name: AI_BACKEND_PROVIDERS.QWEN,
+    api_profile: AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS,
     guided_fields: [
       guidedField('display_name', { required: true }),
       guidedField('model', { required: true }),
@@ -363,7 +353,7 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
       guidedField('credential_ref'),
     ],
     placement_scope: 'all_nodes',
-    strategy_id: 'top_level_remote',
+    strategy_id: 'structured_remote',
     setup_hint: 'Base URL, realtime ASR model, and a credential reference',
     editor_title: 'Add Backend from Template',
     editor_description:
@@ -400,5 +390,5 @@ export function getAiBackendTemplate(
 export function resolveGuidedTemplatePlacementSummary(
   template: GuidedAiBackendTemplatePreset,
 ): string {
-  return template.placement_scope === 'all_nodes' ? 'All nodes' : 'Single node'
+  return template.placement_scope === 'all_nodes' ? i18n.t('ai-backends:message_all_nodes') : i18n.t('ai-backends:message_single_node')
 }

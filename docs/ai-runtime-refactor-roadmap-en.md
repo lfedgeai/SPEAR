@@ -275,7 +275,7 @@ Completed changes:
 - updated execution termination, instance destruction, direct-node invocation, and placement spillback paths to reuse the same node RPC helper
 - extracted shared invocation request building, result summarization, and placement outcome classification into `sms/web_admin/invocation_flow.rs`
 - extracted backend/model snapshot aggregation into `sms/web_admin/backend_catalog.rs`
-- extracted instance/execution index projector lifecycle into `sms/projectors.rs`
+- historically extracted the index projector lifecycle; projectors are now removed in favor of [explicit atomic commits](instance-execution-index-commits-en.md)
 - extracted placement penalty state into `sms/placement/state.rs`
 - extracted placement candidate filtering/scoring/selection helpers into `sms/placement/policy.rs`
 - extracted placement outcome parsing/classification/request-building helpers into `sms/placement/outcome.rs`

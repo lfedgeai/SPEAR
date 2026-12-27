@@ -1,5 +1,46 @@
 # WASM 执行终止守卫（Terminate / Destroy 语义）设计
 
+## 运行时实施更新
+
+Wasmi 在开始或恢复每个 fuel 分片前检查两类终止注册表。
+默认启用 fuel 时，不再调用 hostcall 的纯计算循环也能被终止。
+调用等待方被丢弃或超时时发出取消信号并关闭宿主等待；
+阻塞 worker 持有执行锁，直到宿主任务清理完毕、终止/运行状态重置后才释放。
+Drop 本身不等待异步清理。
+
+Stop 在等待 worker 前发送实例终止信号。Wasmi 随后等待执行锁；
+WasmEdge 等待保留的 worker 任务。WasmEdge 的 host 所有者在 VM unwind 后仍有效，
+停止、启动错误、通道断开或捕获 panic 后均清理 execution/instance 工作。
+Stop 确认发生在清理之后，运行状态由 worker 重置。
+生命周期通知仅持有实例弱引用：释放实例及其 handle 会关闭 worker 请求通道，
+不会形成实例/worker 循环引用。
+异步后台清理为每个 scope 保留三秒宽限期，超时后丢弃 future；
+借用的 inline 清理仍须在调用线程退出。
+
+`WasmInstanceHandle.worker_task` 及其初始化仅在启用 `wasmedge` Cargo feature 时编译。
+Wasmi 构建不再分配无用的 join-handle 槽位；
+每次调用的 worker 清理仍通过 `exec_lock` 同步。
+这是编译期引擎差异，不是运行时配置开关。
+两种引擎的 execution 级终止清理现在也统一通过共享的
+`clear_execution_termination_request(...)` helper 完成，
+从而用同一份契约清理同一个 registry 条目。
+registry 的原始变更 helper 保持为 termination 模块内部实现细节；
+运行时代码统一通过语义化的 `register_*` / `clear_*` 入口修改状态，
+而不是直接改 registry。
+共享取消测试对两种引擎都保留 socket 关闭、锁释放和状态重置断言；
+仅保留 worker handle 的断言属于 WasmEdge 专属检查。
+
+字段隔离验证：`cargo check --no-default-features --features wasmi --lib --bins`
+及对应的 `wasmedge` 命令均通过。两种引擎的运行时单元测试命令均在编译阶段被
+[host API 测试](../src/spearlet/execution/host_api/tests.rs)中无关的
+`cchat_write_fn` 调用阻塞；本次字段隔离未禁用或修改这些测试，
+不能将此记录视为单元测试通过。
+
+关闭 fuel 会失去 Wasmi 的 guest 中断边界。任意阻塞的同步宿主代码，
+以及不协作的 WasmEdge guest 代码，仍不在这一保证范围内。
+当前边界见[异步生命周期状态](./ai-async-invocation-proposal-zh.md)。
+下文原始提案不覆盖上述已实现的运行时边界。
+
 ## 背景
 
 当前 WASM 运行时在一个专用 worker 线程上执行 guest，并通过 `spear` import object 暴露同步 hostcall。
@@ -20,12 +61,12 @@
 
 ## 非目标
 
-- 抢占不调用 hostcall 的纯 CPU 循环。
+- 在 Wasmi 已启用的 fuel 分片检查之外任意抢占 guest。
 - 在 hostcall 内部对任意阻塞系统调用做强行中断（超出当前协作式边界的能力）。
 
 ## 现有代码切入点
 
-- hostcall 注册：`src/spearlet/execution/runtime/wasm_hostcalls.rs`（`build_spear_import_with_api`）。
+- hostcall 注册：`src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`（`build_spear_import_with_api`）。
 - 执行上下文（thread-local execution id）：`src/spearlet/execution/host_api/core.rs`。
 - WASM worker invoke loop：`src/spearlet/execution/runtime/wasm.rs`（调用 `vm.run_func*` 前后设置/清理 execution id）。
 
@@ -106,6 +147,8 @@ Destroy instance 的语义是：该 instance 当前正在跑的 **所有 executi
    - 调用 `runtime.stop_instance(instance)`（对外语义为 Destroy；内部实现可先 stop 再 remove）
 4) **拒绝后续执行**
    - instance 已被 stop + instance_termination 仍然存在：即使外部误触发执行，也应在调度/执行入口直接拒绝或立刻取消
+5) **实例完成移除后清理 instance 级终止状态**
+   - `instance_termination` 是协作式终止辅助状态，不应在实例已完全销毁后长期残留；destroy 流程完成 stop/remove 后需要同步清理对应 registry 条目，避免全局 termination map 随历史实例持续增长
 
 #### B4. 注意事项（重要）
 
@@ -154,7 +197,7 @@ Destroy instance 的语义是：该 instance 当前正在跑的 **所有 executi
 
 ### 3) Hostcall 统一守卫函数
 
-在 `wasm_hostcalls.rs` 中实现一个统一 helper，并在每个 hostcall 最开始调用（检查顺序建议固定）：
+在 `wasmedge_hostcalls_impl.rs` 中实现一个统一 helper，并在每个 hostcall 最开始调用（检查顺序建议固定）：
 
 - 通过 `current_wasm_execution_id()`（thread-local）获取当前执行 id
 - 用 `host_data.exec_termination` 查询 execution 级终止状态
@@ -228,7 +271,7 @@ trap (`CoreError`) 无法直接把 message 写回 guest 内存，建议用以下
 
 1) 新增终止 registry + state 类型（建议放在 `src/spearlet/execution/host_api/` 或 `runtime/` 下的独立模块）。
 2) `DefaultHostApi` 增加 `termination_registry` 字段并初始化。
-3) 在 `wasm_hostcalls.rs` 添加统一 guard，并在所有 hostcall 的开头调用。
+3) 在 `wasmedge_hostcalls_impl.rs` 添加统一 guard，并在所有 hostcall 的开头调用。
 4) 在执行生命周期里接入 mark/clear（invoke start/end；cancel/timeout/stop 路径）。
 5) 测试：
    - 单测：mark terminate 后任意 hostcall 立刻返回终止错误/触发 trap

@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { i18n, useTranslation } from '../../i18n'
 /**
  * Unified AI backend detail page.
  * 统一 AI backend 详情页。
@@ -21,8 +24,8 @@ import {
   type WriteAiBackendInput,
 } from '@/api/ai-backends'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@spear/web-ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
 import StructuredDataPreview from '@/features/shared/StructuredDataPreview'
 
 import {
@@ -32,11 +35,12 @@ import {
 import AiBackendEditorDialog from './AiBackendEditorDialog'
 import NodeStatusPanel from './NodeStatusPanel'
 import PlacementPanel from './PlacementPanel'
-import { getAiBackendProviderLabel } from './backendFamilyRegistry'
+import { getAiBackendProviderLabel } from './backendProfiles'
 
 function StateBadge(props: { state: string }) {
-  if (props.state === 'enabled') return <Badge variant="success">enabled</Badge>
-  if (props.state === 'disabled') return <Badge variant="secondary">disabled</Badge>
+  const { t: tr } = useTranslation('ai-backends')
+  if (props.state === 'enabled') return <Badge variant="success">{tr('enabled')}</Badge>
+  if (props.state === 'disabled') return <Badge variant="secondary">{tr('disabled')}</Badge>
   return <Badge variant="secondary">{props.state}</Badge>
 }
 
@@ -51,14 +55,15 @@ function SummaryRow(props: { label: string; value: ReactNode }) {
 
 function RelatedModelViewsPanel(props: {
   backendId: string
-  provider: string
+  providerName: string
   model: string
   hosting: string
   views: AiModelView[]
 }) {
+  const { t: tr } = useTranslation('ai-backends')
   const matchedViews = props.views.filter(
     (view) =>
-      view.provider === props.provider &&
+      view.provider_name === props.providerName &&
       view.model === props.model &&
       view.hosting === props.hosting &&
       view.backend_ids.includes(props.backendId),
@@ -67,34 +72,32 @@ function RelatedModelViewsPanel(props: {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Read Model Views</CardTitle>
+        <CardTitle>{tr('read_model_views')}</CardTitle>
       </CardHeader>
       <CardContent>
         {matchedViews.length > 0 ? (
           <div className="space-y-3">
             {matchedViews.map((view) => (
               <div
-                key={`${view.hosting}:${view.provider}:${view.model}`}
+                key={`${view.hosting}:${view.provider_name}:${view.model}`}
                 className="rounded-[var(--radius)] border border-[hsl(var(--border))] p-3"
               >
                 <div className="flex items-center justify-between text-sm">
                   <span className="font-medium">
-                    {getAiBackendProviderLabel(view.provider)} / {view.model}
+                    {getAiBackendProviderLabel(view.provider_name)} / {view.model}
                   </span>
                   <span className="font-mono text-xs">{view.hosting}</span>
                 </div>
                 <div className="mt-2 grid grid-cols-3 gap-3 text-sm">
-                  <SummaryRow label="Enabled nodes" value={view.enabled_nodes} />
-                  <SummaryRow label="Ready nodes" value={view.ready_nodes} />
-                  <SummaryRow label="Total nodes" value={view.total_nodes} />
+                  <SummaryRow label={tr('enabled_nodes')} value={view.enabled_nodes} />
+                  <SummaryRow label={tr('ready_nodes')} value={view.ready_nodes} />
+                  <SummaryRow label={tr('total_nodes')} value={view.total_nodes} />
                 </div>
               </div>
             ))}
           </div>
         ) : (
-          <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            No related read-model rows yet.
-          </div>
+          <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_related_read_model_rows_yet')} </div>
         )}
       </CardContent>
     </Card>
@@ -102,6 +105,7 @@ function RelatedModelViewsPanel(props: {
 }
 
 export default function AiBackendDetailPage() {
+  const { t: tr } = useTranslation('ai-backends')
   const { backendId = '' } = useParams()
   const [dialogOpen, setDialogOpen] = useState(false)
   const queryClient = useQueryClient()
@@ -143,11 +147,11 @@ export default function AiBackendDetailPage() {
   const updateMutation = useMutation({
     mutationFn: async (input: WriteAiBackendInput) => {
       const response = await updateAiBackend(backendId, input)
-      if (!response.success) throw new Error(response.message || 'Failed to update AI backend')
+      if (!response.success) throw new Error(response.message || i18n.t('ai-backends:message_failed_to_update_ai_backend'))
       return response
     },
     onSuccess: async () => {
-      toast.success('AI backend updated')
+      toast.success(i18n.t('ai-backends:message_ai_backend_updated'))
       await Promise.all([
         detailQuery.refetch(),
         placementsQuery.refetch(),
@@ -161,11 +165,11 @@ export default function AiBackendDetailPage() {
   const stateMutation = useMutation({
     mutationFn: async (desiredState: 'enabled' | 'disabled') => {
       const response = await setAiBackendDesiredState(backendId, desiredState)
-      if (!response.success) throw new Error(response.message || 'Failed to change desired state')
+      if (!response.success) throw new Error(response.message || i18n.t('ai-backends:message_failed_to_change_desired_state'))
       return response
     },
     onSuccess: async () => {
-      toast.success('Desired state updated')
+      toast.success(i18n.t('ai-backends:message_desired_state_updated'))
       await Promise.all([
         detailQuery.refetch(),
         placementsQuery.refetch(),
@@ -179,11 +183,11 @@ export default function AiBackendDetailPage() {
   const deleteMutation = useMutation({
     mutationFn: async () => {
       const response = await deleteAiBackend(backendId)
-      if (!response.success) throw new Error(response.message || 'Failed to delete AI backend')
+      if (!response.success) throw new Error(response.message || i18n.t('ai-backends:message_failed_to_delete_ai_backend'))
       return response
     },
     onSuccess: async () => {
-      toast.success('AI backend deleted')
+      toast.success(i18n.t('ai-backends:message_ai_backend_deleted'))
       window.location.hash = '#/ai-backends'
     },
   })
@@ -193,36 +197,28 @@ export default function AiBackendDetailPage() {
       <div className="flex items-center justify-between">
         <div>
           <div className="text-lg font-semibold">
-            {backend?.display_name || 'AI Backend'}
+            {backend?.display_name || tr('ai_backend')}
           </div>
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            <Link to="/ai-backends" className="hover:underline">
-              AI Backends
-            </Link>
+            <Link to="/ai-backends" className="hover:underline">{tr('ai_backends')} </Link>
             <span className="mx-2">/</span>
             <span className="font-mono text-xs">{backendId}</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" onClick={() => detailQuery.refetch()}>
-            Refresh
-          </Button>
+          <Button variant="secondary" onClick={() => detailQuery.refetch()}>{tr('refresh')} </Button>
           {backend ? (
             <Button
               variant="secondary"
               onClick={async () => {
                 await navigator.clipboard.writeText(backend.backend_id)
-                toast.success('Copied')
+                toast.success(i18n.t('ai-backends:message_copied'))
               }}
             >
-              <Copy className="h-4 w-4" />
-              Copy ID
-            </Button>
+              <Copy className="h-4 w-4" />{tr('copy_id')} </Button>
           ) : null}
           {backend ? (
-            <Button variant="secondary" onClick={() => setDialogOpen(true)}>
-              Edit
-            </Button>
+            <Button variant="secondary" onClick={() => setDialogOpen(true)}>{tr('edit')} </Button>
           ) : null}
           {backend ? (
             <Button
@@ -233,82 +229,80 @@ export default function AiBackendDetailPage() {
                 )
               }}
             >
-              {backend.desired_state === 'enabled' ? 'Disable' : 'Enable'}
+              {backend.desired_state === 'enabled' ? tr('disable') : tr('enable')}
             </Button>
           ) : null}
           {backend ? (
             <Button
               variant="destructive"
               onClick={async () => {
-                if (!window.confirm(`Delete backend ${backend.display_name}?`)) return
+                if (!window.confirm(i18n.t('ai-backends:format_delete_backend_v0', { v0: backend.display_name }))) return
                 await deleteMutation.mutateAsync()
               }}
-            >
-              Delete
-            </Button>
+            >{tr('delete')} </Button>
           ) : null}
         </div>
       </div>
 
       {detailQuery.isLoading ? (
-        <div className="text-sm text-[hsl(var(--muted-foreground))]">Loading…</div>
+        <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('loading')}</div>
       ) : detailQuery.isError ? (
-        <div className="text-sm text-[hsl(var(--muted-foreground))]">Failed to load.</div>
+        <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('failed_to_load')}</div>
       ) : !detailQuery.data?.success ? (
         <div className="text-sm text-[hsl(var(--muted-foreground))]">
-          {detailQuery.data?.message || 'Failed to load.'}
+          {detailQuery.data?.message || tr('failed_to_load')}
         </div>
       ) : !detailQuery.data.found || !backend ? (
-        <div className="text-sm text-[hsl(var(--muted-foreground))]">Not found</div>
+        <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('not_found')}</div>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <Card>
               <CardHeader>
-                <CardTitle>Summary</CardTitle>
+                <CardTitle>{tr('summary')}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
-                <SummaryRow label="Backend ID" value={<span className="font-mono text-xs">{backend.backend_id}</span>} />
-                <SummaryRow label="Display name" value={backend.display_name} />
-                <SummaryRow label="Desired state" value={<StateBadge state={backend.desired_state} />} />
-                <SummaryRow label="Hosting" value={<span className="font-mono text-xs">{backend.hosting}</span>} />
+                <SummaryRow label={tr('backend_id')} value={<span className="font-mono text-xs">{backend.backend_id}</span>} />
+                <SummaryRow label={tr('display_name')} value={backend.display_name} />
+                <SummaryRow label={tr('desired_state')} value={<StateBadge state={backend.desired_state} />} />
+                <SummaryRow label={tr('hosting')} value={<span className="font-mono text-xs">{backend.hosting}</span>} />
                 <SummaryRow
-                  label="Provider"
-                  value={<span className="text-xs">{getAiBackendProviderLabel(backend.provider)}</span>}
+                  label={tr('provider')}
+                  value={<span className="text-xs">{getAiBackendProviderLabel(backend.provider_name)}</span>}
                 />
-                <SummaryRow label="Model" value={<span className="font-mono text-xs">{backend.model}</span>} />
-                <SummaryRow label="Backend family" value={<span className="font-mono text-xs">{backend.backend_kind}</span>} />
-                <SummaryRow label="Generation" value={backend.generation} />
+                <SummaryRow label={tr('model')} value={<span className="font-mono text-xs">{backend.model}</span>} />
+                <SummaryRow label={tr('api_profile')} value={<span className="font-mono text-xs">{backend.api_profile}</span>} />
+                <SummaryRow label={tr('generation')} value={backend.generation} />
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader>
-                <CardTitle>Spec</CardTitle>
+                <CardTitle>{tr('spec')}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 <SummaryRow
-                  label="Operations"
+                  label={tr('operations')}
                   value={<span className="font-mono text-xs">{detailSummary?.operations.join(', ') || '-'}</span>}
                 />
                 <SummaryRow
-                  label="Features"
+                  label={tr('features')}
                   value={<span className="font-mono text-xs">{detailSummary?.features.join(', ') || '-'}</span>}
                 />
                 <SummaryRow
-                  label="Transports"
+                  label={tr('transports')}
                   value={<span className="font-mono text-xs">{detailSummary?.transports.join(', ') || '-'}</span>}
                 />
                 <SummaryRow
-                  label="Base URL"
+                  label={tr('base_url')}
                   value={<span className="font-mono text-xs">{detailSummary?.baseUrl || '-'}</span>}
                 />
                 <SummaryRow
-                  label="Credential ref"
+                  label={tr('credential_ref')}
                   value={<span className="font-mono text-xs">{detailSummary?.credentialRef || '-'}</span>}
                 />
-                <SummaryRow label="Weight" value={backend.spec?.weight ?? '-'} />
-                <SummaryRow label="Priority" value={backend.spec?.priority ?? '-'} />
+                <SummaryRow label={tr('weight')} value={backend.spec?.weight ?? '-'} />
+                <SummaryRow label={tr('priority')} value={backend.spec?.priority ?? '-'} />
               </CardContent>
             </Card>
           </div>
@@ -316,7 +310,7 @@ export default function AiBackendDetailPage() {
           {providerFields.length > 0 ? (
             <Card>
               <CardHeader>
-                <CardTitle>Provider details</CardTitle>
+                <CardTitle>{tr('provider_details')}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 {providerFields.map((field) => (
@@ -347,7 +341,7 @@ export default function AiBackendDetailPage() {
 
           <RelatedModelViewsPanel
             backendId={backend.backend_id}
-            provider={backend.provider}
+            providerName={backend.provider_name}
             model={backend.model}
             hosting={backend.hosting}
             views={modelViewsQuery.data?.views || []}
@@ -355,7 +349,7 @@ export default function AiBackendDetailPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Raw JSON</CardTitle>
+              <CardTitle>{tr('raw_json')}</CardTitle>
             </CardHeader>
             <CardContent>
               <StructuredDataPreview value={backend} />

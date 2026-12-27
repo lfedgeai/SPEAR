@@ -492,7 +492,7 @@ web-admin/src/features/ai-backends/
 
 ## KV 存储设计
 
-第一阶段所有控制面资源都可先放入 admin KV。
+第一阶段所有控制面资源都可先放入 metadata KV。
 
 ### 主记录
 
@@ -806,8 +806,8 @@ Tabs 建议：
   - Web Admin 前端列表页、详情页、服务端分页/筛选与 placement/status 查询
   - Spearlet 侧基于 assignment 的 remote backend materialization 与 node status 上报
   - Spearlet 侧 `llamacpp` local assignment 的初步接入
-  - Spearlet 侧显式 local provider 分流与 `vllm` placeholder 状态语义
-  - Spearlet 侧 `vllm` 已支持 `external_endpoint` 接入模式，可将节点上已有的 vLLM 服务纳入统一控制面
+  - Spearlet 侧显式 local runtime 分流，与厂商身份独立
+  - `vllm` 支持已有 endpoint，在 Ready 前必须通过连通性与模型访问检查；缺少 endpoint 或不支持的模式明确拒绝，不停留在 Pending
   - Spearlet 侧 `llamacpp` 中间生命周期状态（`reconciling -> ready/error`）上报
   - 旧 `remote_backend_sync` 与旧 `LocalModelController` 运行时实现均已从节点侧移除
   - 节点侧 AI backend 生命周期现统一由 assignment controller 接管
@@ -819,7 +819,7 @@ Tabs 建议：
   - SMS 旧 gRPC `AdminAiConfigService` 与 `ModelDeploymentRegistryService` 已移除
   - 已接受破坏式切换：旧 `admin_backends` / `model_deployments` 数据不再迁移，升级后仅认 unified `ai_backends`
   - 旧 `admin_backends.rs`、`model_deployments` helper 与对应 proto 已从活跃代码中删除
-  - `vllm` 已迁入独立 skeleton module：`src/spearlet/local_models/vllm.rs`
+  - `vllm` endpoint 准备逻辑位于 `src/spearlet/local_models/vllm.rs`，托管进程启动仍未实现
   - 基础单测
 - 尚未完成：
   - Spearlet `vllm` 与更多 local provider assignment 到 driver 的正式收敛
@@ -827,6 +827,19 @@ Tabs 建议：
 这意味着当前代码已经具备继续推进 `Phase 1` 的基础，但还没有替换现网控制路径。
 
 ## 测试策略
+
+### 运行时 Hosting 投影
+
+`AiBackendRecordModel.hosting` 是 hosting 的唯一领域来源。protobuf 转换时将其显式
+传入运行时 `BackendSpec`：remote 映射为 `BackendHosting::Remote`，
+local 映射为 `BackendHosting::NodeLocal`。控制面与运行时 protobuf 枚举不能通过
+数值强制转换互换。不在持久化的领域 spec 中新增重复 hosting 字段，
+也不在 Spearlet 中引入 unspecified 值的兜底。
+
+隔离 Docker 验收暴露了此前写死 `hosting: 0` 的投影错误：
+backend record 为 remote，但 assignment 收敛因运行时 spec 无效而报
+`backend hosting must be local or remote`。roundtrip 回归现覆盖两种 hosting 映射，
+并检查包含 metadata 在内的完整领域记录相等。
 
 ### SMS
 
@@ -890,5 +903,5 @@ Tabs 建议：
 - 当前 AI Models 只读聚合：`src/sms/ai_backends/read_model.rs`
 - 当前 AI backend gRPC 入口：`src/sms/ai_backend_rpc.rs`
 - 当前远端与本地 backend 控制器：`src/spearlet/ai/backend_assignment_controller.rs`
-- 当前本地 provider 支撑：`src/spearlet/local_models/provider.rs`
+- 当前本地 provider 支撑：`src/spearlet/local_models/runtime.rs`
 - 现有 backend 上报：`src/spearlet/backend_reporter.rs`

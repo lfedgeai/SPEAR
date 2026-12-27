@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 /**
  * Reuses the shared credential registry for any feature that needs a credential ref.
  * 复用共享 credential 注册表，供任何需要 credential ref 的功能使用。
@@ -15,6 +18,7 @@ export default function CredentialRefPicker(props: {
   helperText?: string
   testId?: string
 }) {
+  const { t: tr } = useTranslation('credentials')
   const query = useQuery({
     queryKey: ['ai-credentials'],
     queryFn: () => listCredentials(),
@@ -34,24 +38,22 @@ export default function CredentialRefPicker(props: {
         onChange={(event) => props.onChange(event.target.value)}
         data-testid={props.testId}
       >
-        <option value="">{props.emptyLabel || 'No credential'}</option>
+        <option value="">{props.emptyLabel || tr('no_credential')}</option>
         {credentials.map((credential) => (
           <option key={credential.name} value={credential.name}>
             {credential.name}
-            {credential.disabled ? ' (disabled)' : ''}
+            {credential.disabled ? tr('disabled') : ''}
           </option>
         ))}
       </select>
       {query.isLoading ? (
-        <div className="text-xs text-[hsl(var(--muted-foreground))]">Loading credentials…</div>
+        <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('loading_credentials')}</div>
       ) : query.isError || query.data?.success === false ? (
         <div className="text-xs text-[hsl(var(--destructive))]">
-          {query.data?.message || 'Failed to load credentials'}
+          {query.data?.message || tr('failed_to_load_credentials')}
         </div>
       ) : credentials.length === 0 ? (
-        <div className="text-xs text-[hsl(var(--muted-foreground))]">
-          No shared credentials found yet.
-        </div>
+        <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('no_shared_credentials_found_yet')} </div>
       ) : props.helperText ? (
         <div className="text-xs text-[hsl(var(--muted-foreground))]">{props.helperText}</div>
       ) : null}

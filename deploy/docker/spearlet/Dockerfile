@@ -44,6 +44,7 @@ ARG CARGO_BUILD_JOBS
 ARG CARGO_NET_RETRY
 ARG CARGO_HTTP_TIMEOUT
 ARG CARGO_BUILD_PROFILE
+ARG WASM_BACKEND
 
 ARG USE_CARGO_MIRROR=1
 ARG CARGO_MIRROR_REGISTRY="sparse+https://rsproxy.cn/index/"
@@ -52,6 +53,7 @@ ARG CARGO_NET_RETRY=10
 ARG CARGO_HTTP_TIMEOUT=600
 ARG CARGO_BUILD_PROFILE=release
 ARG CARGO_OUTPUT_DIR=release
+ARG WASM_BACKEND=wasmedge
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 ENV CARGO_NET_RETRY=${CARGO_NET_RETRY}
 ENV CARGO_HTTP_TIMEOUT=${CARGO_HTTP_TIMEOUT}
@@ -96,10 +98,22 @@ COPY src/ src/
 # Local path dependencies (SDK crates) / 本地 path 依赖（SDK crates）
 COPY sdk/rust/crates/spear-ssf/ sdk/rust/crates/spear-ssf/
 
-RUN if [ "${CARGO_BUILD_PROFILE}" = "release" ]; then \
-    cargo build --release --locked --bin spearlet; \
+RUN set -e; \
+  cargo_feature_args=""; \
+  case "${WASM_BACKEND}" in \
+    wasmedge) cargo_feature_args="" ;; \
+    wasmi) cargo_feature_args="--no-default-features --features wasmi" ;; \
+    *) echo "unsupported WASM_BACKEND: ${WASM_BACKEND}" >&2; exit 1 ;; \
+  esac; \
+  if [ "${CARGO_BUILD_PROFILE}" = "release" ]; then \
+    cargo build --release --locked ${cargo_feature_args} --bin spearlet; \
   else \
-    cargo build --profile "${CARGO_BUILD_PROFILE}" --locked --bin spearlet; \
+    cargo build --profile "${CARGO_BUILD_PROFILE}" --locked ${cargo_feature_args} --bin spearlet; \
+  fi; \
+  mkdir -p /work/docker-runtime/usr/local/bin /work/docker-runtime/usr/local/lib; \
+  cp "/work/target/${CARGO_OUTPUT_DIR}/spearlet" /work/docker-runtime/usr/local/bin/spearlet; \
+  if [ "${WASM_BACKEND}" = "wasmedge" ]; then \
+    cp -R /work/target/${CARGO_OUTPUT_DIR}/build/wasmedge-sys-*/out/standalone/WasmEdge-*/lib64/. /work/docker-runtime/usr/local/lib/; \
   fi
 
 FROM ${DEBIAN_IMAGE} AS runtime
@@ -116,8 +130,7 @@ RUN set -e; \
   done
 
 ARG CARGO_OUTPUT_DIR=release
-COPY --from=builder /work/target/${CARGO_OUTPUT_DIR}/spearlet /usr/local/bin/spearlet
-COPY --from=builder /work/target/${CARGO_OUTPUT_DIR}/build/wasmedge-sys-*/out/standalone/WasmEdge-*/lib64/ /usr/local/lib/
+COPY --from=builder /work/docker-runtime/usr/local/ /usr/local/
 COPY deploy/docker/entrypoints/spearlet.sh /entrypoint.sh
 
 ENV LD_LIBRARY_PATH=/usr/local/lib

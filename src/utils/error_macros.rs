@@ -37,20 +37,6 @@ macro_rules! spawn_blocking_task {
     };
 }
 
-/// Macro for handling Sled database errors
-/// 处理 Sled 数据库错误的宏
-#[macro_export]
-macro_rules! handle_sled_error {
-    ($operation:expr, $op_name:expr) => {
-        $operation.map_err(|e| {
-            $crate::sms::services::error::SmsError::Serialization(format!(
-                "Sled {} error: {}",
-                $op_name, e
-            ))
-        })
-    };
-}
-
 /// Macro for handling RocksDB errors
 /// 处理 RocksDB 错误的宏
 #[macro_export]

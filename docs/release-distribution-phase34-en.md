@@ -1,5 +1,7 @@
 # SPEAR Release Distribution Phase 3 and Phase 4
 
+> Historical phase document. These phases have been completed. The document is retained for rollout context, boundaries, and acceptance evidence only, not as the current implementation or release-operations entry point.
+
 This document describes Phase 3 and Phase 4 of the SPEAR release workflow:
 
 - Phase 3: publish `sms` and `spearlet` Docker images to GHCR

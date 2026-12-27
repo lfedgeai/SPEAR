@@ -1,5 +1,10 @@
 # RocksDB Compilation Fix Guide
 
+> Historical troubleshooting record. Current builds use `make build`,
+> `make test`, or `bash scripts/cargo.sh <cargo arguments>` to discover the active
+> SDK automatically. Do not copy the versioned SDK paths below.
+> See [current build and storage guidance](storage-backend-cleanup-en.md).
+
 ## Overview
 
 This document records the complete process of solving RocksDB compilation issues in macOS environment, including C++ compiler configuration and Rust API compatibility fixes.

@@ -1,5 +1,7 @@
 # Migration from legacy and Phased Delivery (MVP → Expansion)
 
+> Historical migration/analysis document. This text records an earlier transition plan and is preserved for architecture traceability. It may differ from the current implementation and should not be treated as the current source of truth.
+
 ## 1. Mapping legacy to the new design
 
 ### 1.1 TransformRegistry → Capability router
@@ -36,7 +38,7 @@ New design:
 ### Phase 1: Chat (minimum closed loop)
 
 - Keep `cchat_*` ABI stable
-- Normalize: session → `CanonicalRequestEnvelope(operation=chat_completions)`
+- Normalize: session → `AiRequest(operation=chat_completions)`
 - Router: implement a minimal policy (e.g., `weighted_random`)
 - Backends: start with `backend-stub`, then add one OpenAI-compatible HTTP backend
 - Discovery: provide `GET /capabilities`

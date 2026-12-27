@@ -1,5 +1,7 @@
 # SPEARlet Default KV Backend Configuration Change
 
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
 ## Overview
 
 This document records the change made to SPEARlet's default KV backend configuration from RocksDB to Memory storage.
@@ -35,7 +37,7 @@ The change was made to align the default configuration with the actual usage pat
 - ✅ **CLI override**: Users can still specify `--storage-backend rocksdb` for persistent storage
 
 ### SMS Service
-- ✅ **No impact**: SMS continues to use `sled` as default database backend
+- ✅ **No impact**: SMS now uses `rocksdb` as the default persistent database backend
 - ✅ **Independent configuration**: SMS database configuration remains unchanged
 
 ## Files Modified
@@ -71,10 +73,9 @@ If you need persistent storage (RocksDB), you have several options:
 
 ## Configuration Options
 
-SPEARlet supports multiple KV backends:
+SPEARlet supports the current KV backends:
 - `memory`: In-memory storage (new default)
 - `rocksdb`: Persistent RocksDB storage
-- `sled`: Persistent Sled storage (if enabled)
 
 ## Best Practices
 

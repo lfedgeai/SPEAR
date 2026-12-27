@@ -3,13 +3,12 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::spearlet::execution::ai::ir::{
-    CanonicalRequestEnvelope, ChatCompletionsPayload, Operation, Payload, Requirements,
-    RoutingHints,
+    AiRequest, ChatCompletionsPayload, Operation, Payload, Requirements, RoutingHints,
 };
 use crate::spearlet::execution::host_api::ChatSessionSnapshot;
 use crate::spearlet::param_keys::chat as chat_keys;
 
-pub fn normalize_cchat_session(snapshot: &ChatSessionSnapshot) -> CanonicalRequestEnvelope {
+pub fn normalize_cchat_session(snapshot: &ChatSessionSnapshot) -> AiRequest {
     let model = snapshot
         .params
         .get(chat_keys::MODEL)
@@ -57,7 +56,7 @@ pub fn normalize_cchat_session(snapshot: &ChatSessionSnapshot) -> CanonicalReque
     let mut meta = HashMap::new();
     meta.insert("source".to_string(), "cchat".to_string());
 
-    CanonicalRequestEnvelope {
+    AiRequest {
         version: 1,
         request_id: format!("chatcmpl_{}", snapshot.fd),
         operation: Operation::ChatCompletions,

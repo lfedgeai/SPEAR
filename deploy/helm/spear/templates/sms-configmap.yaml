@@ -3,6 +3,14 @@
 {{- if and .Values.rustfs.enabled (eq $rustfsEndpoint "") -}}
 {{- $rustfsEndpoint = printf "http://%s:%d" (include "spear.rustfs.fullname" .) (int .Values.rustfs.service.apiPort) -}}
 {{- end -}}
+{{- $projectFs := .Values.sms.config.projectFs -}}
+{{- $projectFsEndpoint := $projectFs.s3.endpoint -}}
+{{- if and .Values.rustfs.enabled (eq $projectFsEndpoint "") -}}
+{{- $projectFsEndpoint = printf "http://%s:%d" (include "spear.rustfs.fullname" .) (int .Values.rustfs.service.apiPort) -}}
+{{- end -}}
+{{- if and (eq $projectFs.backend "s3") (eq .Values.sms.config.objectStorage.backend "rustfs") (eq $projectFsEndpoint $rustfsEndpoint) (eq $projectFs.s3.bucket .Values.sms.config.objectStorage.rustfs.bucket) -}}
+{{- fail "Objects and ProjectFS require different buckets" -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -39,7 +47,7 @@ data:
     [database]
     db_type = {{ .Values.sms.config.database.type | quote }}
     path = {{ .Values.sms.config.database.path | quote }}
-    pool_size = {{ .Values.sms.config.database.poolSize }}
+    max_cache_size_mb = {{ .Values.sms.config.database.maxCacheSizeMb }}
 
     [object_storage]
     backend = {{ .Values.sms.config.objectStorage.backend | quote }}
@@ -57,6 +65,23 @@ data:
     write_timeout_ms = {{ .Values.sms.config.objectStorage.rustfs.writeTimeoutMs }}
     create_bucket_if_missing = {{ .Values.sms.config.objectStorage.rustfs.createBucketIfMissing }}
     path_style = {{ .Values.sms.config.objectStorage.rustfs.pathStyle }}
+
+    # Independent content namespace / 独立内容命名空间。
+    [project_fs.storage]
+    backend = {{ $projectFs.backend | quote }}
+    {{- if eq $projectFs.backend "local" }}
+    root = {{ $projectFs.localRoot | quote }}
+    {{- else if eq $projectFs.backend "s3" }}
+    bucket = {{ $projectFs.s3.bucket | quote }}
+    prefix = {{ $projectFs.s3.prefix | quote }}
+    region = {{ $projectFs.s3.region | quote }}
+    {{- if $projectFsEndpoint }}
+    endpoint = {{ $projectFsEndpoint | quote }}
+    {{- end }}
+    allow_http = {{ $projectFs.s3.allowHttp }}
+    {{- else }}
+    {{- fail "sms.config.projectFs.backend must be local or s3" }}
+    {{- end }}
 
     [mcp]
     dir = {{ .Values.sms.config.mcp.dir | quote }}

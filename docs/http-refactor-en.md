@@ -1,5 +1,7 @@
 # HTTP Module Refactoring Documentation
 
+> Historical refactoring record. The one-time module movement described here has already landed and is preserved for repository history only.
+
 ## Overview
 
 This document records the refactoring process of the HTTP module in SPEAR Metadata Server, reorganizing HTTP-related code from the `common` module into a dedicated `http` module.

@@ -6,6 +6,21 @@ This document focuses on Realtime ASR (`rtasr_*`) specifics. The engineering-gra
 
 ## 1. Background
 
+Implementation update (2026-12-15): CONNECT schedules routing and connection setup;
+later failures appear in status/epoll rather than a synchronous routing errno.
+Connected requires session acknowledgement, and repeated CONNECT while starting is
+idempotent. The independent AI realtime driver owns both I/O futures; close cancels
+the entire local connection. Sessions retain instance lifetime; WasmEdge stop waits for its
+host owner and worker to finish. Runtime and preflight use the same prepare/connect/configure/
+acknowledge implementation, with caller-specific time and message-size limits. See
+[async refactoring status](../../ai-async-invocation-proposal-en.md).
+
+The WebSocket outbound consumer waits for queue/control/configuration notifications instead
+of polling every 5 ms. Notifications are registered before inspecting state to avoid lost
+wakeups. Client-commit segmentation arms only its earliest eligible deadline, accounting for
+the minimum flush gap and available queue capacity; idle manual/server-VAD sessions have no
+timer. FD close wakes pending waits. Synthetic stub event generation is unchanged.
+
 The current WASM hostcall surface already follows a syscall-like, fd-based model (e.g. `cchat_*`). This works well for request/response interactions, but realtime ASR is a full-duplex streaming workload:
 
 - Input side: continuously ingest user audio and send audio chunks
@@ -98,7 +113,7 @@ To make guest/host behavior deterministic, each `rtasr_fd` follows an explicit s
 - `INIT`: after `rtasr_create`, not configured/connected
 - `CONFIGURED`: at least one parameter set (optional)
 - `CONNECTING`: `RTASR_CTL_CONNECT` issued, session creation / connect in progress
-- `CONNECTED`: WebSocket established, background tasks running
+- `CONNECTED`: WebSocket established and session acknowledgement received; the realtime driver is ready
 - `DRAINING`: write-half shutdown; no more audio accepted, events can still be read
 - `CLOSED`: `rtasr_close` called or peer closed
 - `ERROR`: unrecoverable error (inspect `GET_STATUS.last_error`)
@@ -143,7 +158,7 @@ Minimal-intrusion changes aligned with the current layout:
   - Add epoll host state (epfd table, watch sets, wait/wakeup)
   - Introduce a reusable tokio runtime for host-side async tasks
 
-- `src/spearlet/execution/runtime/wasm_hostcalls.rs`
+- `src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`
   - Add exported `rtasr_*` hostcalls
   - Add exported `spear_epoll_*` hostcalls
   - Define errno-based return conventions for new families
@@ -164,7 +179,7 @@ To prevent `host_api.rs` from growing indefinitely, a gradual split is recommend
 Minimal landing path for v1:
 
 - Add `RtAsrHostState` and `EpollHostState` directly to `host_api.rs`
-- Add `rtasr_*` and `spear_epoll_*` glue in `wasm_hostcalls.rs`
+- Add `rtasr_*` and `spear_epoll_*` glue in `wasmedge_hostcalls_impl.rs`
 
 ### 5.4 Migration plan for fd refactor (phased)
 
@@ -234,14 +249,16 @@ If streaming chat is added, keep the output on `ChatResponseFd` so it can behave
 - new incremental tokens available: `EPOLLIN`
 - completion indicated via event frames or status
 
-#### 5.5.4 Optional: truly async send for chat
+#### 5.5.4 Async Ordinary Chat
 
-Today `cchat_send` computes synchronously and writes the response immediately. For async/streaming chat, add:
+Ordinary `cchat_send` now returns a pending `ChatResponseFd`; MCP discovery and model
+I/O run in the background. Completion sets `EPOLLIN`, and an error also sets `EPOLLERR`.
+Subscribe to the desired events and read the cached result with `cchat_recv`.
+No separate `cchat_send_async` entrypoint is added.
 
-- `cchat_send_async(fd) -> response_fd`: returns immediately, response is produced in background
-- when response becomes readable, mark `ChatResponseFd` as `EPOLLIN` and wake epoll
-
-This enables a single guest event loop to multiplex chat and rtasr.
+This lets a guest event loop multiplex ordinary chat and rtasr. AUTO_TOOL_CALL still
+waits for guest callbacks and is not nonblocking. See the
+[chat lifecycle contract](./chat-completion-en.md).
 
 ## 6. ABI and Error Conventions
 

@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 /**
  * Editor dialog for unified AI backends.
  * 统一 AI backend 的编辑对话框。
@@ -7,19 +10,24 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import type { AiBackendSummary, AiBackendDesiredState, AiBackendHosting, WriteAiBackendInput } from '@/api/ai-backends'
+import type {
+  AiBackendSummary,
+  AiBackendDesiredState,
+  AiBackendHosting,
+  WriteAiBackendInput,
+} from '@/api/ai-backends'
 import { listNodes } from '@/api/nodes'
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { Input } from '@spear/web-ui/input'
 import {
-  backendKindOptionsFor,
+  apiProfileOptionsFor,
   buildPayload,
   buildPlacementPolicy,
-  defaultBackendKindFor,
+  defaultApiProfileFor,
   defaultPlacementScopeForHosting,
   defaultProviderForHosting,
-  defaultsForKind,
+  defaultsForProfile,
   FEATURE_OPTIONS,
   formFromBackend,
   type AiBackendEditorFormState as FormState,
@@ -37,11 +45,10 @@ import LocalLlamaCppFields from './LocalLlamaCppFields'
 import PlacementSection from './PlacementSection'
 import RemoteBackendFields from './RemoteBackendFields'
 import {
-  AI_BACKEND_PROVIDER_FAMILIES,
   defaultsSupportsTools,
   getAiBackendProviderLabel,
   getSupportsToolsDefaultHelperText,
-} from './backendFamilyRegistry'
+} from './backendProfiles'
 
 function deriveInitialFormState(props: {
   backend?: AiBackendSummary | null
@@ -54,11 +61,15 @@ function deriveInitialFormState(props: {
   if (props.initialTemplate) {
     const template = props.initialTemplate
     const form = emptyForm(template.hosting)
-    const defaults = defaultsForKind(template.hosting, template.provider, template.backend_kind)
+    const defaults = defaultsForProfile(
+      template.hosting,
+      template.provider_name,
+      template.api_profile,
+    )
     return {
       ...form,
-      provider: template.provider,
-      backend_kind: template.backend_kind,
+      provider_name: template.provider_name,
+      api_profile: template.api_profile,
       model: defaults.model,
       base_url: defaults.base_url,
       operations: defaults.operations.join(', '),
@@ -128,6 +139,7 @@ function AiBackendEditorDialogBody(props: {
   onOpenChange: (open: boolean) => void
   onSubmit: (input: WriteAiBackendInput, placementPolicy?: PlacementPolicyInput) => Promise<void>
 }) {
+  const { t: tr } = useTranslation('ai-backends')
   const [form, setForm] = useState<FormState>(() => deriveInitialFormState(props))
   const isEditing = !!props.backend?.backend_id
   const forcedHosting = !isEditing ? props.initialHosting : undefined
@@ -137,118 +149,103 @@ function AiBackendEditorDialogBody(props: {
     enabled: !isEditing,
     staleTime: 15_000,
   })
-  const nodes = useMemo(
-    () => nodesQuery.data?.nodes ?? [],
-    [nodesQuery.data?.nodes],
-  )
+  const nodes = useMemo(() => nodesQuery.data?.nodes ?? [], [nodesQuery.data?.nodes])
   const effectiveForm = useMemo(
     () => applySingleNodePlacementDefault(form, nodes, isEditing),
     [form, isEditing, nodes],
   )
 
-  const validationErrors = useMemo(
-    () => validateForm(effectiveForm, { isEditing, nodes }),
-    [effectiveForm, isEditing, nodes],
-  )
+  const validationErrors = validateForm(effectiveForm, { isEditing, nodes })
   const canSubmit = validationErrors.length === 0
   const disableReason = validationErrors[0] || ''
   const selectedOperations = useMemo(
     () => splitCsv(effectiveForm.operations),
     [effectiveForm.operations],
   )
-  const selectedFeatures = useMemo(
-    () => splitCsv(effectiveForm.features),
-    [effectiveForm.features],
-  )
+  const selectedFeatures = useMemo(() => splitCsv(effectiveForm.features), [effectiveForm.features])
   const selectedPlacementNodes = useMemo(
     () => splitCsv(effectiveForm.placement_node_uuids),
     [effectiveForm.placement_node_uuids],
   )
-  const supportsToolsHelperText = useMemo(
-    () => getSupportsToolsDefaultHelperText(effectiveForm.provider, effectiveForm.backend_kind),
-    [effectiveForm.backend_kind, effectiveForm.provider],
-  )
+  const supportsToolsHelperText = getSupportsToolsDefaultHelperText(effectiveForm.provider_name, effectiveForm.api_profile)
   const missingRecommendedSupportsTools = useMemo(
     () =>
       isEditing &&
-      defaultsSupportsTools(effectiveForm.provider, effectiveForm.backend_kind) &&
+      defaultsSupportsTools(effectiveForm.provider_name, effectiveForm.api_profile) &&
       !selectedFeatures.includes('supports_tools'),
-    [effectiveForm.backend_kind, effectiveForm.provider, isEditing, selectedFeatures],
+    [effectiveForm.api_profile, effectiveForm.provider_name, isEditing, selectedFeatures],
   )
   const providerOptions = useMemo(
-    () => providerOptionsForHosting(effectiveForm.hosting, effectiveForm.provider),
-    [effectiveForm.hosting, effectiveForm.provider],
+    () => providerOptionsForHosting(effectiveForm.hosting, effectiveForm.provider_name),
+    [effectiveForm.hosting, effectiveForm.provider_name],
   )
-  const backendKindOptions = useMemo(
-    () =>
-      backendKindOptionsFor(
-        effectiveForm.hosting,
-        effectiveForm.provider,
-        effectiveForm.backend_kind,
-      ),
-    [effectiveForm.backend_kind, effectiveForm.hosting, effectiveForm.provider],
+  const apiProfileOptions = useMemo(
+    () => apiProfileOptionsFor(effectiveForm.hosting, effectiveForm.api_profile),
+    [effectiveForm.api_profile, effectiveForm.hosting],
   )
 
   return (
-      <DialogContent>
-        <DialogHeader
-          title={props.title ?? (isEditing ? 'Edit AI backend' : 'Create AI backend')}
-          description={
-            props.description ?? 'One row maps to one canonical backend_id in the new control plane.'
-          }
-        />
+    <DialogContent>
+      <DialogHeader
+        title={props.title ?? (isEditing ? tr('edit_ai_backend') : tr('create_ai_backend'))}
+        description={
+          props.description ?? tr('one_row_maps_to_one_canonical_backend_id_in_the_new_control_plane')
+        }
+      />
 
-        <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="space-y-3">
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+        <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-medium">Display name</div>
+              <div className="text-sm font-medium">{tr('display_name')}</div>
               <Input
                 value={effectiveForm.display_name}
-                onChange={(event) => setForm((current) => ({ ...current, display_name: event.target.value }))}
-                placeholder="e.g. OpenAI Production"
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, display_name: event.target.value }))
+                }
+                placeholder={tr('e_g_openai_production')}
               />
             </div>
             {forcedHosting ? (
               <div className="space-y-1">
-                <div className="text-sm font-medium">Hosting</div>
+                <div className="text-sm font-medium">{tr('hosting')}</div>
                 <div className="flex h-9 items-center rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--muted))] px-3 text-sm">
                   {forcedHosting}
                 </div>
               </div>
             ) : (
               <div className="space-y-1">
-                <div className="text-sm font-medium">Hosting</div>
+                <div className="text-sm font-medium">{tr('hosting')}</div>
                 <select
                   className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
                   value={effectiveForm.hosting}
                   onChange={(event) =>
                     setForm((current) => {
                       const hosting = event.target.value as AiBackendHosting
-                      const nextOptions = providerOptionsForHosting(hosting)
-                      const nextProvider = nextOptions.includes(current.provider)
-                        ? current.provider
-                        : defaultProviderForHosting(hosting)
-                      const nextKindOptions = backendKindOptionsFor(hosting, nextProvider)
-                      const nextKind = nextKindOptions.includes(current.backend_kind)
-                        ? current.backend_kind
-                        : defaultBackendKindFor(hosting, nextProvider)
-                      const currentDefaults = defaultsForKind(
+                      // Hosting changes the protocol choices, not the configured identity.
+                      // Hosting 只改变协议选项，不改写已配置的身份。
+                      const nextProvider =
+                        current.provider_name || defaultProviderForHosting(hosting)
+                      const nextProfileOptions = apiProfileOptionsFor(hosting)
+                      const nextProfile = nextProfileOptions.includes(current.api_profile)
+                        ? current.api_profile
+                        : defaultApiProfileFor(hosting, nextProvider)
+                      const currentDefaults = defaultsForProfile(
                         current.hosting,
-                        current.provider,
-                        current.backend_kind,
+                        current.provider_name,
+                        current.api_profile,
                       )
-                      const nextDefaults = defaultsForKind(hosting, nextProvider, nextKind)
+                      const nextDefaults = defaultsForProfile(hosting, nextProvider, nextProfile)
                       return {
                         ...current,
                         hosting,
-                        provider: nextProvider,
+                        provider_name: nextProvider,
                         model: resolveFieldWithKindDefaults(
                           current.model,
                           currentDefaults.model,
                           nextDefaults.model,
                         ),
-                        backend_kind: nextKind,
+                        api_profile: nextProfile,
                         operations: nextDefaults.operations.join(', '),
                         transports: nextDefaults.transports,
                         features: nextDefaults.features,
@@ -266,8 +263,8 @@ function AiBackendEditorDialogBody(props: {
                     })
                   }
                 >
-                  <option value="remote">remote</option>
-                  <option value="local">local</option>
+                  <option value="remote">{tr('remote')}</option>
+                  <option value="local">{tr('local')}</option>
                 </select>
               </div>
             )}
@@ -275,29 +272,35 @@ function AiBackendEditorDialogBody(props: {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-medium">Provider</div>
-              <select
+              <div className="text-sm font-medium">{tr('provider')}</div>
+              <input
+                aria-label={tr('provider')}
+                list="ai-backend-provider-presets"
                 className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
-                value={effectiveForm.provider}
+                value={effectiveForm.provider_name}
                 onChange={(event) =>
                   setForm((current) => {
-                    const provider = event.target.value
-                    const backendKind = defaultBackendKindFor(current.hosting, provider)
-                    const currentDefaults = defaultsForKind(
+                    const providerName = event.target.value
+                    const apiProfile = current.api_profile
+                    const currentDefaults = defaultsForProfile(
                       current.hosting,
-                      current.provider,
-                      current.backend_kind,
+                      current.provider_name,
+                      current.api_profile,
                     )
-                    const nextDefaults = defaultsForKind(current.hosting, provider, backendKind)
+                    const nextDefaults = defaultsForProfile(
+                      current.hosting,
+                      providerName,
+                      apiProfile,
+                    )
                     return {
                       ...current,
-                      provider,
+                      provider_name: providerName,
                       model: resolveFieldWithKindDefaults(
                         current.model,
                         currentDefaults.model,
                         nextDefaults.model,
                       ),
-                      backend_kind: backendKind,
+                      api_profile: apiProfile,
                       operations: nextDefaults.operations.join(', '),
                       transports: nextDefaults.transports,
                       features: nextDefaults.features,
@@ -309,42 +312,45 @@ function AiBackendEditorDialogBody(props: {
                     }
                   })
                 }
-              >
-                {providerOptions.map((provider) => (
-                  <option key={provider} value={provider}>
-                    {getAiBackendProviderLabel(provider)}
+              />
+              <datalist id="ai-backend-provider-presets">
+                {providerOptions.map((providerName) => (
+                  <option key={providerName} value={providerName}>
+                    {getAiBackendProviderLabel(providerName)}
                   </option>
                 ))}
-              </select>
+              </datalist>
             </div>
             <div className="space-y-1">
-              <div className="text-sm font-medium">Model</div>
+              <div className="text-sm font-medium">{tr('model')}</div>
               <Input
                 value={effectiveForm.model}
-                onChange={(event) => setForm((current) => ({ ...current, model: event.target.value }))}
-                placeholder="e.g. gpt-4.1"
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, model: event.target.value }))
+                }
+                placeholder={tr('e_g_gpt_4_1')}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-medium">Backend family</div>
+              <div className="text-sm font-medium">{tr('api_profile')}</div>
               <select
                 className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
-                value={effectiveForm.backend_kind}
+                value={effectiveForm.api_profile}
                 onChange={(event) =>
                   setForm((current) => {
-                    const backendKind = event.target.value
-                    const currentDefaults = defaultsForKind(
+                    const apiProfile = event.target.value
+                    const currentDefaults = defaultsForProfile(
                       current.hosting,
-                      current.provider,
-                      current.backend_kind,
+                      current.provider_name,
+                      current.api_profile,
                     )
-                    const nextDefaults = defaultsForKind(
+                    const nextDefaults = defaultsForProfile(
                       current.hosting,
-                      current.provider,
-                      backendKind,
+                      current.provider_name,
+                      apiProfile,
                     )
                     return {
                       ...current,
@@ -353,7 +359,7 @@ function AiBackendEditorDialogBody(props: {
                         currentDefaults.model,
                         nextDefaults.model,
                       ),
-                      backend_kind: backendKind,
+                      api_profile: apiProfile,
                       operations: nextDefaults.operations.join(', '),
                       transports: nextDefaults.transports,
                       features: nextDefaults.features,
@@ -366,15 +372,15 @@ function AiBackendEditorDialogBody(props: {
                   })
                 }
               >
-                {backendKindOptions.map((backendKind) => (
-                  <option key={backendKind} value={backendKind}>
-                    {backendKind}
+                {apiProfileOptions.map((apiProfile) => (
+                  <option key={apiProfile} value={apiProfile}>
+                    {apiProfile}
                   </option>
                 ))}
               </select>
             </div>
             <div className="space-y-1">
-              <div className="text-sm font-medium">Desired state</div>
+              <div className="text-sm font-medium">{tr('desired_state')}</div>
               <select
                 className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
                 value={effectiveForm.desired_state}
@@ -385,8 +391,8 @@ function AiBackendEditorDialogBody(props: {
                   }))
                 }
               >
-                <option value="enabled">enabled</option>
-                <option value="disabled">disabled</option>
+                <option value="enabled">{tr('enabled')}</option>
+                <option value="disabled">{tr('disabled')}</option>
               </select>
             </div>
           </div>
@@ -395,13 +401,12 @@ function AiBackendEditorDialogBody(props: {
             <RemoteBackendFields form={effectiveForm} setForm={setForm} />
           ) : null}
 
-          {effectiveForm.hosting === 'local' &&
-          effectiveForm.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP ? (
+          {effectiveForm.hosting === 'local' && effectiveForm.api_profile === 'llamacpp' ? (
             <LocalLlamaCppFields form={effectiveForm} setForm={setForm} />
           ) : null}
 
           <div className="space-y-1">
-            <div className="text-sm font-medium">Operations</div>
+            <div className="text-sm font-medium">{tr('operations')}</div>
             <div className="grid grid-cols-1 gap-2 rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] px-3 py-2 md:grid-cols-2">
               {OPERATION_OPTIONS.map((operation) => (
                 <label key={operation} className="flex items-center gap-2 text-sm">
@@ -427,7 +432,7 @@ function AiBackendEditorDialogBody(props: {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-medium">Features</div>
+              <div className="text-sm font-medium">{tr('features')}</div>
               <div className="grid grid-cols-1 gap-2 rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] px-3 py-2">
                 {FEATURE_OPTIONS.map((feature) => (
                   <label key={feature} className="flex items-center gap-2 text-sm">
@@ -437,11 +442,7 @@ function AiBackendEditorDialogBody(props: {
                       onChange={(event) =>
                         setForm((current) => ({
                           ...current,
-                          features: toggleCsvValue(
-                            current.features,
-                            feature,
-                            event.target.checked,
-                          ),
+                          features: toggleCsvValue(current.features, feature, event.target.checked),
                         }))
                       }
                     />
@@ -456,11 +457,7 @@ function AiBackendEditorDialogBody(props: {
               ) : null}
               {missingRecommendedSupportsTools ? (
                 <div className="rounded-[var(--radius)] border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200">
-                  <div>
-                    This existing chat backend is missing `supports_tools`, so cchat sessions with
-                    tools may be filtered out before model routing. Add the recommended feature if
-                    this endpoint supports tool calling.
-                  </div>
+                  <div>{tr('this_existing_chat_backend_is_missing_supports_tools_so_cchat_sessions_with')} </div>
                   <div className="mt-2">
                     <Button
                       type="button"
@@ -472,15 +469,13 @@ function AiBackendEditorDialogBody(props: {
                           features: toggleCsvValue(current.features, 'supports_tools', true),
                         }))
                       }
-                    >
-                      Add Recommended Feature
-                    </Button>
+                    >{tr('add_recommended_feature')} </Button>
                   </div>
                 </div>
               ) : null}
             </div>
             <div className="space-y-1">
-              <div className="text-sm font-medium">Transports</div>
+              <div className="text-sm font-medium">{tr('transports')}</div>
               <select
                 className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
                 value={effectiveForm.transports}
@@ -499,18 +494,22 @@ function AiBackendEditorDialogBody(props: {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-medium">Weight</div>
+              <div className="text-sm font-medium">{tr('weight')}</div>
               <Input
                 value={effectiveForm.weight}
-                onChange={(event) => setForm((current) => ({ ...current, weight: event.target.value }))}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, weight: event.target.value }))
+                }
                 placeholder="100"
               />
             </div>
             <div className="space-y-1">
-              <div className="text-sm font-medium">Priority</div>
+              <div className="text-sm font-medium">{tr('priority')}</div>
               <Input
                 value={effectiveForm.priority}
-                onChange={(event) => setForm((current) => ({ ...current, priority: event.target.value }))}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, priority: event.target.value }))
+                }
                 placeholder="0"
               />
             </div>
@@ -518,7 +517,7 @@ function AiBackendEditorDialogBody(props: {
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-medium">Labels</div>
+              <div className="text-sm font-medium">{tr('labels')}</div>
               <textarea
                 className="min-h-[88px] w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-sm"
                 value={effectiveForm.labels}
@@ -527,12 +526,10 @@ function AiBackendEditorDialogBody(props: {
                 }
                 placeholder={'env=prod\nteam=ml-platform'}
               />
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                One `key=value` pair per line.
-              </div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('one_key_value_pair_per_line')} </div>
             </div>
             <div className="space-y-1">
-              <div className="text-sm font-medium">Metadata</div>
+              <div className="text-sm font-medium">{tr('metadata')}</div>
               <textarea
                 className="min-h-[88px] w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 font-mono text-xs"
                 value={effectiveForm.metadata}
@@ -544,17 +541,13 @@ function AiBackendEditorDialogBody(props: {
                 }
                 placeholder={'{\n  "region": "us-east-1"\n}'}
               />
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                JSON object stored on the backend record.
-              </div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('json_object_stored_on_the_backend_record')} </div>
             </div>
           </div>
 
-          {effectiveForm.hosting === 'local' && effectiveForm.backend_kind.toLowerCase().includes('vllm') ? (
-            <div className="rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-xs text-[hsl(var(--muted-foreground))]">
-              vLLM remains a scaffolded path in the current control plane. Keep it only for planned
-              placeholders or external endpoint wiring.
-            </div>
+          {effectiveForm.hosting === 'local' &&
+          effectiveForm.api_profile.toLowerCase().includes('vllm') ? (
+            <div className="rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-3 py-2 text-xs text-[hsl(var(--muted-foreground))]">{tr('vllm_requires_an_existing_http_endpoint_reachable_from_the_target_node_spea')} </div>
           ) : null}
 
           {!isEditing ? (
@@ -572,31 +565,28 @@ function AiBackendEditorDialogBody(props: {
               {validationErrors.join(' ')}
             </div>
           ) : null}
-
         </div>
-        </div>
-        <div className="mt-4 flex shrink-0 items-center justify-end gap-2 border-t border-[hsl(var(--border))] pt-3">
-          <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            disabled={!canSubmit}
-            title={canSubmit ? '' : disableReason}
-            onClick={async () => {
-              try {
-                await props.onSubmit(
-                  buildPayload(effectiveForm),
-                  !isEditing ? buildPlacementPolicy(effectiveForm, nodes) : undefined,
-                )
-                props.onOpenChange(false)
-              } catch (error) {
-                toast.error((error as Error).message)
-              }
-            }}
-          >
-            {props.submitLabel ?? 'Save'}
-          </Button>
-        </div>
-      </DialogContent>
+      </div>
+      <div className="mt-4 flex shrink-0 items-center justify-end gap-2 border-t border-[hsl(var(--border))] pt-3">
+        <Button variant="secondary" onClick={() => props.onOpenChange(false)}>{tr('cancel')} </Button>
+        <Button
+          disabled={!canSubmit}
+          title={canSubmit ? '' : disableReason}
+          onClick={async () => {
+            try {
+              await props.onSubmit(
+                buildPayload(effectiveForm),
+                !isEditing ? buildPlacementPolicy(effectiveForm, nodes) : undefined,
+              )
+              props.onOpenChange(false)
+            } catch (error) {
+              toast.error((error as Error).message)
+            }
+          }}
+        >
+          {props.submitLabel ?? tr('save')}
+        </Button>
+      </div>
+    </DialogContent>
   )
 }

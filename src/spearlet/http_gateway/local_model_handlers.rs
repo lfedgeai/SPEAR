@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::ai_backend_types::CanonicalBackendProvider;
+use crate::ai_backend_types::ApiProfile;
 use crate::spearlet::local_models::llamacpp::preflight_model_source;
 
 use super::AppState;
@@ -12,7 +12,7 @@ use super::AppState;
 /// 节点侧本地模型预检请求。
 #[derive(Debug, Clone, Deserialize)]
 pub(super) struct LocalModelPreflightRequest {
-    pub(super) provider: String,
+    pub(super) runtime: String,
     pub(super) model: String,
     pub(super) model_url: Option<String>,
     pub(super) model_path: Option<String>,
@@ -46,24 +46,24 @@ pub(super) struct LocalModelPreflightResponse {
     pub(super) message: String,
 }
 
-/// Typed provider family selector for local-model preflight.
-/// local-model preflight 的强类型 provider 家族选择器。
+/// Typed runtime selector for local-model preflight.
+/// local-model preflight 的强类型 runtime 选择器。
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum LocalModelPreflightProvider {
-    /// llama.cpp local-model preflight family.
-    /// llama.cpp 本地模型预检家族。
+enum LocalModelPreflightRuntime {
+    /// llama.cpp local-model preflight provider.
+    /// llama.cpp 本地模型预检 provider。
     LlamaCpp,
     /// Unsupported local-model preflight provider.
     /// 不支持的本地模型预检 provider。
     Unsupported(String),
 }
 
-impl LocalModelPreflightProvider {
-    /// Parse request provider into typed local preflight family.
-    /// 将请求 provider 解析为强类型 local preflight 家族。
+impl LocalModelPreflightRuntime {
+    /// Parse request runtime into typed local preflight selector.
+    /// 将请求 runtime 解析为强类型 local preflight 选择器。
     fn parse(value: &str) -> Self {
-        match CanonicalBackendProvider::parse(value) {
-            CanonicalBackendProvider::LlamaCpp => Self::LlamaCpp,
+        match ApiProfile::parse(value) {
+            ApiProfile::LlamaCpp => Self::LlamaCpp,
             other => Self::Unsupported(other.as_str().to_string()),
         }
     }
@@ -140,8 +140,8 @@ pub(super) async fn preflight_local_model(
     State(state): State<AppState>,
     Json(body): Json<LocalModelPreflightRequest>,
 ) -> (StatusCode, Json<LocalModelPreflightResponse>) {
-    let provider_family = LocalModelPreflightProvider::parse(&body.provider);
-    if let LocalModelPreflightProvider::Unsupported(provider) = provider_family {
+    let runtime_selector = LocalModelPreflightRuntime::parse(&body.runtime);
+    if let LocalModelPreflightRuntime::Unsupported(provider) = runtime_selector {
         return (
             StatusCode::BAD_REQUEST,
             Json(local_model_preflight_error(format!(
@@ -218,27 +218,27 @@ mod tests {
     #[test]
     fn local_model_preflight_provider_parses_aliases() {
         assert_eq!(
-            LocalModelPreflightProvider::parse("llamacpp"),
-            LocalModelPreflightProvider::LlamaCpp
+            LocalModelPreflightRuntime::parse("llamacpp"),
+            LocalModelPreflightRuntime::LlamaCpp
         );
         assert_eq!(
-            LocalModelPreflightProvider::parse("llamacpp"),
-            LocalModelPreflightProvider::LlamaCpp
+            LocalModelPreflightRuntime::parse("llamacpp"),
+            LocalModelPreflightRuntime::LlamaCpp
         );
     }
 
     #[test]
     fn local_model_preflight_provider_rejects_non_llamacpp() {
         assert_eq!(
-            LocalModelPreflightProvider::parse("vllm"),
-            LocalModelPreflightProvider::Unsupported("vllm".to_string())
+            LocalModelPreflightRuntime::parse("vllm"),
+            LocalModelPreflightRuntime::Unsupported("vllm".to_string())
         );
     }
 
     #[test]
     fn llamacpp_preflight_params_builds_trimmed_metadata_map() {
         let body = LocalModelPreflightRequest {
-            provider: "llamacpp".to_string(),
+            runtime: "llamacpp".to_string(),
             model: "qwen".to_string(),
             model_url: Some(" http://example.com/model.gguf ".to_string()),
             model_path: Some(" /tmp/qwen.gguf ".to_string()),

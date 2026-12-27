@@ -1,5 +1,9 @@
 # Documentation / 文档
 
+Current storage setup: [English](storage-backend-cleanup-en.md) /
+[中文](storage-backend-cleanup-zh.md). Legacy backend descriptions below are historical.
+当前存储配置请参阅上述双语文档；下文旧后端说明仅作历史记录。
+
 This directory contains project documentation and examples for the spear-next project. These documents are created to facilitate knowledge transfer and help future developers understand and extend the project.
 
 此目录包含为 spear-next 项目整理的文档与示例。这些文档旨在促进知识传递，帮助未来的开发者理解并扩展项目。
@@ -7,6 +11,8 @@ This directory contains project documentation and examples for the spear-next pr
 ## Contents / 内容
 
 ### Current / 当前文档
+
+- Current module owners and architecture tests / 当前模块职责与架构检查：[English](module-owners-en.md) · [中文](module-owners-zh.md)
 
 - **[ai-backend-unified-control-plane-design-en.md](./ai-backend-unified-control-plane-design-en.md)** - English design for the unified AI backend control plane
 - **[ai-backend-unified-control-plane-design-zh.md](./ai-backend-unified-control-plane-design-zh.md)** - 中文版统一 AI backend 控制面设计文档
@@ -37,7 +43,7 @@ This directory contains project documentation and examples for the spear-next pr
 
 - **[kv-factory-pattern-en.md](./kv-factory-pattern-en.md)** - English documentation for the KV factory pattern
 - **[kv-factory-pattern-zh.md](./kv-factory-pattern-zh.md)** - 中文版KV工厂模式文档
-- **[kv-factory-examples.rs](../examples/kv-factory-examples.rs)** - Factory pattern usage examples / 工厂模式使用示例
+- **[kv-config.rs](../examples/kv-config.rs)** - Explicit configuration and shared authority / 显式配置与共享权威存储
 
 ### Unified KV Storage Architecture / 统一KV存储架构
 
@@ -83,10 +89,10 @@ KV抽象层是spear-next项目的关键组件，提供：
    - No persistence / 无持久化
    - Ideal for testing / 适合测试
 
-2. **SledKvStore**: Persistent storage using Sled database
-   - ACID transactions / ACID事务
-   - Persistent storage / 持久化存储
-   - Production-ready / 生产就绪
+2. **RocksDbKvStore**: Persistent storage using RocksDB
+   - Durable metadata storage / 持久化元数据存储
+   - Atomic batch writes / 原子批量写入
+   - Current persistent backend / 当前持久化后端
 
 ### Integration / 集成
 
@@ -136,7 +142,7 @@ The `examples/kv-examples.rs` file contains comprehensive examples covering:
 3. **Range Queries / 范围查询**: Prefix-based and range-based queries
 4. **Batch Operations / 批量操作**: Efficient bulk operations
 5. **NodeRegistry Integration / NodeRegistry集成**: Using KV with node management
-6. **Persistent Storage / 持久化存储**: Working with Sled backend
+6. **Persistent Storage / 持久化存储**: Working with RocksDB backend
 7. **Error Handling / 错误处理**: Proper error handling patterns
 
 ## Testing / 测试
@@ -147,13 +153,13 @@ To run the KV abstraction layer tests:
 
 ```bash
 # Basic tests / 基本测试
-cargo test storage
+bash scripts/cargo.sh test -p spear-next storage
 
-# Tests with Sled feature / 带Sled功能的测试
-cargo test storage --features sled
+# Tests with RocksDB / RocksDB 测试
+bash scripts/cargo.sh test -p spear-next storage --features rocksdb
 
-# NodeRegistry integration tests / NodeRegistry集成测试
-cargo test common::node --features sled
+# Node service tests / 节点服务测试
+bash scripts/cargo.sh test -p spear-next sms::services::node_service
 ```
 
 ## Future Enhancements / 未来增强
@@ -172,9 +178,9 @@ KV抽象层的计划改进：
 
 ### 集成测试 / Integration Tests
 - ✅ Task API 集成测试 / Task API Integration Tests
-- ✅ ObjectRef API 集成测试 / ObjectRef API Integration Tests
 - ✅ KV存储集成测试 / KV Storage Integration Tests
 - ✅ HTTP网关集成测试 / HTTP Gateway Integration Tests
+- ✅ ProjectFS 与对象管理相关集成测试 / ProjectFS and object-management integration tests
 
 ### 单元测试 / Unit Tests
 - ✅ 存储层单元测试 / Storage Layer Unit Tests
@@ -182,15 +188,15 @@ KV抽象层的计划改进：
 - ✅ HTTP处理器单元测试 / HTTP Handler Unit Tests
 
 ### 最近修复 / Recent Fixes
-- ✅ 为所有集成测试添加了统一的日志初始化函数，过滤掉嘈杂的HTTP/2协议调试日志 / Added unified logging initialization for all integration tests, filtering out noisy HTTP/2 protocol debug logs
-- ✅ 修复了ObjectRef集成测试中的查询参数问题，使用`add_query_param`方法而不是直接拼接URL / Fixed query parameter issues in ObjectRef integration tests by using `add_query_param` method instead of direct URL concatenation
-- ✅ 修复了ObjectRef集成测试中的JSON数据格式问题，确保与API处理器期望的数据结构匹配 / Fixed JSON data format issues in ObjectRef integration tests to match expected data structures in API handlers
-- ✅ 修复了引用操作（add_ref, pin_object）的测试，添加了必需的JSON请求体 / Fixed reference operation tests (add_ref, pin_object) by adding required JSON request bodies
+- ✅ 为所有集成测试添加了统一的日志初始化函数，过滤掉嘈杂的 HTTP/2 协议调试日志 / Added unified logging initialization for all integration tests, filtering out noisy HTTP/2 protocol debug logs
+- ✅ Task API 已统一到注册、查询与协调删除模型 / The Task API is now aligned to the registration, query, and coordinated-deletion model
+- ✅ 文档中的旧 ObjectRef 独立服务现已改为历史说明，不再作为当前 API 面描述 / Old standalone ObjectRef-service descriptions are now treated as historical rather than current API surface
+- ✅ KV 后端说明已统一到 RocksDB + Memory 当前实现 / KV backend guidance is now aligned to the current RocksDB + Memory implementation
 
 ### 测试日志优化 / Test Logging Optimization
 - 为所有集成测试添加了统一的日志初始化函数
 - 过滤掉了嘈杂的HTTP/2协议调试日志（h2::codec::framed_read等）
-- 过滤掉了应用程序级别的info日志（spear_next::services::objectref等）
+- 过滤掉了应用程序级别的噪声日志 / Filtered noisy application-level logs
 - 设置日志级别为：`spear_next=warn,h2=warn,hyper=warn,tower=warn,axum=warn`
 - 使用 `std::sync::Once` 确保日志只初始化一次
 - 测试输出现在只显示编译警告和测试结果，非常清洁

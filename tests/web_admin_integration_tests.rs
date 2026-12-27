@@ -16,17 +16,31 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 use uuid::Uuid;
 
-async fn start_test_grpc() -> (tokio::task::JoinHandle<()>, String) {
+async fn start_test_grpc() -> (
+    tokio::task::JoinHandle<()>,
+    String,
+    Arc<spear_next::sms::object_consumers::ObjectConsumerRepository>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let mut config = spear_next::sms::config::SmsConfig::default();
+    // Web admin integration tests run with the in-process memory KV backend only, so they must
+    // override the production default persistent backend explicitly.
+    // Web Admin 集成测试只在进程内 memory KV backend 上运行，因此这里必须显式覆盖生产默认的
+    // 持久化 backend。
+    config.database.db_type = "memory".to_string();
     let service = SmsServiceImpl::new(
         std::sync::Arc::new(tokio::sync::RwLock::new(
             spear_next::sms::services::NodeService::new(),
         )),
         std::sync::Arc::new(spear_next::sms::services::ResourceService::new()),
-        std::sync::Arc::new(spear_next::sms::config::SmsConfig::default()),
+        std::sync::Arc::new(config),
     )
-    .await;
+    .await
+    .unwrap();
+    // Gateways share the service's authoritative consumer repository.
+    // 网关共享服务的权威消费者仓储。
+    let consumers = service.object_consumer_repository();
     let handle = tokio::spawn(async move {
         Server::builder()
             .add_service(NodeServiceServer::new(service.clone()))
@@ -39,12 +53,12 @@ async fn start_test_grpc() -> (tokio::task::JoinHandle<()>, String) {
             .await
             .unwrap();
     });
-    (handle, format!("http://{}", addr))
+    (handle, format!("http://{}", addr), consumers)
 }
 
 #[tokio::test]
 async fn test_admin_list_nodes_empty() {
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -107,6 +121,9 @@ async fn test_admin_list_nodes_empty() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -121,11 +138,11 @@ async fn test_admin_list_nodes_empty() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -138,7 +155,7 @@ async fn test_admin_list_nodes_empty() {
 
 #[tokio::test]
 async fn test_admin_list_nodes_filter_and_sort() {
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let mut node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -231,6 +248,9 @@ async fn test_admin_list_nodes_filter_and_sort() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -245,11 +265,11 @@ async fn test_admin_list_nodes_filter_and_sort() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -295,7 +315,7 @@ async fn test_admin_list_nodes_filter_and_sort() {
 
 #[tokio::test]
 async fn test_admin_stats() {
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let mut node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -387,6 +407,9 @@ async fn test_admin_stats() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -401,11 +424,11 @@ async fn test_admin_stats() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -421,7 +444,7 @@ async fn test_admin_stats() {
 
 #[tokio::test]
 async fn test_admin_nodes_stream() {
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -483,6 +506,9 @@ async fn test_admin_nodes_stream() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -497,11 +523,11 @@ async fn test_admin_nodes_stream() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -512,7 +538,7 @@ async fn test_admin_nodes_stream() {
 
 #[tokio::test]
 async fn test_admin_node_detail_includes_resource() {
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let mut node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -615,6 +641,9 @@ async fn test_admin_node_detail_includes_resource() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -629,11 +658,11 @@ async fn test_admin_node_detail_includes_resource() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -673,7 +702,7 @@ async fn test_admin_node_credential_sync_proxy() {
         axum::serve(monitoring_listener, app).await.unwrap();
     });
 
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let mut node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -752,6 +781,9 @@ async fn test_admin_node_credential_sync_proxy() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -766,11 +798,11 @@ async fn test_admin_node_credential_sync_proxy() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -791,7 +823,7 @@ async fn test_admin_node_credential_sync_proxy() {
 #[tokio::test]
 async fn test_admin_credentials_shared_routes() {
     std::env::set_var("SMS_CREDENTIAL_MASTER_KEY", "test-master-key");
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -854,6 +886,9 @@ async fn test_admin_credentials_shared_routes() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -868,11 +903,11 @@ async fn test_admin_credentials_shared_routes() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -926,7 +961,7 @@ async fn test_admin_credentials_shared_routes() {
 
 #[tokio::test]
 async fn test_admin_mcp_servers_crud() {
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -990,6 +1025,9 @@ async fn test_admin_mcp_servers_crud() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -1004,17 +1042,39 @@ async fn test_admin_mcp_servers_crud() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
 
     let list0: serde_json::Value = server.get("/admin/api/mcp/servers").await.json();
     assert!(list0["success"].as_bool().unwrap());
+    // Builtins are read-only catalog entries, not persisted transport records.
+    // 内建能力是只读目录项，不是持久化传输记录。
+    assert_eq!(
+        list0["servers"],
+        serde_json::json!([{
+            "server_id":"core", "display_name":"Core Builtin", "kind":"builtin",
+            "is_enabled_by_default":true, "transport":0, "stdio":null, "http":null,
+            "budgets":null, "updated_at_ms":0,
+        }])
+    );
+    let core_detail: serde_json::Value = server.get("/admin/api/mcp/servers/core").await.json();
+    assert_eq!(core_detail["server"], list0["servers"][0]);
+    let core_delete: serde_json::Value = server.delete("/admin/api/mcp/servers/core").await.json();
+    assert_eq!(core_delete["success"], false);
+    let core_replace: serde_json::Value = server
+        .post("/admin/api/mcp/servers")
+        .json(
+            &serde_json::json!({"server_id":"core","transport":"stdio","stdio":{"command":"echo"}}),
+        )
+        .await
+        .json();
+    assert_eq!(core_replace["success"], false);
 
     let create_body = serde_json::json!({
         "server_id": "fs",
@@ -1079,7 +1139,7 @@ async fn test_admin_mcp_servers_crud() {
 
 #[tokio::test]
 async fn test_admin_mcp_servers_validation() {
-    let (_h, grpc_url) = start_test_grpc().await;
+    let (_h, grpc_url, consumers) = start_test_grpc().await;
     let node_client =
         spear_next::proto::sms::node_service_client::NodeServiceClient::connect(grpc_url.clone())
             .await
@@ -1143,6 +1203,9 @@ async fn test_admin_mcp_servers_validation() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(tonic::transport::Channel::from_shared(grpc_url.clone()).unwrap().connect_lazy()),
         config: Arc::new(SmsConfig::default()),
         node_client,
         task_client,
@@ -1157,11 +1220,11 @@ async fn test_admin_mcp_servers_validation() {
         backend_registry_client,
         ai_backend_control_plane_client,
         admin_credential_client,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
@@ -1211,6 +1274,8 @@ async fn test_unhealthy_node_is_marked_offline_not_removed() {
         cleanup_interval: 1,
         ..Default::default()
     };
+    let mut cfg = cfg;
+    cfg.database.db_type = "memory".to_string();
     let service = SmsServiceImpl::new(
         std::sync::Arc::new(tokio::sync::RwLock::new(
             spear_next::sms::services::NodeService::new(),
@@ -1218,8 +1283,10 @@ async fn test_unhealthy_node_is_marked_offline_not_removed() {
         std::sync::Arc::new(spear_next::sms::services::ResourceService::new()),
         std::sync::Arc::new(cfg),
     )
-    .await;
+    .await
+    .unwrap();
 
+    let process_service = service.clone();
     let handle = tokio::spawn(async move {
         Server::builder()
             .add_service(NodeServiceServer::new(service.clone()))
@@ -1254,6 +1321,20 @@ async fn test_unhealthy_node_is_marked_offline_not_removed() {
         .unwrap();
 
     tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    let query = spear_next::proto::sms::GetNodeRequest { uuid: uuid.clone() };
+    assert_eq!(
+        node_client
+            .get_node(query.clone())
+            .await
+            .unwrap()
+            .into_inner()
+            .node
+            .unwrap()
+            .status,
+        "online"
+    );
+    let owner = spear_next::sms::maintenance::SmsMaintenance::start(&process_service);
+    tokio::time::advance(std::time::Duration::from_secs(2)).await;
     for _ in 0..10 {
         tokio::task::yield_now().await;
     }
@@ -1269,5 +1350,27 @@ async fn test_unhealthy_node_is_marked_offline_not_removed() {
         "offline"
     );
 
+    owner.shutdown().await.unwrap();
+    // A new stale heartbeat proves no cleanup worker survives its owner.
+    // 再写入过期心跳，验证所有者停止后不再有清理任务。
+    process_service
+        .node_service()
+        .write()
+        .await
+        .update_heartbeat(&uuid, now - 10)
+        .await
+        .unwrap();
+    tokio::time::advance(std::time::Duration::from_secs(2)).await;
+    assert_eq!(
+        node_client
+            .get_node(query)
+            .await
+            .unwrap()
+            .into_inner()
+            .node
+            .unwrap()
+            .status,
+        "online"
+    );
     handle.abort();
 }

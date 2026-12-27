@@ -18,7 +18,7 @@ This document is the single “implementation entry point” for the next coding
 
 ### 1.1 Existing cchat hostcalls (Rust)
 
-- Hostcall glue: [wasm_hostcalls.rs](../../src/spearlet/execution/runtime/wasm_hostcalls.rs)
+- Hostcall glue: [wasmedge_hostcalls_impl.rs](../../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs)
 - cchat state machine currently uses a private map (`ChatHostState.sessions/responses`) and is not in the unified fd table:
   - [host_api.rs](../../src/spearlet/execution/host_api.rs)
 - Existing error codes are fixed `-1..-5` and C SDK hard-codes those constants.
@@ -27,7 +27,7 @@ This document is the single “implementation entry point” for the next coding
 
 - WAT link tests importing cchat: [wasm.rs](../../src/spearlet/execution/runtime/wasm.rs)
 - C SDK header: [spear.h](../../sdk/c/include/spear.h)
-- wasm-c chat sample: [chat_completion.c](../../samples/wasm-c/chat_completion.c)
+- wasm-c chat sample: [chat_completion.c](../../examples/guests/c/chat_completion.c)
 
 ### 1.3 Allowed scope of breaking changes
 
@@ -97,7 +97,7 @@ Goal: WASM guest can import and call epoll and generic fd control.
 
 Files:
 
-- [wasm_hostcalls.rs](../../src/spearlet/execution/runtime/wasm_hostcalls.rs)
+- [wasmedge_hostcalls_impl.rs](../../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs)
   - export `spear_epoll_create/ctl/wait/close`
   - export `spear_fd_ctl`
   - register new symbols in `build_spear_import*()`
@@ -143,7 +143,7 @@ Files:
   - update error code checks to `-errno` (at least ENOSPC/EAGAIN/EBADF)
   - optionally add `spear_epoll_*` and `spear_fd_ctl` declarations
   - update helpers like `sp_cchat_recv_alloc` to use `-ENOSPC` instead of `-3`
-- [chat_completion.c](../../samples/wasm-c/chat_completion.c)
+- [chat_completion.c](../../examples/guests/c/chat_completion.c)
 
 Acceptance:
 

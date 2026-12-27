@@ -205,9 +205,13 @@ Split local and remote backend configuration into explicit variants.
 
 ### Current Progress
 
-The first Phase 2 slice has landed without changing the external config file shape yet.
+The original Phase 2 slice below is historical. The subsequent
+[provider-model migration](ai-backend-provider-model-design-en.md) changed static
+config and runtime fields to `provider_name/api_profile`, removed provider-specific
+subviews and vendor/profile restrictions, and uses `LocalRuntimeKind` directly from
+`local_models/runtime`. The obsolete selector/type names below are not current APIs.
 
-Completed so far:
+Original implementation milestones:
 
 - introduced `AiBackendTypedView` in `src/spearlet/config.rs`
 - added `AiBackendConfig::typed_view()` to derive a typed internal view from the sparse config bag

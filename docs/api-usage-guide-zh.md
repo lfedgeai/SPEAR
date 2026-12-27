@@ -130,33 +130,18 @@ curl http://localhost:8080/api/v1/nodes/93f9a7ca-e033-4bb7-8b5a-c0899f9a52b8
 }
 ```
 
-## Execution Stream API
+## Console Endpoint Stream API
 
-这些端点用于为某个 execution 建立双向 WebSocket stream。
+公开的 Console 连接现在仅支持按 endpoint 建立双向 WebSocket stream。
 
-### 1. 创建 Stream Session（推荐）
+### 1. WebSocket Stream（数据面）
 
-**端点**: `POST /api/v1/executions/{execution_id}/streams/session`
-
-**用途**: 返回短期 token 和可直接连接的 `ws_url`。
-
-**响应示例**:
-```json
-{
-  "execution_id": "exec-123",
-  "token": "<short-lived-token>",
-  "ws_url": "ws://localhost:8080/api/v1/executions/exec-123/streams/ws?token=<short-lived-token>",
-  "expires_in_ms": 60000
-}
-```
-
-### 2. WebSocket Stream（数据面）
-
-**端点**: `GET /api/v1/executions/{execution_id}/streams/ws?token=...`
+**端点**: `GET /e/{endpoint}/ws`
 
 **说明**:
-- 客户端应先调用 `streams/session`，再用返回的 `ws_url` 进行连接。
+- 客户端直接连接 endpoint WebSocket，不再支持按 `execution_id` 创建 `streams/session`。
 - 每个 WebSocket binary message 对应一个 SSF frame。
+- SMS 会在内部将 endpoint session 绑定到选中的 execution；execution `/streams/ws` 仅保留为 SMS 到 spearlet 的内部桥接。
 
 ### 5. 删除节点
 

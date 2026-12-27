@@ -3,9 +3,8 @@ use std::collections::HashMap;
 use crate::spearlet::execution::runtime::ExecutionStatus as RuntimeExecutionStatus;
 
 use super::{
-    archive::ArchiveLogLine,
-    execution_status::ExecutionPublicStatus,
-    sms_status_adapter::{result_flags_to_sms_execution_status, runtime_execution_status_to_sms},
+    archive::ArchiveLogLine, execution_status::ExecutionPublicStatus,
+    sms_status_adapter::runtime_execution_status_to_sms, ExecutionError,
 };
 
 /// Final execution state shared by sync and async completion flows.
@@ -21,15 +20,6 @@ pub(super) struct FinalExecutionState {
 }
 
 impl FinalExecutionState {
-    /// Build a final state from runtime success/failure flags.
-    /// 根据运行时成功/失败标记构建最终状态。
-    pub(super) fn from_result_flags(is_successful: bool, has_failed: bool) -> Self {
-        Self::from_sms_status(result_flags_to_sms_execution_status(
-            is_successful,
-            has_failed,
-        ))
-    }
-
     /// Build a final state directly from runtime execution status.
     /// 直接根据运行时执行状态构建最终状态。
     pub(super) fn from_runtime_status(status: RuntimeExecutionStatus) -> Self {
@@ -51,6 +41,18 @@ impl FinalExecutionState {
                 | crate::proto::sms::ExecutionStatus::Unknown => "warn",
             },
         }
+    }
+}
+
+/// Preserve the cause when a runtime returns an error instead of a response.
+/// 运行时返回错误而非响应时，保留具体终止原因。
+pub(super) fn error_status(error: &ExecutionError) -> RuntimeExecutionStatus {
+    match error {
+        ExecutionError::ExecutionTimeout { .. } => RuntimeExecutionStatus::Timeout,
+        ExecutionError::ExecutionTerminated { .. } | ExecutionError::InstanceDestroyed { .. } => {
+            RuntimeExecutionStatus::Cancelled
+        }
+        _ => RuntimeExecutionStatus::Failed,
     }
 }
 

@@ -1,179 +1,141 @@
 # SMS 命令行界面增强
 
 ## 概述
-本文档记录了 SMS（SPEAR Metadata Server）命令行界面的增强工作，为其添加了全面的 CLI 参数支持，以提高可用性和配置灵活性。
 
-## 问题描述
-原始的 SMS 二进制文件（`sms`）没有命令行参数支持：
-- 运行 `sms -h` 或 `sms --help` 没有任何输出
-- 无法通过命令行配置 SMS 设置
-- 仅支持通过 `SmsConfig::default()` 加载默认配置
+本文档记录当前 SMS CLI 的实际形态。命令行配置工作已经落地，SMS 现在提供基于 `clap` 的正式命令行接口，支持配置文件加载、部分环境变量覆盖，以及当前的 `database.db_type` / `database.path` 配置模型。
 
-## 解决方案实现
+## 已落地的能力
 
-### 1. 添加 CliArgs 结构体
-在 `src/sms/config.rs` 中创建了全面的 `CliArgs` 结构体，包含以下命令行选项：
+SMS 二进制现在支持：
+
+- `-h` / `--help` 与 `-V` / `--version`
+- 通过 CLI 覆盖监听地址和运行时参数
+- 通过 `--config` 加载 TOML 配置文件
+- 通过 `--db-type` 覆盖数据库后端
+- 通过 `--db-path` 覆盖数据库路径
+- 通过 CLI 显式开启或关闭 Swagger、Console、Web Admin
+
+旧文档里关于 `sled`、`db_pool_size`，以及“配置文件/环境变量支持还是未来工作”的说法，都已经不再符合当前实现。
+
+## 当前 `CliArgs`
+
+`src/sms/config.rs` 中的 CLI 结构当前包含：
 
 ```rust
-#[derive(Parser, Debug, Clone)]
-#[command(
-    name = "sms",
-    about = "SMS provides centralized management for Spearlet nodes and storage resources.\nSMS为Spearlet节点和存储资源提供集中管理。",
-    version
-)]
 pub struct CliArgs {
-    #[arg(short = 'c', long = "config", value_name = "FILE", help = "Configuration file path / 配置文件路径")]
-    pub config: Option<PathBuf>,
-    
-    #[arg(long = "grpc-addr", value_name = "ADDR", help = "gRPC server address (e.g., 0.0.0.0:50051) / gRPC服务器地址")]
+    pub config: Option<String>,
     pub grpc_addr: Option<String>,
-    
-    #[arg(long = "http-addr", value_name = "ADDR", help = "HTTP gateway address (e.g., 0.0.0.0:8080) / HTTP网关地址")]
     pub http_addr: Option<String>,
-    
-    #[arg(long = "db-type", value_name = "TYPE", help = "Database type (sled, rocksdb) / 数据库类型")]
     pub db_type: Option<String>,
-    
-    #[arg(long = "db-path", value_name = "PATH", help = "Database path / 数据库路径")]
-    pub db_path: Option<PathBuf>,
-    
-    #[arg(long = "db-pool-size", value_name = "SIZE", help = "Database connection pool size / 数据库连接池大小")]
-    pub db_pool_size: Option<u32>,
-    
-    #[arg(long = "enable-swagger", help = "Enable Swagger UI / 启用Swagger UI")]
+    pub db_path: Option<String>,
     pub enable_swagger: bool,
-    
-    #[arg(long = "disable-swagger", help = "Disable Swagger UI / 禁用Swagger UI")]
     pub disable_swagger: bool,
-    
-    #[arg(long = "log-level", value_name = "LEVEL", help = "Log level (trace, debug, info, warn, error) / 日志级别")]
     pub log_level: Option<String>,
-    
-    #[arg(long = "heartbeat-timeout", value_name = "SECONDS", help = "Heartbeat timeout in seconds / 心跳超时时间（秒）")]
     pub heartbeat_timeout: Option<u64>,
-    
-    #[arg(long = "cleanup-interval", value_name = "SECONDS", help = "Cleanup interval in seconds / 清理间隔时间（秒）")]
     pub cleanup_interval: Option<u64>,
+    pub assignment_reconcile_interval: Option<u64>,
+    pub max_upload_bytes: Option<u64>,
+    pub enable_web_admin: bool,
+    pub disable_web_admin: bool,
+    pub enable_console: bool,
+    pub disable_console: bool,
+    pub web_admin_addr: Option<String>,
+    pub mcp_dir: Option<String>,
+    pub execution_logs_dir: Option<String>,
 }
 ```
 
-### 2. 增强配置加载
-为 `SmsConfig` 添加了 `load_with_cli` 方法，将 CLI 参数与默认配置合并：
+与旧版本说明相比，当前有几个关键变化：
 
-```rust
-impl SmsConfig {
-    pub fn load_with_cli(args: &CliArgs) -> anyhow::Result<Self> {
-        let mut config = Self::default();
-        
-        // 使用 CLI 参数覆盖默认配置
-        if let Some(grpc_addr) = &args.grpc_addr {
-            config.grpc.addr = grpc_addr.clone();
-        }
-        
-        if let Some(http_addr) = &args.http_addr {
-            config.http.addr = http_addr.clone();
-        }
-        
-        // ... 为所有 CLI 选项添加额外的覆盖逻辑
-        
-        Ok(config)
-    }
-}
-```
+- `db_type` 的当前合法后端是 `rocksdb` 与 `memory`
+- 已经没有 `db_pool_size`
+- 配置文件加载已经实现
+- 环境变量覆盖已经实现
 
-### 3. 更新主二进制文件
-修改了 `src/bin/sms/main.rs` 以：
-- 使用 `clap::Parser` 解析命令行参数
-- 从 CLI 参数设置日志级别
-- 使用 `SmsConfig::load_with_cli` 进行配置加载
-- 在启动日志中显示版本信息
+## 当前配置加载路径
 
-## 可用的 CLI 选项
+`SmsConfig::load_with_cli` 当前会合并：
+
+1. 内置默认值
+2. `--config` 指定的 TOML 配置文件
+3. `SMS_DB_TYPE` / `SMS_DB_PATH` 等部分环境变量
+4. 显式 CLI 覆盖
+
+因此，`--config` 和环境变量支持已经不是 future work，而是当前配置路径的一部分。
+
+## 当前 CLI 选项
 
 | 选项 | 简写 | 描述 | 示例 |
 |------|------|------|------|
-| `--config` | `-c` | 配置文件路径 | `-c config.toml` |
-| `--grpc-addr` | | gRPC 服务器地址 | `--grpc-addr 127.0.0.1:50052` |
-| `--http-addr` | | HTTP 网关地址 | `--http-addr 127.0.0.1:8081` |
-| `--db-type` | | 数据库类型 | `--db-type memory` |
-| `--db-path` | | 数据库路径 | `--db-path ./data/sms` |
-| `--db-pool-size` | | 数据库连接池大小 | `--db-pool-size 10` |
+| `--config` | `-c` | 配置文件路径 | `-c config/sms/config.toml` |
+| `--grpc-addr` | | gRPC 监听地址 | `--grpc-addr 127.0.0.1:50052` |
+| `--http-addr` | | HTTP 网关监听地址 | `--http-addr 127.0.0.1:8081` |
+| `--web-admin-addr` | | Web Admin 监听地址 | `--web-admin-addr 127.0.0.1:8082` |
+| `--db-type` | | 数据库类型（`rocksdb` 或 `memory`） | `--db-type memory` |
+| `--db-path` | | 持久化后端数据库路径 | `--db-path ./data/sms.db` |
 | `--enable-swagger` | | 启用 Swagger UI | `--enable-swagger` |
 | `--disable-swagger` | | 禁用 Swagger UI | `--disable-swagger` |
-| `--enable-console` | | 启用 SPEAR Console（/console） | `--enable-console` |
-| `--disable-console` | | 禁用 SPEAR Console（/console） | `--disable-console` |
+| `--enable-console` | | 启用 SPEAR Console | `--enable-console` |
+| `--disable-console` | | 禁用 SPEAR Console | `--disable-console` |
 | `--enable-web-admin` | | 启用 Web Admin | `--enable-web-admin` |
 | `--disable-web-admin` | | 禁用 Web Admin | `--disable-web-admin` |
 | `--log-level` | | 日志级别 | `--log-level debug` |
 | `--heartbeat-timeout` | | 心跳超时时间（秒） | `--heartbeat-timeout 30` |
 | `--cleanup-interval` | | 清理间隔时间（秒） | `--cleanup-interval 60` |
+| `--assignment-reconcile-interval` | | task assignment 收敛间隔 | `--assignment-reconcile-interval 45` |
+| `--max-upload-bytes` | | 内嵌对象存储上传上限 | `--max-upload-bytes 67108864` |
+| `--mcp-dir` | | MCP 配置目录 | `--mcp-dir ./config/sms/mcp.d` |
+| `--execution-logs-dir` | | 执行日志目录 | `--execution-logs-dir ./data/execution-logs` |
 | `--help` | `-h` | 显示帮助信息 | `-h` |
 | `--version` | `-V` | 显示版本 | `-V` |
 
-## 测试结果
+## 当前使用示例
 
-### 帮助输出测试
+### 查看帮助
+
 ```bash
-$ sms -h
-SMS provides centralized management for Spearlet nodes and storage resources.
-SMS为Spearlet节点和存储资源提供集中管理。
-
-Usage: sms [OPTIONS]
-
-Options:
-  -c, --config <FILE>          Configuration file path / 配置文件路径
-      --grpc-addr <ADDR>       gRPC server address (e.g., 0.0.0.0:50051) / gRPC服务器地址
-      --http-addr <ADDR>       HTTP gateway address (e.g., 0.0.0.0:8080) / HTTP网关地址
-      --db-type <TYPE>         Database type (sled, rocksdb) / 数据库类型
-      --db-path <PATH>         Database path / 数据库路径
-      --db-pool-size <SIZE>    Database connection pool size / 数据库连接池大小
-      --enable-swagger         Enable Swagger UI / 启用Swagger UI
-      --disable-swagger        Disable Swagger UI / 禁用Swagger UI
-      --log-level <LEVEL>      Log level (trace, debug, info, warn, error) / 日志级别
-      --heartbeat-timeout <SECONDS>  Heartbeat timeout in seconds / 心跳超时时间（秒）
-      --cleanup-interval <SECONDS>   Cleanup interval in seconds / 清理间隔时间（秒）
-  -h, --help                   Print help (see a summary with '-h')
-  -V, --version                Print version
+sms -h
 ```
 
-### 版本输出测试
+### 显式指定 RocksDB 路径启动
+
 ```bash
-$ sms --version
-sms 0.1.0
+sms --db-type rocksdb --db-path ./data/sms.db
 ```
 
-### 运行时测试
+### 本地临时内存模式
+
 ```bash
-$ sms --grpc-addr 127.0.0.1:50052 --http-addr 127.0.0.1:8081 --log-level debug --db-type memory
-2025-09-12T07:03:45.776922Z  INFO sms: Starting SMS (SPEAR Metadata Server) v0.1.0
-2025-09-12T07:03:45.777017Z  INFO sms: Configuration loaded:
-2025-09-12T07:03:45.777025Z  INFO sms:   gRPC server: 127.0.0.1:50052
-2025-09-12T07:03:45.777033Z  INFO sms:   HTTP gateway: 127.0.0.1:8081
-2025-09-12T07:03:45.777040Z  INFO sms:   Swagger UI enabled: true
-2025-09-12T07:03:45.777047Z  INFO sms:   Database type: memory
-2025-09-12T07:03:45.777053Z  INFO sms:   Database path: ./data/sms
+sms --db-type memory --log-level debug
 ```
 
-## 改进带来的好处
+### 类生产启动方式
 
-1. **提高可用性**：用户现在可以获取帮助和版本信息
-2. **灵活配置**：无需修改配置文件即可进行运行时配置
-3. **更好的 DevOps 支持**：易于与部署脚本和容器集成
-4. **一致的界面**：与 SPEARlet 使用的 CLI 模式保持一致
-5. **双语支持**：所有帮助文本都提供英文和中文版本
+```bash
+sms \
+  --config config/sms/config.toml \
+  --grpc-addr 0.0.0.0:9090 \
+  --http-addr 0.0.0.0:8090 \
+  --web-admin-addr 0.0.0.0:8081
+```
 
-## 修改的文件
+## 带来的收益
 
-- `src/sms/config.rs`：添加了 `CliArgs` 结构体和 `load_with_cli` 方法
-- `src/bin/sms/main.rs`：集成了 CLI 参数解析和配置加载
+1. **可用性更高**：运维和开发都可以直接查看帮助、版本并按需配置
+2. **配置更灵活**：CLI、配置文件、环境变量可以组合使用
+3. **与当前后端模型一致**：文档与参数都对齐 `rocksdb` + `memory`
+4. **部署体验更好**：脚本和容器只需要覆盖真正需要的字段
+5. **接口更统一**：SMS 现在也采用了项目内更现代的 CLI 模式
 
-## 未来增强
+## 相关文件
 
-1. **配置文件加载**：当指定 `--config` 时实现实际的配置文件加载
-2. **环境变量支持**：添加对环境变量覆盖的支持
-3. **验证**：为 CLI 参数值添加验证（例如，有效的日志级别、地址格式）
-4. **自动补全**：生成 shell 补全脚本以提供更好的用户体验
+- `src/sms/config.rs`：当前 `CliArgs`、配置合并逻辑、环境变量处理
+- `src/bin/sms/main.rs`：CLI 解析与启动路径接入
 
-## 依赖项
+## 后续可继续增强的方向
 
-此增强使用了项目中已有的 `clap` 依赖项，该依赖项之前已用于 SPEARlet 的 CLI 支持。
+未来 CLI 仍可以继续改进：
+
+1. 更强的非法参数校验信息
+2. shell 自动补全生成
+3. 冲突覆盖来源时更明确的启动诊断

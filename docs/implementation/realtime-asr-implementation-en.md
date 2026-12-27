@@ -11,6 +11,16 @@ For deeper Chinese implementation details (including a large wasm-c style exampl
 
 ## 0. Related docs and code entry points
 
+### Current Runtime Boundaries
+
+The [realtime driver](../../src/spearlet/execution/ai/realtime/mod.rs) owns connection
+setup and both I/O futures; it does not spawn child tasks or depend on the FD table.
+The [host bridge](../../src/spearlet/execution/host_api/rtasr/websocket.rs) supplies
+existing bounded queues and readiness. The runtime task scope owns scheduling and cancellation.
+CONNECT returns while routing/setup is pending; Connected requires a session acknowledgement.
+Closing the FD cancels setup and both I/O halves. Sessions retain instance lifetime.
+See [implemented scope and remaining work](../ai-async-invocation-proposal-en.md).
+
 ### 0.1 Specs / designs
 
 - fd/epoll subsystem: [fd-epoll-subsystem-en.md](../api/spear-hostcall/fd-epoll-subsystem-en.md)
@@ -22,7 +32,7 @@ For deeper Chinese implementation details (including a large wasm-c style exampl
 - fd/epoll types: [types.rs](../../src/spearlet/execution/hostcall/types.rs)
 - fd table: [fd_table.rs](../../src/spearlet/execution/hostcall/fd_table.rs)
 - cchat example (fd + epoll precedent): [host_api.rs](../../src/spearlet/execution/host_api.rs)
-- WASM hostcall glue: [wasm_hostcalls.rs](../../src/spearlet/execution/runtime/wasm_hostcalls.rs)
+- WASM hostcall glue: [wasmedge_hostcalls_impl.rs](../../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs)
 - legacy Go realtime ASR reference: `legacy/spearlet/stream/rt_asr.go`
 - LLM credentials / credential_ref: [llm-credentials-implementation-en.md](./llm-credentials-implementation-en.md)
 
@@ -268,7 +278,8 @@ Recommended set:
 
     [[spearlet.ai.backends]]
     name = "qwen-live"
-    kind = "rt_asr_qwen_ws"
+    api_profile = "rt_asr_qwen_ws"
+    provider_name = "qwen"
     base_url = "https://maas.qianwenaiapi.com/compatible-mode/v1"
     credential_ref = "qwen_live"
     ops = ["speech_to_text"]
@@ -322,3 +333,9 @@ Recommended set:
   and the final visible transcript must be sealed from the later
   `Completed(transcript)` event instead of assuming OpenAI-style delta-only
   behavior.
+- For the Rust voice-chat sample, downstream chat completions that return no
+  visible assistant text are now skipped silently on the user-facing text
+  stream instead of committing an empty assistant turn. The sample still logs
+  `chat completion returned empty assistant content`, so if the turn appears to
+  do nothing the RTASR leg likely succeeded and the follow-up chat backend
+  returned blank content.

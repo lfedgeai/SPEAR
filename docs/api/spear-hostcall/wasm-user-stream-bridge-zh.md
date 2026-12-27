@@ -39,14 +39,13 @@
 
 ### 2.1 数据流
 
-客户端（浏览器/服务）连接到 stream gateway，并绑定到某个 execution 的 stream session：
+客户端（浏览器/服务）连接到 endpoint stream gateway，SMS 再在内部绑定到某个 execution：
 
-1. 客户端 → SMS（HTTP）：调用 `POST /api/v1/executions/{execution_id}/streams/session` 创建短期 stream session token。
-2. 客户端 → SMS（WebSocket）：连接 `GET /api/v1/executions/{execution_id}/streams/ws?token=...` 并发送 SSF 帧。
-3. SMS：校验 token，并将 WebSocket 代理到目标 spearlet。
-4. Spearlet：将 inbound SSF 帧写入 execution-local stream hub，并通过 fd/epoll hostcall 暴露给 WASM。
-5. WASM guest：通过 fd 风格的 `user_stream_*` hostcall 做 `read/write`，通过 `spear_epoll_*` 等待就绪。
-6. Spearlet → SMS → 客户端（WebSocket）：转发 WASM 写出的 outbound 帧。
+1. 客户端 → SMS（WebSocket）：连接 `GET /e/{endpoint}/ws` 并发送 SSF 帧。
+2. SMS：解析 endpoint，选择当前可用的 execution，并将 WebSocket 代理到目标 spearlet。
+3. Spearlet：将 inbound SSF 帧写入 execution-local stream hub，并通过 fd/epoll hostcall 暴露给 WASM。
+4. WASM guest：通过 fd 风格的 `user_stream_*` hostcall 做 `read/write`，通过 `spear_epoll_*` 等待就绪。
+5. Spearlet → SMS → 客户端（WebSocket）：转发 WASM 写出的 outbound 帧。
 
 ### 2.2 为什么推荐 WASM 侧使用 “fd + epoll”
 
@@ -84,9 +83,8 @@
 
 推荐的 WebSocket 属性：
 
-- 路径（gateway，推荐）：`GET /api/v1/executions/{execution_id}/streams/ws?token=...`
-- Stream session 创建（gateway，推荐）：`POST /api/v1/executions/{execution_id}/streams/session`
-- 路径（spearlet，内网/直连）：`GET /api/v1/executions/{execution_id}/streams/ws`
+- 路径（gateway，推荐）：`GET /e/{endpoint}/ws`
+- 路径（spearlet，内网/桥接）：`GET /api/v1/executions/{execution_id}/streams/ws`
 - 子协议：`Sec-WebSocket-Protocol: spear.stream.v1`
 - 数据面：**仅二进制帧**；文本帧可用于调试（非必须）。
 
@@ -94,7 +92,7 @@
 
 best practice：
 
-- 沿用现有 HTTP/gRPC gateway 的鉴权方式（token/cookie/mtls），但必须做**execution 级授权**。
+- 沿用现有 HTTP/gRPC gateway 的鉴权方式（token/cookie/mtls），但公开入口应做 **endpoint/session 级授权**；execution 级校验留在 SMS 内部桥接链路。
 - 对公网的 gateway WS 端点，建议要求短期有效的 **stream session token**。
 
 握手携带凭证的选项：
@@ -447,7 +445,7 @@ impl ExecutionUserStreamHub {
 
 建议接入点：
 
-- `src/spearlet/execution/runtime/wasm_hostcalls.rs`：
+- `src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`：
   - 增加 `user_stream_open/read/write/close`
   - 复用现有 linear memory helper 约定（`mem_read`、`mem_write_with_len`）
 

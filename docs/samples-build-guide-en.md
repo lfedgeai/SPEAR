@@ -1,26 +1,28 @@
-# WASM Samples Build Guide
+# Building WASM guest examples
+
+Run `make guest-examples` (or `make samples`) for a local build. To try a guest without building it, use the [shipped binaries](../examples/guests/prebuilt/). `make check-guest-prebuilt` rebuilds and compares bytes; differences can also reflect compiler versions or embedded paths. Only `make refresh-guest-prebuilt` copies the build into the shipped set. Use default build settings when checking or refreshing the complete set.
 
 ## Layout
-- Source: `samples/wasm-c/hello.c`
-- Source: `samples/wasm-c/chat_completion.c` (Chat Completions sample)
-- Source: `samples/wasm-c/user_stream_echo.c` (bidirectional user stream echo)
-- Source: `samples/wasm-c/user_stream_voice_chat.c` (Console press-and-hold: voice → transcription → chat sample)
-- Source: `samples/wasm-c/user_stream_live_caption.c` (Console voice uplink → RTASR incremental transcript sample)
-- Source: `samples/wasm-js/chat_completion/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → Chat Completion)
-- Source: `samples/wasm-js/chat_completion_tool_sum/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → Tool calling)
-- Source: `samples/wasm-js/router_filter_keyword/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → Router keyword filter)
-- Source: `samples/wasm-js/user_stream_echo/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → bidirectional user stream echo)
-- Source: `samples/wasm-js/user_stream_chat_completion/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → user input over user stream → Chat Completion)
-- Source: `samples/wasm-js/user_stream_live_caption/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR live captions)
-- Source: `samples/wasm-js/user_stream_voice_chat/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR transcript → Chat Completion)
-- Source: `samples/wasm-rust/user_stream_chat_completion/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven interactive text chat state machine with bounded multi-turn transcript replay)
-- Source: `samples/wasm-rust/user_stream_live_caption/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven live-caption state machine)
-- Source: `samples/wasm-rust/user_stream_voice_chat/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven voice-chat state machine)
+- Source: `examples/guests/c/hello.c`
+- Source: `examples/guests/c/chat_completion.c` (Chat Completions sample)
+- Source: `examples/guests/c/user_stream_echo.c` (bidirectional user stream echo)
+- Source: `examples/guests/c/user_stream_voice_chat.c` (Console press-and-hold: voice → transcription → chat sample)
+- Source: `examples/guests/c/user_stream_live_caption.c` (Console voice uplink → RTASR incremental transcript sample)
+- Source: `examples/guests/js/chat_completion/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → Chat Completion)
+- Source: `examples/guests/js/chat_completion_tool_sum/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → Tool calling)
+- Source: `examples/guests/js/router_filter_keyword/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → Router keyword filter)
+- Source: `examples/guests/js/user_stream_echo/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → bidirectional user stream echo)
+- Source: `examples/guests/js/user_stream_chat_completion/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → user input over user stream → Chat Completion)
+- Source: `examples/guests/js/user_stream_live_caption/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR live captions)
+- Source: `examples/guests/js/user_stream_voice_chat/src/main.rs` (Boa JS runner compiled to WASM; runs `entry.mjs` → voice uplink → RTASR transcript → Chat Completion)
+- Source: `examples/guests/rust/user_stream_chat_completion/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven interactive text chat state machine with bounded multi-turn transcript replay)
+- Source: `examples/guests/rust/user_stream_live_caption/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven live-caption state machine)
+- Source: `examples/guests/rust/user_stream_voice_chat/src/main.rs` (Rust guest SDK compiled to WASM; runs a modular epoll-driven voice-chat state machine)
 - Shared SDK helper crate: `sdk/rust/crates/spear-wasm-helper/src/lib.rs` (reusable Rust-first sample helpers for user-stream state, SSF parsing, RTASR event parsing, and the base RTASR session skeleton)
-- Source: `samples/wasm-c/mic_rtasr.c` (realtime mic → realtime ASR)
-- Output: `samples/build/hello.wasm`
-  - WASM-JS outputs: `samples/build/js/js-*.wasm`
-  - WASM-Rust outputs: `samples/build/rust/*.wasm`
+- Source: `examples/guests/c/mic_rtasr.c` (realtime mic → realtime ASR)
+- Output: `target/guest-examples/hello.wasm`
+  - WASM-JS outputs: `target/guest-examples/js/js-*.wasm`
+  - WASM-Rust outputs: `target/guest-examples/rust/*.wasm`
 
 ## mic_rtasr prerequisites
 
@@ -35,7 +37,7 @@ Suggested setup:
 - Spearlet config example: `config/spearlet/config.toml` (includes a realtime ASR backend example)
 - Set env before running: `OPENAI_REALTIME_API_KEY`
 
-How to run: after building `samples/build/mic_rtasr.wasm`, upload it as a WASM executable and run it as a task (see `docs/api-usage-guide-en.md` for the upload/task workflow).
+How to run: after building `target/guest-examples/mic_rtasr.wasm`, upload it as a WASM executable and run it as a task (see `docs/api-usage-guide-en.md` for the upload/task workflow).
 
 ## chat_completion sample
 
@@ -44,7 +46,7 @@ How to run: after building `samples/build/mic_rtasr.wasm`, upload it as a WASM e
 - Response JSON includes `_spear.backend` (selected backend name) and `_spear.model` (request model); the sample prints `debug_backend=...`
 
 ## Build
-- Run: `make samples`
+- Run: `make guest-examples`
 - Compiler priority:
   - Prefer `zig`: `zig cc -target wasm32-wasi`
   - Fallback `clang`: requires `WASI_SYSROOT` pointing to WASI SDK sysroot
@@ -62,7 +64,7 @@ WASM-Rust samples:
 - Controlled by Makefile vars:
   - `BUILD_RUST_SAMPLES=0` to skip WASM-Rust samples
   - `RUST_SAMPLES="user_stream_chat_completion user_stream_live_caption user_stream_voice_chat"` to select which Rust-first samples to build
-  - `SAMPLES_RUST_DIR="samples/wasm-rust"` to point to the Rust-first sample root
+  - `SAMPLES_RUST_DIR="examples/guests/rust"` to point to the Rust-first sample root
 
 ## clang usage
 - Environment: `WASI_SYSROOT=/opt/wasi-sdk/share/wasi-sysroot` (adjust as needed)
@@ -70,7 +72,7 @@ WASM-Rust samples:
 - Without SDK or sysroot, command fails; install `zig` or set `WASI_SYSROOT`
 
 ## Important changes
-- `make samples` builds WASM-C, WASM-JS, and WASM-Rust samples and writes artifacts under `samples/build/`
+- `make guest-examples` builds WASM-C, WASM-JS, and WASM-Rust samples and writes artifacts under `target/guest-examples/`
 
 ## Voice user-stream behavior
 - `stream_id=1` is the text stream for transcript output, committed text input, and model replies.
@@ -114,6 +116,7 @@ WASM-Rust samples:
 ## Runtime integration
 - The generated `hello.wasm` can be uploaded via SMS file service and referenced in task registration `executable.uri`
 - Spearlet WASM runtime validates module bytes during instance creation; invalid content errors out
+- Backend tests in this repository now also validate `examples/guests/prebuilt/**/*.wasm` directly, confirming that compiled sample artifacts pass the current backend import/WASI precheck and export the runtime entry symbols; samples that explicitly rely on tool callbacks are additionally checked for an exported function table.
 
 ## Sample source
 ```c

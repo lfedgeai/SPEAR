@@ -1,6 +1,10 @@
 //! HTTP gateway for SPEAR Metadata Server gRPC service
 //! SPEAR元数据服务器gRPC服务的HTTP网关
 
+pub(super) mod admission;
+pub(super) mod session;
+pub(super) mod trigger;
+
 use axum::Router;
 use tokio_util::sync::CancellationToken;
 use tower_http::cors::CorsLayer;
@@ -18,97 +22,17 @@ use crate::proto::sms::{
     task_placement_assignment_service_client::TaskPlacementAssignmentServiceClient,
     task_service_client::TaskServiceClient,
 };
+use crate::sms::object_consumers::ObjectConsumerRepository;
 
 use dashmap::DashMap;
 use futures::{SinkExt, StreamExt};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
-use uuid::Uuid;
 
-/// Stream session record / 流会话记录
-#[derive(Clone, Debug)]
-pub struct StreamSession {
-    pub execution_id: String,
-    pub expires_at: Instant,
-}
-
-/// Stream session store / 流会话存储
-#[derive(Clone, Debug)]
-pub struct StreamSessionStore {
-    sessions: Arc<DashMap<String, StreamSession>>,
-}
-
-impl Default for StreamSessionStore {
-    fn default() -> Self {
-        Self {
-            sessions: Arc::new(DashMap::new()),
-        }
-    }
-}
-
-impl StreamSessionStore {
-    /// Create a new store / 创建新的存储
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Insert a token / 写入 token
-    pub fn insert(&self, token: String, execution_id: String, ttl: Duration) {
-        self.sessions.insert(
-            token,
-            StreamSession {
-                execution_id,
-                expires_at: Instant::now() + ttl,
-            },
-        );
-    }
-
-    /// Validate token and return execution_id / 校验 token 并返回 execution_id
-    pub fn validate(&self, token: &str) -> Option<String> {
-        let now = Instant::now();
-        let entry = self.sessions.get(token)?;
-        if entry.expires_at <= now {
-            drop(entry);
-            self.sessions.remove(token);
-            return None;
-        }
-        Some(entry.execution_id.clone())
-    }
-
-    /// Remove token / 删除 token
-    pub fn remove(&self, token: &str) {
-        self.sessions.remove(token);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_stream_session_store_validate_and_expire() {
-        let store = StreamSessionStore::new();
-        store.insert(
-            "t1".to_string(),
-            "exec-1".to_string(),
-            Duration::from_millis(0),
-        );
-        assert!(store.validate("t1").is_none());
-
-        store.insert(
-            "t2".to_string(),
-            "exec-2".to_string(),
-            Duration::from_secs(60),
-        );
-        assert_eq!(store.validate("t2").unwrap(), "exec-2");
-        store.remove("t2");
-        assert!(store.validate("t2").is_none());
-    }
-}
-
+/// Tracks exclusive live bindings by execution ID across gateway listeners.
+/// 在网关监听器之间按 execution ID 登记活跃的独占绑定。
 #[derive(Clone, Debug, Default)]
-pub struct ExecutionStreamPool {
+pub struct ExecutionStreamRegistry {
     hubs: Arc<DashMap<String, Arc<ExecutionStreamHub>>>,
 }
 
@@ -122,72 +46,16 @@ struct ExecutionStreamHub {
     cancel: CancellationToken,
 }
 
-impl ExecutionStreamPool {
+impl ExecutionStreamRegistry {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub async fn register_client(
-        &self,
-        state: &GatewayState,
-        execution_id: &str,
-        out_tx: tokio::sync::mpsc::UnboundedSender<axum::extract::ws::Message>,
-    ) -> Result<String, String> {
-        let client_id = Uuid::new_v4().to_string();
-        let hub = self.get_or_create_hub(execution_id);
-        hub.ensure_started(state).await?;
-        hub.clients.insert(client_id.clone(), out_tx);
-        Ok(client_id)
-    }
-
-    pub async fn forward_client_binary(
-        &self,
-        state: &GatewayState,
-        execution_id: &str,
-        client_id: &str,
-        frame: &[u8],
-    ) -> Result<(), String> {
-        let hub = self.get_or_create_hub(execution_id);
-        hub.ensure_started(state).await?;
-        hub.forward_client_binary(client_id, frame).await
-    }
-
-    pub async fn unregister_client(&self, execution_id: &str, client_id: &str) {
-        let Some(hub) = self.hubs.get(execution_id).map(|e| e.clone()) else {
-            return;
-        };
-        hub.clients.remove(client_id);
-        hub.router.remove_client(client_id).await;
-        if hub.clients.is_empty() {
-            hub.cancel.cancel();
-            self.hubs.remove(execution_id);
-        }
-    }
-
-    fn get_or_create_hub(&self, execution_id: &str) -> Arc<ExecutionStreamHub> {
-        loop {
-            if let Some(existing) = self.hubs.get(execution_id).map(|e| e.clone()) {
-                if existing.healthy.load(std::sync::atomic::Ordering::Relaxed) {
-                    return existing;
-                }
-                self.hubs.remove(execution_id);
-            }
-            let hub = Arc::new(ExecutionStreamHub {
-                execution_id: execution_id.to_string(),
-                router: crate::sms::stream_mux::ExecutionStreamRouter::new(),
-                clients: DashMap::new(),
-                started: OnceCell::new(),
-                healthy: std::sync::atomic::AtomicBool::new(true),
-                cancel: CancellationToken::new(),
-            });
-            if self
-                .hubs
-                .insert(execution_id.to_string(), hub.clone())
-                .is_none()
-            {
-                return hub;
-            }
-        }
+    /// Return a stable identity for the shared hub map in tests.
+    /// 在测试中返回共享 hub map 的稳定标识。
+    #[cfg(test)]
+    pub(crate) fn shared_identity(&self) -> usize {
+        Arc::as_ptr(&self.hubs) as usize
     }
 }
 
@@ -326,6 +194,14 @@ pub struct GatewayState {
     pub config: Arc<crate::sms::config::SmsConfig>,
     pub node_client: NodeServiceClient<tonic::transport::Channel>,
     pub task_client: TaskServiceClient<tonic::transport::Channel>,
+    /// Trusted Project management client / 可信 Project 管理客户端
+    pub project_client:
+        crate::proto::sms::project_service_client::ProjectServiceClient<tonic::transport::Channel>,
+    /// Independent filesystem transport / 独立文件系统传输。
+    pub project_fs_client:
+        crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient<
+            tonic::transport::Channel,
+        >,
     pub task_assignment_client: TaskPlacementAssignmentServiceClient<tonic::transport::Channel>,
     pub placement_client: PlacementServiceClient<tonic::transport::Channel>,
     pub instance_registry_client: InstanceRegistryServiceClient<tonic::transport::Channel>,
@@ -344,13 +220,14 @@ pub struct GatewayState {
     pub ai_backend_control_plane_client:
         AiBackendControlPlaneServiceClient<tonic::transport::Channel>,
     pub admin_credential_client: AdminCredentialServiceClient<tonic::transport::Channel>,
-    /// Stream sessions for WS proxy / WS 代理的流会话
-    pub stream_sessions: StreamSessionStore,
-    pub execution_stream_pool: ExecutionStreamPool,
+    pub session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStore,
+    pub execution_stream_registry: ExecutionStreamRegistry,
     pub cancel_token: CancellationToken,
     pub max_upload_bytes: usize,
     /// Shared blob store used by object APIs / 对象 API 使用的共享 BlobStore
     pub blob_store: crate::sms::blob_store::SharedBlobStore,
+    /// Shared object-consumer repository used by object APIs / 对象 API 使用的共享对象消费者仓储
+    pub object_consumer_repository: Arc<ObjectConsumerRepository>,
 }
 
 impl std::fmt::Debug for GatewayState {

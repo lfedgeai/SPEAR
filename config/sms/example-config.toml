@@ -39,12 +39,13 @@ addr = "0.0.0.0:8081"
 enable_tls = false
 
 [database]
-db_type = "sled"
+db_type = "rocksdb"
 path = "./data/sms"
-pool_size = 10
+# Combined metadata/index read cache (MiB) / metadata/index 读缓存总额（MiB）
+max_cache_size_mb = 64
 
-[event_kv]
-backend = "sled"
+[index_kv]
+backend = "rocksdb"
 params = { path = "./data/events" }
 
 [logging]

@@ -26,6 +26,7 @@ pub struct InstanceSummaryResponse {
     pub status: String,
     pub last_seen_ms: i64,
     pub current_execution_id: String,
+    pub bootstrapped: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -48,6 +49,9 @@ pub struct ListTaskInstancesHttpResponse {
 pub struct ListInstanceExecutionsHttpResponse {
     pub executions: Vec<ExecutionSummaryResponse>,
     pub next_page_token: String,
+    pub retention_limited: bool,
+    pub evicted_before_started_at_ms: i64,
+    pub retention_limit: i32,
 }
 
 #[derive(Debug, Serialize)]
@@ -73,6 +77,7 @@ pub struct InstanceResponse {
     pub updated_at_ms: i64,
     pub last_seen_ms: i64,
     pub current_execution_id: String,
+    pub bootstrapped: bool,
     pub metadata: std::collections::HashMap<String, String>,
 }
 
@@ -131,6 +136,7 @@ pub async fn list_task_instances(
                         status: crate::sms::instance_status_to_public_str(s.status).to_string(),
                         last_seen_ms: s.last_seen_ms,
                         current_execution_id: s.current_execution_id,
+                        bootstrapped: s.bootstrapped,
                     })
                     .collect(),
                 next_page_token: inner.next_page_token,
@@ -181,6 +187,9 @@ pub async fn list_instance_executions(
                     })
                     .collect(),
                 next_page_token: inner.next_page_token,
+                retention_limited: inner.retention_limited,
+                evicted_before_started_at_ms: inner.evicted_before_started_at_ms,
+                retention_limit: inner.retention_limit,
             }))
         }
         Err(e) => Err((
@@ -211,6 +220,7 @@ pub async fn get_instance(
                 updated_at_ms: i.updated_at_ms,
                 last_seen_ms: i.last_seen_ms,
                 current_execution_id: i.current_execution_id,
+                bootstrapped: i.bootstrapped,
                 metadata: i.metadata,
             });
             Ok(Json(GetInstanceHttpResponse {

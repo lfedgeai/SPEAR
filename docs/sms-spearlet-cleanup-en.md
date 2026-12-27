@@ -1,5 +1,7 @@
 # SMS And Spearlet Cleanup
 
+> Historical cleanup note. The cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets two low-risk readability improvements in the main Rust workspace:

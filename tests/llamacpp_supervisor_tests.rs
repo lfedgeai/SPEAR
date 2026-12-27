@@ -22,21 +22,25 @@ async fn test_llamacpp_supervisor_raw_mode_start_and_stop() {
     params.insert("server_cmd_args".to_string(), "60".to_string());
     params.insert("ready_probe".to_string(), "none".to_string());
 
-    let b = sup
+    let endpoint = sup
         .ensure_server(&http, "d1", "k1", "m1", &params)
         .await
         .unwrap();
-    let spec = b.spec.as_ref().unwrap();
-    assert_eq!(spec.provider, "llamacpp");
+    // The supervisor owns process endpoints; assignment retains backend identity.
+    // Supervisor 管理进程 endpoint，assignment 保留 backend 身份。
+    assert!(endpoint.starts_with("http://127.0.0.1:"));
+    assert!(endpoint.ends_with("/v1"));
+    assert_eq!(sup.get_endpoint("d1").await, Some(endpoint.clone()));
     assert_eq!(
-        spec.hosting,
-        spear_next::proto::sms::BackendHosting::NodeLocal as i32
+        sup.ensure_server(&http, "d1", "k1", "m1", &params)
+            .await
+            .unwrap(),
+        endpoint
     );
-    assert!(sup.get_backend("d1").await.is_some());
 
     let live: HashSet<String> = HashSet::new();
     sup.stop_removed(&live).await;
-    assert!(sup.get_backend("d1").await.is_none());
+    assert!(sup.get_endpoint("d1").await.is_none());
 }
 
 #[tokio::test]
@@ -64,11 +68,9 @@ async fn test_llamacpp_supervisor_restarts_on_spec_change() {
         .ensure_server(&http, "d1", "k2", "m1", &params)
         .await
         .unwrap();
-    assert_ne!(
-        b1.spec.as_ref().unwrap().base_url,
-        b2.spec.as_ref().unwrap().base_url
-    );
+    assert_ne!(b1, b2);
+    assert_eq!(sup.get_endpoint("d1").await, Some(b2));
 
     sup.stop_all().await;
-    assert!(sup.get_backend("d1").await.is_none());
+    assert!(sup.get_endpoint("d1").await.is_none());
 }

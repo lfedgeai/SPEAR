@@ -1,5 +1,7 @@
 # Test Fixes Summary
 
+> Historical implementation record: old paths, APIs and line numbers below describe that version. P1.3 lists read durable snapshots through `TaskQueries`, counting after project and other filters, before sorting/pagination; see [current query contracts](task-query-boundaries-en.md).
+
 ## Overview
 
 This document records the complete process of fixing failed tests in the spear-next project. All integration tests now pass successfully.

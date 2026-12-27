@@ -18,7 +18,8 @@ async fn start_sms_grpc_with_service() -> (tokio::task::JoinHandle<()>, String, 
             backend: "memory".to_string(),
             ..Default::default()
         })
-        .await;
+        .await
+        .unwrap();
 
     let svc_for_server = sms_service.clone();
     let handle = tokio::spawn(async move {

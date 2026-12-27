@@ -1,3 +1,6 @@
+// Resolve local UI messages at invocation time, not module initialization.
+// 本地界面文案在调用时解析，不在模块初始化时固化。
+import { i18n } from '../../i18n'
 /**
  * Task creation form defaults and payload strategies.
  * Task 创建表单默认值与 payload 策略。
@@ -8,6 +11,8 @@ import type { CreateTaskPayload } from '@/api/tasks'
 import type { TaskExecutableType, TaskUriScheme } from './taskTemplates'
 
 export type TaskCreateFormState = {
+  /** Explicit project; no automatic default / 显式项目，无自动默认值 */
+  project_id: string
   name: string
   description: string
   priority: string
@@ -63,6 +68,7 @@ export function createDefaultTaskForm(
   overrides?: Partial<Pick<TaskCreateFormState, 'executable_type'>>,
 ): TaskCreateFormState {
   return {
+    project_id: '',
     name: '',
     description: '',
     priority: 'normal',
@@ -78,7 +84,7 @@ export function createDefaultTaskForm(
     checksum: '',
     args: '',
     env: '',
-    mcp_enabled: false,
+    mcp_enabled: true,
   }
 }
 
@@ -100,33 +106,27 @@ export function isExecutableReferenceReady(
 
 export function buildTaskAdvancedSummary(form: TaskCreateFormState): string {
   return [
-    `Endpoint: ${form.endpoint || 'auto from name'}`,
-    `Version: ${form.version || 'v1'}`,
-    `Replicas: ${form.desired_replicas || '1'}`,
-    `Priority: ${form.priority || 'normal'}`,
+    i18n.t('tasks:format_endpoint_v0', { v0: form.endpoint || i18n.t('tasks:message_auto_from_name') }),
+    i18n.t('tasks:format_version_v0', { v0: form.version || 'v1' }),
+    i18n.t('tasks:format_replicas_v0', { v0: form.desired_replicas || '1' }),
+    i18n.t('tasks:format_priority_v0', { v0: form.priority || 'normal' }),
   ].join(' • ')
 }
 
 export function buildCreateTaskPayload(input: BuildTaskPayloadInput): CreateTaskPayload {
   const { form, scheme, mcpAllowedIds, mcpDefaultEnabledIds } = input
-  const config: Record<string, string> = {}
-
-  if (form.mcp_enabled) {
-    config['mcp.enabled'] = 'true'
-    if (mcpDefaultEnabledIds.length > 0) {
-      config['mcp.default_enabled_server_ids'] = toJsonArrayString(mcpDefaultEnabledIds)
-    }
-    const allowed = Array.from(new Set([...mcpAllowedIds, ...mcpDefaultEnabledIds])).sort()
-    if (
-      allowed.length > 0 &&
-      (allowed.length !== mcpDefaultEnabledIds.length ||
-        allowed.some((value, index) => value !== mcpDefaultEnabledIds[index]))
-    ) {
-      config['mcp.allowed_server_ids'] = toJsonArrayString(allowed)
-    }
+  // Always persist explicit choices; omission would activate server-side creation defaults.
+  // 始终保存显式选择；省略字段会触发服务端创建默认值。
+  const config: Record<string, string> = {
+    'mcp.enabled': String(form.mcp_enabled),
+    'mcp.default_enabled_server_ids': toJsonArrayString(mcpDefaultEnabledIds),
+    'mcp.allowed_server_ids': toJsonArrayString(
+      Array.from(new Set([...mcpAllowedIds, ...mcpDefaultEnabledIds])).sort(),
+    ),
   }
 
   return {
+    project_id: form.project_id,
     name: form.name,
     description: form.description || undefined,
     priority: form.priority,

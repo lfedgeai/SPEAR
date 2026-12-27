@@ -19,13 +19,32 @@ else
 endif
 
 # Rust configuration / Rust配置
-CARGO := cargo
+CARGO := bash "$(REPO_ROOT)/scripts/cargo.sh"
 RUSTC_VERSION := $(shell rustc --version 2>/dev/null || echo "unknown")
+WASM_BACKEND ?= wasmi
+WASMI_BACKEND_FEATURES := $(strip wasmi rocksdb $(FEATURES))
+WASMEDGE_BACKEND_FEATURES := $(strip wasmedge rocksdb $(FEATURES))
+RUN_WEB_TESTS ?= 1
+DOCKER_COMPOSE ?= docker compose
+
+ifeq ($(strip $(WASM_BACKEND)),wasmi)
+	CARGO_BACKEND_ARGS := --no-default-features --features "$(WASMI_BACKEND_FEATURES)"
+	DOCKER_WASM_RUNTIME_TARGET ?= runtime
+else ifeq ($(strip $(WASM_BACKEND)),wasmedge)
+	CARGO_BACKEND_ARGS := --no-default-features --features "$(WASMEDGE_BACKEND_FEATURES)"
+	DOCKER_WASM_RUNTIME_TARGET ?= runtime_with_node_and_llama
+else
+$(error Unsupported WASM_BACKEND '$(WASM_BACKEND)'. Use 'wasmedge' or 'wasmi'. / 不支持的WASM_BACKEND，请使用'wasmedge'或'wasmi')
+endif
 
 WEB_ADMIN_DIR := web-admin
 WEB_CONSOLE_DIR := web-console
+COMPOSE_LOCAL_FILES := -f deploy/docker/compose.local.yaml
+COMPOSE_HTTPS_FILES := $(COMPOSE_LOCAL_FILES) -f deploy/docker/compose.https.yaml
 NPM ?= $(or $(shell command -v npm 2>/dev/null),$(shell PATH=/opt/homebrew/bin:$$PATH command -v npm 2>/dev/null))
 NPM_BIN_DIR := $(patsubst %/,%,$(dir $(NPM)))
+# Bound frontend parallelism by available CPUs / 按可用 CPU 数限制前端并发。
+WEB_TEST_WORKERS ?= $(shell getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
 
 CLIPPY_DENY_WARNINGS ?= 0
 
@@ -38,7 +57,7 @@ YELLOW := \033[1;33m
 BLUE := \033[0;34m
 NC := \033[0m # No Color
 
-.PHONY: all build build-release test test-ui test-mic-device test-sled test-rocksdb test-all-features test-ui clean clean-coverage coverage coverage-quick coverage-llvm coverage-html coverage-lcov coverage-no-fail coverage-open install-deps format format-check lint check doc help bench audit outdated ci dev info e2e e2e-docker e2e-linux e2e-kind e2e-compose compose-rustfs-smoke mac-build mac-build-release web-admin-build web-admin-lint web-admin-test web-console-build web-console-lint web-console-test samples samples-c samples-js samples-rust image-spear
+.PHONY: all build build-release build-wasmedge build-wasmi build-release-wasmedge build-release-wasmi test test-web test-ui test-wasmedge test-wasmi test-mic-device test-rocksdb test-all-features test-ui clean clean-coverage coverage coverage-quick coverage-llvm coverage-html coverage-lcov coverage-no-fail coverage-open install-deps format format-check lint check doc help bench audit outdated ci dev info e2e e2e-docker e2e-linux e2e-kind e2e-compose compose-up compose-up-wasmedge compose-up-wasmi compose-up-https compose-up-https-wasmedge compose-up-https-wasmi compose-down compose-down-v compose-ps compose-logs compose-rustfs-smoke mac-build mac-build-release web-admin-build web-admin-lint web-admin-test web-console-build web-console-lint web-console-test samples samples-c samples-js samples-rust image-spear image-spear-wasmedge image-spear-wasmi
 .DEFAULT_GOAL := build
 
 # Default target / 默认目标
@@ -51,7 +70,11 @@ help:
 	@echo ""
 	@echo -e "$(GREEN)Available targets / 可用目标:$(NC)"
 	@echo "  build           - Build the project / 构建项目"
+	@echo "  build-wasmedge  - Build with WasmEdge backend / 使用WasmEdge后端构建"
+	@echo "  build-wasmi     - Build with Wasmi backend / 使用Wasmi后端构建"
 	@echo "  test            - Run all tests / 运行所有测试"
+	@echo "  test-wasmedge   - Run tests with WasmEdge backend / 使用WasmEdge后端运行测试"
+	@echo "  test-wasmi      - Run tests with Wasmi backend / 使用Wasmi后端运行测试"
 	@echo "  coverage        - Run comprehensive code coverage analysis / 运行全面代码覆盖率分析"
 	@echo "  coverage-quick  - Run quick code coverage analysis / 运行快速代码覆盖率分析"
 	@echo "  coverage-html   - Generate HTML coverage report (llvm-cov) / 生成HTML覆盖率报告（llvm-cov）"
@@ -68,8 +91,16 @@ help:
 	@echo "  e2e             - Run all E2E tests / 运行所有端到端测试"
 	@echo "  e2e-docker      - Run Docker-based E2E tests / 运行基于Docker的端到端测试"
 	@echo "  e2e-compose     - Run local compose RustFS E2E / 运行本地compose RustFS端到端测试"
+	@echo "  compose-up      - Start local Docker Compose stack / 启动本地Docker Compose栈"
+	@echo "  compose-up-wasmedge - Start local Compose stack with WasmEdge backend / 使用WasmEdge后端启动本地Compose栈"
+	@echo "  compose-up-wasmi - Start local Compose stack with Wasmi backend / 使用Wasmi后端启动本地Compose栈"
+	@echo "  compose-up-https - Start local HTTP+HTTPS Compose stack / 启动本地HTTP+HTTPS Compose栈"
+	@echo "  compose-up-https-wasmedge - Start local HTTP+HTTPS Compose stack with WasmEdge backend / 使用WasmEdge后端启动本地HTTP+HTTPS Compose栈"
+	@echo "  compose-up-https-wasmi - Start local HTTP+HTTPS Compose stack with Wasmi backend / 使用Wasmi后端启动本地HTTP+HTTPS Compose栈"
+	@echo "  compose-down    - Stop local Docker Compose stack / 停止本地Docker Compose栈"
 	@echo "  compose-rustfs-smoke - Validate local compose RustFS path / 验证本地compose的RustFS链路"
-	@echo "  samples         - Build WASM samples / 构建WASM示例"
+	@echo "  guest-examples  - Build guest WASM (alias: samples) / 构建 guest 示例"
+	@echo "  check-guest-prebuilt / refresh-guest-prebuilt - Compare / publish WASM / 比较或更新预编译件"
 	@echo "  web-admin-build - Build Web Admin assets / 构建Web Admin静态资源"
 	@echo "  web-admin-test  - Run Web Admin tests / 运行Web Admin测试"
 	@echo "  web-admin-lint  - Lint Web Admin / Web Admin代码检查"
@@ -77,10 +108,12 @@ help:
 	@echo ""
 	@echo -e "$(YELLOW)Examples / 示例:$(NC)"
 	@echo "  make build                    # Build with default features / 使用默认特性构建"
+	@echo "  make build WASM_BACKEND=wasmi # Build with Wasmi backend / 使用Wasmi后端构建"
+	@echo "  make compose-up-wasmedge     # Start local Compose with WasmEdge backend / 使用WasmEdge后端启动本地Compose"
+	@echo "  make compose-up-wasmi         # Start local Compose with Wasmi backend / 使用Wasmi后端启动本地Compose"
 	@echo "  make test                     # Run all tests / 运行所有测试"
 	@echo "  make test NOCAPTURE=0          # Hide test output / 隐藏测试输出"
 	@echo "  make coverage-quick           # Quick coverage analysis / 快速覆盖率分析"
-	@echo "  make FEATURES=sled build      # Build with sled feature / 使用sled特性构建"
 	@echo "  make image-spear IMAGE_REPO=spear IMAGE_TAG=local # Build unified image / 构建统一镜像"
 	@echo ""
 
@@ -111,39 +144,70 @@ install-deps:
 # Build the project / 构建项目
 build: web-admin-build web-console-build
 	@echo -e "$(BLUE)🔨 Building $(PROJECT_NAME)... / 构建$(PROJECT_NAME)...$(NC)"
-	@if [ -n "$(FEATURES)" ]; then \
-		echo -e "$(YELLOW)Building with features: $(FEATURES) / 使用特性构建: $(FEATURES)$(NC)"; \
-		$(CARGO) build --features $(FEATURES); \
-	else \
-		$(CARGO) build; \
-	fi
+	@echo -e "$(YELLOW)WASM backend: $(WASM_BACKEND) / WASM后端: $(WASM_BACKEND)$(NC)"
+	@$(CARGO) build $(CARGO_BACKEND_ARGS)
 	@echo -e "$(GREEN)✅ Build completed / 构建完成$(NC)"
 
 # Build release version / 构建发布版本
 build-release: web-admin-build web-console-build
 	@echo -e "$(BLUE)🚀 Building release version... / 构建发布版本...$(NC)"
-	@if [ -n "$(FEATURES)" ]; then \
-		$(CARGO) build --release --features $(FEATURES); \
-	else \
-		$(CARGO) build --release; \
-	fi
+	@echo -e "$(YELLOW)WASM backend: $(WASM_BACKEND) / WASM后端: $(WASM_BACKEND)$(NC)"
+	@$(CARGO) build --release $(CARGO_BACKEND_ARGS)
 	@echo -e "$(GREEN)✅ Release build completed / 发布版本构建完成$(NC)"
+
+build-wasmedge:
+	@$(MAKE) build WASM_BACKEND=wasmedge FEATURES="$(FEATURES)"
+
+build-wasmi:
+	@$(MAKE) build WASM_BACKEND=wasmi FEATURES="$(FEATURES)"
+
+build-release-wasmedge:
+	@$(MAKE) build-release WASM_BACKEND=wasmedge FEATURES="$(FEATURES)"
+
+build-release-wasmi:
+	@$(MAKE) build-release WASM_BACKEND=wasmi FEATURES="$(FEATURES)"
 
 # Run tests / 运行测试
 test:
 	@echo -e "$(BLUE)🧪 Running tests... / 运行测试...$(NC)"
+ifeq ($(strip $(FEATURES)),)
+	@echo -e "$(YELLOW)Rust backends: wasmedge + wasmi / Rust后端：wasmedge + wasmi$(NC)"
+	@$(MAKE) test-wasmedge RUN_WEB_TESTS=0 FEATURES="$(FEATURES)"
+	@$(MAKE) test-wasmi RUN_WEB_TESTS=0 FEATURES="$(FEATURES)"
+else
+	@echo -e "$(YELLOW)Rust backend: $(WASM_BACKEND) / Rust后端：$(WASM_BACKEND)$(NC)"
+	@$(MAKE) test-$(strip $(WASM_BACKEND)) RUN_WEB_TESTS=0 FEATURES="$(FEATURES)"
+endif
+	@$(MAKE) test-web
+	@echo -e "$(GREEN)✅ Tests completed / 测试完成$(NC)"
+
+test-wasmedge:
+	@echo -e "$(BLUE)🧪 Running WasmEdge backend tests... / 运行WasmEdge后端测试...$(NC)"
 	@TEST_ARGS="-- --test-threads=$${TEST_THREADS:-1}"; \
 	if [ "$(NOCAPTURE)" = "1" ]; then \
 		TEST_ARGS="$$TEST_ARGS --nocapture"; \
 	fi; \
-	if [ -n "$(FEATURES)" ]; then \
-		$(CARGO) test --features $(FEATURES) $$TEST_ARGS; \
-	else \
-		$(CARGO) test $$TEST_ARGS; \
-	fi
+	$(CARGO) test --no-default-features --features "$(WASMEDGE_BACKEND_FEATURES)" $$TEST_ARGS
+ifeq ($(strip $(RUN_WEB_TESTS)),1)
+	@$(MAKE) test-web
+endif
+	@echo -e "$(GREEN)✅ WasmEdge tests completed / WasmEdge后端测试完成$(NC)"
+
+test-wasmi:
+	@echo -e "$(BLUE)🧪 Running Wasmi backend tests... / 运行Wasmi后端测试...$(NC)"
+	@TEST_ARGS="-- --test-threads=$${TEST_THREADS:-1}"; \
+	if [ "$(NOCAPTURE)" = "1" ]; then \
+		TEST_ARGS="$$TEST_ARGS --nocapture"; \
+	fi; \
+	$(CARGO) test --no-default-features --features "$(WASMI_BACKEND_FEATURES)" $$TEST_ARGS
+ifeq ($(strip $(RUN_WEB_TESTS)),1)
+	@$(MAKE) test-web
+endif
+	@echo -e "$(GREEN)✅ Wasmi tests completed / Wasmi后端测试完成$(NC)"
+
+test-web:
 	@$(MAKE) web-admin-test
 	@$(MAKE) web-console-test
-	@echo -e "$(GREEN)✅ Tests completed / 测试完成$(NC)"
 
 .PHONY: web-admin-build web-admin-lint web-admin-test web-console-build web-console-lint web-console-test
 web-admin-build:
@@ -195,12 +259,12 @@ web-console-lint:
 web-console-test:
 	@echo -e "$(BLUE)🧪 Running SPEAR Console tests... / 运行SPEAR Console测试...$(NC)"
 	@{ if [ -z "$(NPM)" ]; then \
-		echo -e "$(YELLOW)⚠️ npm not found, skipping SPEAR Console tests / 未找到npm，跳过SPEAR Console测试$(NC)"; \
-		exit 0; \
+		echo "npm is required for SPEAR Console tests / SPEAR Console 测试需要 npm"; \
+		exit 1; \
 	else \
 		cd $(WEB_CONSOLE_DIR) && \
 		(if [ -f package-lock.json ]; then PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" ci --silent; else PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" install --silent; fi) && \
-		PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" test; \
+		PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" test -- --maxWorkers=$(WEB_TEST_WORKERS); \
 	fi; }
 	@echo -e "$(GREEN)✅ SPEAR Console tests completed / SPEAR Console测试完成$(NC)"
 
@@ -219,12 +283,12 @@ web-admin-lint:
 web-admin-test:
 	@echo -e "$(BLUE)🧪 Running Web Admin tests... / 运行Web Admin测试...$(NC)"
 	@{ if [ -z "$(NPM)" ]; then \
-		echo -e "$(YELLOW)⚠️ npm not found, skipping Web Admin tests / 未找到npm，跳过Web Admin测试$(NC)"; \
-		exit 0; \
+		echo "npm is required for Web Admin tests / Web Admin 测试需要 npm"; \
+		exit 1; \
 	else \
 		cd $(WEB_ADMIN_DIR) && \
 		(if [ -f package-lock.json ]; then PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" ci --silent; else PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" install --silent; fi) && \
-		PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" test; \
+		PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" test -- --maxWorkers=$(WEB_TEST_WORKERS); \
 	fi; }
 	@echo -e "$(GREEN)✅ Web Admin tests completed / Web Admin测试完成$(NC)"
 
@@ -279,10 +343,6 @@ test-ui:
 	@echo -e "$(GREEN)✅ UI tests completed / UI测试完成$(NC)"
 
 # Run tests with specific feature / 运行特定特性的测试
-test-sled:
-	@echo -e "$(BLUE)🧪 Running tests with sled feature... / 运行sled特性测试...$(NC)"
-	$(CARGO) test --features sled
-
 test-rocksdb:
 	@echo -e "$(BLUE)🧪 Running tests with rocksdb feature... / 运行rocksdb特性测试...$(NC)"
 	$(CARGO) test --features rocksdb
@@ -383,10 +443,7 @@ lint:
 # Run cargo check / 运行cargo检查
 check:
 	@echo -e "$(BLUE)✅ Running cargo check... / 运行cargo检查...$(NC)"
-	$(CARGO) check
-	@if [ -n "$(FEATURES)" ]; then \
-		$(CARGO) check --features $(FEATURES); \
-	fi
+	$(CARGO) check $(CARGO_BACKEND_ARGS)
 	@echo -e "$(GREEN)✅ Check completed / 检查完成$(NC)"
 
 # Generate documentation / 生成文档
@@ -401,15 +458,31 @@ bench:
 	$(CARGO) bench
 	@echo -e "$(GREEN)✅ Benchmarks completed / 基准测试完成$(NC)"
 
-# Build WASM samples
+# Build guest examples without modifying shipped artifacts / 构建示例，不改随仓产物。
 .PHONY: samples samples-c samples-js samples-rust
 samples: samples-c samples-js samples-rust
 	@echo -e "$(GREEN)✅ Samples build completed / 示例构建完成$(NC)"
 
+.PHONY: guest-examples refresh-guest-prebuilt check-guest-prebuilt
+guest-examples: samples
+
+# Compare or publish only the release set, never arbitrary local outputs.
+# 仅比较或发布指定的分发文件，不复制其他本地产物。
+refresh-guest-prebuilt check-guest-prebuilt: guest-examples
+	@set -eu; test "$(BUILD_JS_SAMPLES):$(BUILD_RUST_SAMPLES)" = "1:1" || \
+		{ echo "All guest languages required / 需构建全部语言" >&2; exit 1; }; \
+	for file in $(GUEST_ARTIFACTS); do \
+		if [ "$@" = "check-guest-prebuilt" ]; then \
+			cmp "$(SAMPLES_BUILD)/$$file" "examples/guests/prebuilt/$$file"; \
+		else \
+			cp "$(SAMPLES_BUILD)/$$file" "examples/guests/prebuilt/$$file"; \
+		fi; \
+	done
+
 samples-c:
 	@echo -e "$(BLUE)🔨 Building WASM-C samples... / 构建WASM-C示例...$(NC)"
 	@mkdir -p $(SAMPLES_BUILD)
-	@if command -v zig >/dev/null 2>&1; then \
+	@set -e; if command -v zig >/dev/null 2>&1; then \
 		for name in $(C_SAMPLES); do \
 			src="$(SAMPLES_DIR)/$$name.c"; \
 			out="$(SAMPLES_BUILD)/$$name.wasm"; \
@@ -438,17 +511,17 @@ samples-c:
 	fi
 
 samples-js:
-	@if [ "$(BUILD_JS_SAMPLES)" = "1" ]; then \
+	@set -e; if [ "$(BUILD_JS_SAMPLES)" = "1" ]; then \
 		if command -v cargo >/dev/null 2>&1; then \
 			echo -e "$(BLUE)🟨 Building WASM-JS samples... / 构建WASM-JS示例...$(NC)"; \
 			mkdir -p "$(SAMPLES_JS_BUILD)"; \
 			for name in $(JS_SAMPLES); do \
 				dir="$(REPO_ROOT)/$(SAMPLES_JS_DIR)/$$name"; \
 				if [ ! -f "$$dir/Cargo.toml" ]; then \
-					echo -e "$(YELLOW)⚠️  Sample missing Cargo.toml: $$dir (skip) / 缺少Cargo.toml，跳过$(NC)"; \
-					continue; \
+					echo "Missing Cargo.toml / 缺少 Cargo.toml: $$dir" >&2; \
+					exit 1; \
 				fi; \
-				( cd "$$dir" && cargo build --release --target wasm32-wasip1 ) || (echo -e "$(RED)❌ wasm-js build failed: $$name (need rustup target wasm32-wasip1) / WASM-JS构建失败（需要安装wasm32-wasip1目标）$(NC)"; exit 1); \
+				( cd "$$dir" && cargo build --locked --release --target wasm32-wasip1 --target-dir "$$dir/target" ) || (echo -e "$(RED)❌ wasm-js build failed: $$name (need rustup target wasm32-wasip1) / WASM-JS构建失败（需要安装wasm32-wasip1目标）$(NC)"; exit 1); \
 				in="$$dir/target/wasm32-wasip1/release/$$name.wasm"; \
 				out_js="$(SAMPLES_JS_BUILD)/$(JS_WASM_PREFIX)$$name.wasm"; \
 				if [ -f "$$in" ]; then \
@@ -459,24 +532,24 @@ samples-js:
 				fi; \
 			done; \
 		else \
-			echo -e "$(YELLOW)⚠️  cargo not found, skipping WASM-JS samples / 未找到cargo，跳过WASM-JS示例$(NC)"; \
+			echo "cargo required / 需要 cargo" >&2; exit 1; \
 		fi; \
 	else \
 		echo -e "$(YELLOW)⚠️  BUILD_JS_SAMPLES=$(BUILD_JS_SAMPLES), skipping WASM-JS samples / BUILD_JS_SAMPLES=$(BUILD_JS_SAMPLES)，跳过WASM-JS示例$(NC)"; \
 	fi
 
 samples-rust:
-	@if [ "$(BUILD_RUST_SAMPLES)" = "1" ]; then \
+	@set -e; if [ "$(BUILD_RUST_SAMPLES)" = "1" ]; then \
 		if command -v cargo >/dev/null 2>&1; then \
 			echo -e "$(BLUE)🟪 Building WASM-Rust samples... / 构建WASM-Rust示例...$(NC)"; \
 			mkdir -p "$(SAMPLES_RUST_BUILD)"; \
 			for name in $(RUST_SAMPLES); do \
 				dir="$(REPO_ROOT)/$(SAMPLES_RUST_DIR)/$$name"; \
 				if [ ! -f "$$dir/Cargo.toml" ]; then \
-					echo -e "$(YELLOW)⚠️  Sample missing Cargo.toml: $$dir (skip) / 缺少Cargo.toml，跳过$(NC)"; \
-					continue; \
+					echo "Missing Cargo.toml / 缺少 Cargo.toml: $$dir" >&2; \
+					exit 1; \
 				fi; \
-				( cd "$$dir" && cargo build --release --target wasm32-wasip1 ) || (echo -e "$(RED)❌ wasm-rust build failed: $$name (need rustup target wasm32-wasip1) / WASM-Rust构建失败（需要安装wasm32-wasip1目标）$(NC)"; exit 1); \
+				( cd "$$dir" && cargo build --locked --release --target wasm32-wasip1 --target-dir "$$dir/target" ) || (echo -e "$(RED)❌ wasm-rust build failed: $$name (need rustup target wasm32-wasip1) / WASM-Rust构建失败（需要安装wasm32-wasip1目标）$(NC)"; exit 1); \
 				in="$$dir/target/wasm32-wasip1/release/$$name.wasm"; \
 				out_rust="$(SAMPLES_RUST_BUILD)/$$name.wasm"; \
 				if [ -f "$$in" ]; then \
@@ -487,7 +560,7 @@ samples-rust:
 				fi; \
 			done; \
 		else \
-			echo -e "$(YELLOW)⚠️  cargo not found, skipping WASM-Rust samples / 未找到cargo，跳过WASM-Rust示例$(NC)"; \
+			echo "cargo required / 需要 cargo" >&2; exit 1; \
 		fi; \
 	else \
 		echo -e "$(YELLOW)⚠️  BUILD_RUST_SAMPLES=$(BUILD_RUST_SAMPLES), skipping WASM-Rust samples / BUILD_RUST_SAMPLES=$(BUILD_RUST_SAMPLES)，跳过WASM-Rust示例$(NC)"; \
@@ -512,15 +585,66 @@ image-spear:
 	@TARGET_ARGS=""; \
 	if [ -n "$(SPEAR_IMAGE_TARGET)" ]; then \
 		TARGET_ARGS="--target $(SPEAR_IMAGE_TARGET)"; \
+	elif [ -n "$(DOCKER_WASM_RUNTIME_TARGET)" ]; then \
+		TARGET_ARGS="--target $(DOCKER_WASM_RUNTIME_TARGET)"; \
 	fi; \
 	docker build $$TARGET_ARGS \
 		-f deploy/docker/spear/Dockerfile \
 		--build-arg "DEBIAN_SUITE=$(DEBIAN_SUITE)" \
 		--build-arg "USE_CARGO_MIRROR=$(USE_CARGO_MIRROR)" \
 		--build-arg "CARGO_MIRROR_REGISTRY=$(CARGO_MIRROR_REGISTRY)" \
+		--build-arg "WASM_BACKEND=$(WASM_BACKEND)" \
 		-t "$(IMAGE_REPO):$(IMAGE_TAG)" \
 		.
 	@echo -e "$(GREEN)✅ Unified SPEAR image built: $(IMAGE_REPO):$(IMAGE_TAG) / 统一SPEAR镜像构建完成$(NC)"
+
+image-spear-wasmedge:
+	@$(MAKE) image-spear WASM_BACKEND=wasmedge SPEAR_IMAGE_TARGET="$(or $(SPEAR_IMAGE_TARGET),runtime_with_node_and_llama)"
+
+image-spear-wasmi:
+	@$(MAKE) image-spear WASM_BACKEND=wasmi SPEAR_IMAGE_TARGET="$(or $(SPEAR_IMAGE_TARGET),runtime)"
+
+compose-up:
+	@echo -e "$(BLUE)🐳 Starting local Docker Compose stack... / 启动本地Docker Compose栈...$(NC)"
+	@echo -e "$(YELLOW)WASM backend: $(WASM_BACKEND) / WASM后端: $(WASM_BACKEND)$(NC)"
+	@echo -e "$(YELLOW)SPEARlet target: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET)) / SPEARlet目标: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))$(NC)"
+	@WASM_BACKEND="$(WASM_BACKEND)" SPEARLET_BUILD_TARGET="$(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))" $(DOCKER_COMPOSE) $(COMPOSE_LOCAL_FILES) up -d --build
+	@echo -e "$(GREEN)✅ Local Docker Compose stack started / 本地Docker Compose栈已启动$(NC)"
+
+compose-up-wasmedge:
+	@$(MAKE) compose-up WASM_BACKEND=wasmedge SPEARLET_BUILD_TARGET="$(SPEARLET_BUILD_TARGET)"
+
+compose-up-wasmi:
+	@$(MAKE) compose-up WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET="$(SPEARLET_BUILD_TARGET)"
+
+compose-up-https:
+	@echo -e "$(BLUE)🐳 Starting local HTTP+HTTPS Docker Compose stack... / 启动本地HTTP+HTTPS Docker Compose栈...$(NC)"
+	@echo -e "$(YELLOW)WASM backend: $(WASM_BACKEND) / WASM后端: $(WASM_BACKEND)$(NC)"
+	@echo -e "$(YELLOW)SPEARlet target: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET)) / SPEARlet目标: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))$(NC)"
+	@WASM_BACKEND="$(WASM_BACKEND)" SPEARLET_BUILD_TARGET="$(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))" $(DOCKER_COMPOSE) $(COMPOSE_HTTPS_FILES) up -d --build
+	@echo -e "$(GREEN)✅ Local HTTP+HTTPS Docker Compose stack started / 本地HTTP+HTTPS Docker Compose栈已启动$(NC)"
+
+compose-up-https-wasmedge:
+	@$(MAKE) compose-up-https WASM_BACKEND=wasmedge SPEARLET_BUILD_TARGET="$(SPEARLET_BUILD_TARGET)"
+
+compose-up-https-wasmi:
+	@$(MAKE) compose-up-https WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET="$(SPEARLET_BUILD_TARGET)"
+
+compose-down:
+	@echo -e "$(BLUE)🐳 Stopping local Docker Compose stack... / 停止本地Docker Compose栈...$(NC)"
+	@$(DOCKER_COMPOSE) $(COMPOSE_LOCAL_FILES) down
+	@echo -e "$(GREEN)✅ Local Docker Compose stack stopped / 本地Docker Compose栈已停止$(NC)"
+
+compose-down-v:
+	@echo -e "$(BLUE)🐳 Stopping local Docker Compose stack and removing volumes... / 停止本地Docker Compose栈并删除卷...$(NC)"
+	@$(DOCKER_COMPOSE) $(COMPOSE_LOCAL_FILES) down -v
+	@echo -e "$(GREEN)✅ Local Docker Compose stack stopped and volumes removed / 本地Docker Compose栈已停止并删除卷$(NC)"
+
+compose-ps:
+	@$(DOCKER_COMPOSE) $(COMPOSE_LOCAL_FILES) ps
+
+compose-logs:
+	@$(DOCKER_COMPOSE) $(COMPOSE_LOCAL_FILES) logs -f
 
 
 # Security audit / 安全审计
@@ -605,16 +729,17 @@ e2e-linux:
 		DOCKER_DEFAULT_PLATFORM=linux/amd64 E2E_BIN_DIR=$(TARGET_DIR)/x86_64-unknown-linux-musl/release DOCKER=1 $(CARGO) test --test testcontainers_e2e -- --ignored --nocapture || (echo -e "$(RED)❌ E2E tests failed / 端到端测试失败$(NC)"; exit 1); \
 	fi
 	@echo -e "$(GREEN)✅ E2E tests (Linux) completed / 端到端测试（Linux）完成$(NC)"
-SAMPLES_DIR := samples/wasm-c
-SAMPLES_BUILD := samples/build
+SAMPLES_DIR := examples/guests/c
+SAMPLES_BUILD := target/guest-examples
 SAMPLES_CFLAGS ?=
 C_SAMPLES ?= hello chat_completion chat_completion_tool_sum mic_rtasr mcp_fs user_stream_echo user_stream_voice_chat user_stream_live_caption
-SAMPLES_JS_DIR ?= samples/wasm-js
+SAMPLES_JS_DIR ?= examples/guests/js
 SAMPLES_JS_BUILD ?= $(SAMPLES_BUILD)/js
 JS_WASM_PREFIX ?= js-
 JS_SAMPLES ?= chat_completion chat_completion_tool_sum router_filter_keyword user_stream_echo user_stream_chat_completion user_stream_live_caption user_stream_voice_chat
 BUILD_JS_SAMPLES ?= 1
-SAMPLES_RUST_DIR ?= samples/wasm-rust
+SAMPLES_RUST_DIR ?= examples/guests/rust
 SAMPLES_RUST_BUILD ?= $(SAMPLES_BUILD)/rust
 RUST_SAMPLES ?= user_stream_chat_completion user_stream_live_caption user_stream_voice_chat
 BUILD_RUST_SAMPLES ?= 1
+GUEST_ARTIFACTS = $(addsuffix .wasm,$(C_SAMPLES) $(addprefix js/$(JS_WASM_PREFIX),$(JS_SAMPLES)) $(addprefix rust/,$(RUST_SAMPLES)))

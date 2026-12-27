@@ -1,0 +1,594 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh" role="img" aria-labelledby="title desc" width="1840" height="3248" viewBox="0 0 1840 3248">
+<title id="title">从客户端到 Task Execution：一次连接的完整时序</title><desc id="desc">两次握手、异步执行、双向帧和两种结束路径。</desc>
+<style>text{font-family:Arial,"PingFang SC",sans-serif;fill:#182f44}.cap{font-weight:bold;letter-spacing:1px}.step{font-size:15px}.wire{font: bold 14px Menlo,monospace;paint-order:stroke;stroke:white;stroke-width:5;stroke-linejoin:round}</style>
+<rect x="0" y="0" width="1840" height="3248" fill="#fff"/>
+<rect x="0" y="0" width="1840" height="132" fill="#142f44"/>
+<text x="36" y="32" font-size="15" class="cap" style="fill:#95e6d3">SPEAR   /   ENDPOINT GATEWAY     •     SEQUENCE 01</text>
+<text x="36" y="78" font-size="34" style="fill:white;font-weight:bold">从客户端到 Task Execution：一次连接的完整时序</text>
+<text x="36" y="112" font-size="17" style="fill:#dcebf2">S = session_id     T = trigger_id     E = execution_id     C = client_id     u = 上游逻辑流号，并非 FD</text>
+<text x="36" y="167" font-size="18" >读图：由上向下；圆点是发送方，箭头指向接收方，折返箭头表示本地操作。每段重复列头。</text>
+<text x="36" y="197" font-size="16" >01–03 建连    /    04 一次消息往返    /    05 或 06 正常退出    /    页尾为建连失败分支</text>
+<rect x="0" y="216" width="1840" height="42" fill="#244965"/>
+<text x="32" y="244" font-size="20" style="fill:white;font-weight:bold">01   /   找到 Task，建立外侧连接</text>
+<rect x="0" y="258" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="295" font-size="17" class="cap">步骤与状态变化</text>
+<text x="774" y="280" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="303" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="280" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="303" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="280" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="303" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="280" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="303" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="280" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="303" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="280" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="303" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="280" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="303" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="354" font-size="15" style="fill:#21767c;font-weight:bold">01</text>
+<text x="68" y="354" font-size="15" class="step">客户端发起升级，可声明子协议 ssf.v1。</text>
+<path d="M774 363H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="774" cy="363" r="3" fill="#244965"/><path d="M934 363l-8 -4v8z" fill="#244965"/>
+<text x="854.0" y="342" font-size="14" class="wire" text-anchor="middle">GET /e/{endpoint}/ws</text>
+<rect x="0" y="378" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="412" font-size="15" style="fill:#21767c;font-weight:bold">02</text>
+<text x="68" y="412" font-size="15" class="step">规范化 endpoint；通过 TaskService 查询可路由的 Task。</text>
+<path d="M934 421H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="421" r="3" fill="#244965"/><path d="M1094 421l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="400" font-size="14" class="wire" text-anchor="middle">resolve_endpoint</text>
+<path d="M774 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="470" font-size="15" style="fill:#21767c;font-weight:bold">03</text>
+<text x="68" y="470" font-size="15" class="step">首次准入：检查空闲实例及就绪节点。失败则返回 HTTP 错误，不建 S。</text>
+<path d="M1094 479H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1094" cy="479" r="3" fill="#244965"/><path d="M934 479l8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="458" font-size="14" class="wire" text-anchor="middle">task + admission</text>
+<rect x="0" y="494" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="528" font-size="15" style="fill:#21767c;font-weight:bold">04</text>
+<text x="68" y="528" font-size="15" class="step">外侧 WS 已通；此刻没有上游 WS，也还不能向 guest 转发。</text>
+<path d="M934 537H774" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="537" r="3" fill="#244965"/><path d="M774 537l8 -4v8z" fill="#244965"/>
+<text x="854.0" y="516" font-size="14" class="wire" text-anchor="middle">101 Switching Protocols</text>
+<path d="M774 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="586" font-size="15" style="fill:#21767c;font-weight:bold">05</text>
+<text x="68" y="576" font-size="15" class="step">OpenSession 创建会话记录 S，保存 task_id、endpoint</text>
+<text x="68" y="596" font-size="15" class="step"> 和打开状态。</text>
+<path d="M934 595H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="595" r="3" fill="#244965"/><path d="M1094 595l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="574" font-size="14" class="wire" text-anchor="middle">create_session</text>
+<rect x="0" y="610" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="644" font-size="15" style="fill:#21767c;font-weight:bold">06</text>
+<text x="68" y="634" font-size="15" class="step">拆分客户端 socket；启动 writer 消费 client_out_rx，</text>
+<text x="68" y="654" font-size="15" class="step">然后调用 connect。</text>
+<path d="M934 643h34v10h-34" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="643" r="3" fill="#244965"/><path d="M934 653l8 -4v8z" fill="#244965"/>
+<text x="934.0" y="632" font-size="14" class="wire" text-anchor="middle">split + spawn</text>
+<rect x="0" y="668" width="1840" height="42" fill="#244965"/>
+<text x="32" y="696" font-size="20" style="fill:white;font-weight:bold">02   /   提交一次异步调用，等待 execution 可见</text>
+<rect x="0" y="710" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="747" font-size="17" class="cap">步骤与状态变化</text>
+<text x="774" y="732" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="755" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="732" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="755" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="732" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="755" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="732" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="755" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="732" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="755" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="732" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="755" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="732" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="755" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="806" font-size="15" style="fill:#21767c;font-weight:bold">07</text>
+<text x="68" y="796" font-size="15" class="step">先分配 request_id 和 E，再创建 T：session_id=S，Pe</text>
+<text x="68" y="816" font-size="15" class="step">nding，E 字段仍空。</text>
+<path d="M934 815H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="815" r="3" fill="#244965"/><path d="M1094 815l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="794" font-size="14" class="wire" text-anchor="middle">create_trigger</text>
+<rect x="0" y="830" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="864" font-size="15" style="fill:#21767c;font-weight:bold">08</text>
+<text x="68" y="864" font-size="15" class="step">重新计算候选节点；第一次检查不为连接预留实例。</text>
+<path d="M934 873H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="873" r="3" fill="#244965"/><path d="M1094 873l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="852" font-size="14" class="wire" text-anchor="middle">admission again</text>
+<path d="M774 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="922" font-size="15" style="fill:#21767c;font-weight:bold">09</text>
+<text x="68" y="922" font-size="15" class="step">向候选节点提交默认入口，模式 Async，输入为空；失败可试下一候选。</text>
+<path d="M934 931H1414" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="931" r="3" fill="#244965"/><path d="M1414 931l-8 -4v8z" fill="#244965"/>
+<text x="1174.0" y="910" font-size="14" class="wire" text-anchor="middle">Invoke(task, S, T, E) · gRPC</text>
+<rect x="0" y="946" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="980" font-size="15" style="fill:#21767c;font-weight:bold">10</text>
+<text x="68" y="970" font-size="15" class="step">Invocation 登记 pending 并投递 ExecutionWorkI</text>
+<text x="68" y="990" font-size="15" class="step">tem，等待 worker 首次应答。</text>
+<path d="M1414 979h34v10h-34" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="979" r="3" fill="#244965"/><path d="M1414 989l8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="968" font-size="14" class="wire" text-anchor="middle">admit → enqueue</text>
+<path d="M774 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1038" font-size="15" style="fill:#21767c;font-weight:bold">11</text>
+<text x="68" y="1028" font-size="15" class="step">worker 为 Task 选择实例，调用 runtime；guest 执行与后</text>
+<text x="68" y="1048" font-size="15" class="step">续建连可以重叠。</text>
+<path d="M1414 1047H1734" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="1047" r="3" fill="#244965"/><path d="M1734 1047l-8 -4v8z" fill="#244965"/>
+<text x="1574.0" y="1026" font-size="14" class="wire" text-anchor="middle">runtime.execute</text>
+<rect x="0" y="1062" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1096" font-size="15" style="fill:#21767c;font-weight:bold">12</text>
+<text x="68" y="1096" font-size="15" class="step">返回异步调用响应，不是 guest 的最终输出，也不是上游 WS 就绪。</text>
+<path d="M1414 1105H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="1105" r="3" fill="#244965"/><path d="M934 1105l8 -4v8z" fill="#244965"/>
+<text x="1174.0" y="1084" font-size="14" class="wire" text-anchor="middle">Invoke response</text>
+<path d="M774 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1154" font-size="15" style="fill:#21767c;font-weight:bold">13</text>
+<text x="68" y="1144" font-size="15" class="step">未找到时每 200 ms 再查，整个等待最多 10 s；失败将 T 记为 Fai</text>
+<text x="68" y="1164" font-size="15" class="step">led。</text>
+<path d="M934 1163H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="1163" r="3" fill="#244965"/><path d="M1094 1163l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="1142" font-size="14" class="wire" text-anchor="middle">get_execution(E)</text>
+<rect x="0" y="1178" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1212" font-size="15" style="fill:#21767c;font-weight:bold">14</text>
+<text x="68" y="1212" font-size="15" class="step">索引可见后回填 E，T 变为 Submitted；提交函数返回 {T,E}。</text>
+<path d="M934 1221H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="1221" r="3" fill="#244965"/><path d="M1094 1221l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="1200" font-size="14" class="wire" text-anchor="middle">mark_submitted</text>
+<rect x="0" y="1236" width="1840" height="42" fill="#244965"/>
+<text x="32" y="1264" font-size="20" style="fill:white;font-weight:bold">03   /   为 E 独占绑定上游，再开始转发</text>
+<rect x="0" y="1278" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="1315" font-size="17" class="cap">步骤与状态变化</text>
+<text x="774" y="1300" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="1323" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="1300" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="1323" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="1300" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="1323" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="1300" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="1323" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="1300" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="1323" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="1300" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="1323" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="1300" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="1323" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1374" font-size="15" style="fill:#21767c;font-weight:bold">15</text>
+<text x="68" y="1374" font-size="15" class="step">要求 registry.hubs[E] 为空；冲突不覆盖旧 hub，也不回滚 T。</text>
+<path d="M934 1383H1254" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="1383" r="3" fill="#244965"/><path d="M1254 1383l-8 -4v8z" fill="#244965"/>
+<text x="1094.0" y="1362" font-size="14" class="wire" text-anchor="middle">reserve(E)</text>
+<rect x="0" y="1398" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1432" font-size="15" style="fill:#21767c;font-weight:bold">16</text>
+<text x="68" y="1422" font-size="15" class="step">创建 hub 和 C，保存 clients[C]=client_out_tx，在</text>
+<text x="68" y="1442" font-size="15" class="step">注册表登记同一 Arc。</text>
+<path d="M1254 1431h34v10h-34" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1431" r="3" fill="#244965"/><path d="M1254 1441l8 -4v8z" fill="#244965"/>
+<text x="1254.0" y="1420" font-size="14" class="wire" text-anchor="middle">hub + C</text>
+<path d="M774 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1490" font-size="15" style="fill:#21767c;font-weight:bold">17</text>
+<text x="68" y="1480" font-size="15" class="step">构造 binding：registry、hub、C、空的活动流集合。它不持有 S</text>
+<text x="68" y="1500" font-size="15" class="step">/T 记录。</text>
+<path d="M1254 1499H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1499" r="3" fill="#244965"/><path d="M934 1499l8 -4v8z" fill="#244965"/>
+<text x="1094.0" y="1478" font-size="14" class="wire" text-anchor="middle">SessionBinding</text>
+<rect x="0" y="1514" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1548" font-size="15" style="fill:#21767c;font-weight:bold">18</text>
+<text x="68" y="1548" font-size="15" class="step">解析 E 对应节点的 WS 地址；解析与内部握手共用 2 s 预算。</text>
+<path d="M1254 1557H1574" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1557" r="3" fill="#244965"/><path d="M1574 1557l-8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="1536" font-size="14" class="wire" text-anchor="middle">GET /api/v1/executions/{E}/streams/ws</text>
+<path d="M774 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1606" font-size="15" style="fill:#21767c;font-weight:bold">19</text>
+<text x="68" y="1596" font-size="15" class="step">节点接受内部 WS 并启动 socket 循环；不要求 guest 的 hub </text>
+<text x="68" y="1616" font-size="15" class="step">已经存在。</text>
+<path d="M1574 1615H1254" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1574" cy="1615" r="3" fill="#244965"/><path d="M1254 1615l8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="1594" font-size="14" class="wire" text-anchor="middle">101 · upstream</text>
+<rect x="0" y="1630" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1664" font-size="15" style="fill:#21767c;font-weight:bold">20</text>
+<text x="68" y="1654" font-size="15" class="step">SMS 拆分上游 WS、启动读写任务、保存 write_tx；connect 返</text>
+<text x="68" y="1674" font-size="15" class="step">回后才读客户端。</text>
+<path d="M1254 1673H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1673" r="3" fill="#244965"/><path d="M934 1673l8 -4v8z" fill="#244965"/>
+<text x="1094.0" y="1652" font-size="14" class="wire" text-anchor="middle">Ok(binding)</text>
+<rect x="0" y="1688" width="1840" height="42" fill="#125d64"/>
+<text x="32" y="1716" font-size="20" style="fill:white;font-weight:bold">04   /   跟随一帧：浏览器流 7 → guest FD → 浏览器流 7</text>
+<rect x="0" y="1730" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="1767" font-size="17" class="cap">步骤与状态变化</text>
+<text x="774" y="1752" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="1775" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="1752" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="1775" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="1752" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="1775" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="1752" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="1775" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="1752" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="1775" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="1752" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="1775" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="1752" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="1775" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1826" font-size="15" style="fill:#21767c;font-weight:bold">21</text>
+<text x="68" y="1826" font-size="15" class="step">示例 guest 打开控制 FD，创建或复用 E 的节点 hub。可早于内部握手。</text>
+<path d="M1734 1835H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1734" cy="1835" r="3" fill="#125d64"/><path d="M1574 1835l8 -4v8z" fill="#125d64"/>
+<text x="1654.0" y="1814" font-size="14" class="wire" text-anchor="middle">ctl_open()</text>
+<rect x="0" y="1850" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1884" font-size="15" style="fill:#21767c;font-weight:bold">22</text>
+<text x="68" y="1884" font-size="15" class="step">客户端发二进制 SSF 帧；网关验证大小、帧头和活跃流限额。</text>
+<path d="M774 1893H934" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="774" cy="1893" r="3" fill="#125d64"/><path d="M934 1893l-8 -4v8z" fill="#125d64"/>
+<text x="854.0" y="1872" font-size="14" class="wire" text-anchor="middle">SSF(7, data)</text>
+<path d="M774 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1942" font-size="15" style="fill:#21767c;font-weight:bold">23</text>
+<text x="68" y="1932" font-size="15" class="step">binding 登记流 7；router 建立 (C,7) ↔ u 映射，改写帧</text>
+<text x="68" y="1952" font-size="15" class="step">头并送 write_tx。</text>
+<path d="M934 1951H1254" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="1951" r="3" fill="#125d64"/><path d="M1254 1951l-8 -4v8z" fill="#125d64"/>
+<text x="1094.0" y="1930" font-size="14" class="wire" text-anchor="middle">forward(C, 7)</text>
+<rect x="0" y="1966" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2000" font-size="15" style="fill:#21767c;font-weight:bold">24</text>
+<text x="68" y="1990" font-size="15" class="step">上游 writer 发整帧。若 E 的节点 hub 尚未出现，首帧每 10 ms</text>
+<text x="68" y="2010" font-size="15" class="step"> 重试，最多 500 ms。</text>
+<path d="M1254 2009H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1254" cy="2009" r="3" fill="#125d64"/><path d="M1574 2009l-8 -4v8z" fill="#125d64"/>
+<text x="1414.0" y="1988" font-size="14" class="wire" text-anchor="middle">SSF(u, data)</text>
+<path d="M774 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2058" font-size="15" style="fill:#21767c;font-weight:bold">25</text>
+<text x="68" y="2048" font-size="15" class="step">标记流已连接，通知控制 FD；整帧排入 channel.inbound，唤醒可读</text>
+<text x="68" y="2068" font-size="15" class="step"> FD。</text>
+<path d="M1574 2057h34v10h-34" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1574" cy="2057" r="3" fill="#125d64"/><path d="M1574 2067l8 -4v8z" fill="#125d64"/>
+<text x="1574.0" y="2046" font-size="14" class="wire" text-anchor="middle">hub[E] → channel[u]</text>
+<rect x="0" y="2082" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2116" font-size="15" style="fill:#21767c;font-weight:bold">26</text>
+<text x="68" y="2106" font-size="15" class="step">guest 读到 8 字节事件 (u, kind)，按 u 打开数据 FD；FD</text>
+<text x="68" y="2126" font-size="15" class="step"> 与 channel 共享队列。</text>
+<path d="M1734 2125H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1734" cy="2125" r="3" fill="#125d64"/><path d="M1574 2125l8 -4v8z" fill="#125d64"/>
+<text x="1654.0" y="2104" font-size="14" class="wire" text-anchor="middle">ctl_read → open(u)</text>
+<path d="M774 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2174" font-size="15" style="fill:#21767c;font-weight:bold">27</text>
+<text x="68" y="2164" font-size="15" class="step">read 取走一帧，guest 处理后 write 回复到 outbound，并</text>
+<text x="68" y="2184" font-size="15" class="step">通知节点 writer 路径。</text>
+<path d="M1734 2183H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1734" cy="2183" r="3" fill="#125d64"/><path d="M1574 2183l8 -4v8z" fill="#125d64"/>
+<text x="1654.0" y="2162" font-size="14" class="wire" text-anchor="middle">read(fd) / write(fd)</text>
+<rect x="0" y="2198" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2232" font-size="15" style="fill:#21767c;font-weight:bold">28</text>
+<text x="68" y="2222" font-size="15" class="step">节点取出 outbound 帧，经 out_tx 和 WS writer 回到 </text>
+<text x="68" y="2242" font-size="15" class="step">SMS 上游 reader。</text>
+<path d="M1574 2241H1254" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1574" cy="2241" r="3" fill="#125d64"/><path d="M1254 2241l8 -4v8z" fill="#125d64"/>
+<text x="1414.0" y="2220" font-size="14" class="wire" text-anchor="middle">SSF(u, reply)</text>
+<path d="M774 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2290" font-size="15" style="fill:#21767c;font-weight:bold">29</text>
+<text x="68" y="2280" font-size="15" class="step">SMS 反查 u，还原流号 7；clients[C] 将整帧送回 client_</text>
+<text x="68" y="2300" font-size="15" class="step">out_rx。</text>
+<path d="M1254 2299H934" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1254" cy="2299" r="3" fill="#125d64"/><path d="M934 2299l8 -4v8z" fill="#125d64"/>
+<text x="1094.0" y="2278" font-size="14" class="wire" text-anchor="middle">u → (C,7)</text>
+<rect x="0" y="2314" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2348" font-size="15" style="fill:#21767c;font-weight:bold">30</text>
+<text x="68" y="2348" font-size="15" class="step">客户端 writer 发回流 7。其他流可复用相同 S、E 和两段 WS。</text>
+<path d="M934 2357H774" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="2357" r="3" fill="#125d64"/><path d="M774 2357l8 -4v8z" fill="#125d64"/>
+<text x="854.0" y="2336" font-size="14" class="wire" text-anchor="middle">SSF(7, reply)</text>
+<rect x="0" y="2372" width="1840" height="42" fill="#125d64"/>
+<text x="32" y="2400" font-size="20" style="fill:white;font-weight:bold">05   /   结束 A：客户端先关闭 WebSocket</text>
+<rect x="0" y="2414" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="2451" font-size="17" class="cap">步骤与状态变化</text>
+<text x="774" y="2436" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="2459" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="2436" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="2459" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="2436" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="2459" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="2436" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="2459" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="2436" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="2459" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="2436" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="2459" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="2436" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="2459" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2510" font-size="15" style="fill:#21767c;font-weight:bold">31</text>
+<text x="68" y="2510" font-size="15" class="step">客户端关闭或读循环结束。仅发送 SSF 流关闭帧不会退出整条连接。</text>
+<path d="M774 2519H934" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="774" cy="2519" r="3" fill="#125d64"/><path d="M934 2519l-8 -4v8z" fill="#125d64"/>
+<text x="854.0" y="2498" font-size="14" class="wire" text-anchor="middle">WS Close / EOF</text>
+<rect x="0" y="2534" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2568" font-size="15" style="fill:#21767c;font-weight:bold">32</text>
+<text x="68" y="2558" font-size="15" class="step">移除 clients[C]、取消 hub I/O、删除 registry.hub</text>
+<text x="68" y="2578" font-size="15" class="step">s[E]；不发送取消 execution 的 RPC。</text>
+<path d="M934 2577H1254" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="2577" r="3" fill="#125d64"/><path d="M1254 2577l-8 -4v8z" fill="#125d64"/>
+<text x="1094.0" y="2556" font-size="14" class="wire" text-anchor="middle">drop(binding)</text>
+<path d="M774 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2626" font-size="15" style="fill:#21767c;font-weight:bold">33</text>
+<text x="68" y="2616" font-size="15" class="step">关闭会话记录 S；释放 client_out_tx 并等待客户端 writer。</text>
+<text x="68" y="2636" font-size="15" class="step">T 保留提交结果。</text>
+<path d="M934 2635H1094" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="2635" r="3" fill="#125d64"/><path d="M1094 2635l-8 -4v8z" fill="#125d64"/>
+<text x="1014.0" y="2614" font-size="14" class="wire" text-anchor="middle">drop(OpenSession)</text>
+<rect x="0" y="2650" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2684" font-size="15" style="fill:#21767c;font-weight:bold">34</text>
+<text x="68" y="2674" font-size="15" class="step">节点独立观察到断开，等待 writer，关闭 E 的通道、通知控制 FD，并移除</text>
+<text x="68" y="2694" font-size="15" class="step"> hub 索引。</text>
+<path d="M1574 2683h34v10h-34" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1574" cy="2683" r="3" fill="#125d64"/><path d="M1574 2693l8 -4v8z" fill="#125d64"/>
+<text x="1574.0" y="2672" font-size="14" class="wire" text-anchor="middle">upstream EOF</text>
+<rect x="0" y="2708" width="1840" height="42" fill="#244965"/>
+<text x="32" y="2736" font-size="20" style="fill:white;font-weight:bold">06   /   结束 B：异步 execution 先完成（替代 A，不是下一步）</text>
+<rect x="0" y="2750" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="2787" font-size="17" class="cap">步骤与状态变化</text>
+<text x="774" y="2772" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="2795" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="2772" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="2795" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="2772" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="2795" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="2772" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="2795" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="2772" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="2795" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="2772" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="2795" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="2772" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="2795" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2846" font-size="15" style="fill:#21767c;font-weight:bold">35</text>
+<text x="68" y="2836" font-size="15" class="step">runtime 报告完成；completion worker 结算 E 的终态并</text>
+<text x="68" y="2856" font-size="15" class="step">释放运行资源。</text>
+<path d="M1734 2855H1414" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1734" cy="2855" r="3" fill="#244965"/><path d="M1414 2855l8 -4v8z" fill="#244965"/>
+<text x="1574.0" y="2834" font-size="14" class="wire" text-anchor="middle">completion event</text>
+<rect x="0" y="2870" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2904" font-size="15" style="fill:#21767c;font-weight:bold">36</text>
+<text x="68" y="2904" font-size="15" class="step">清理已登记的 hub、通知等待者；解除实例与 E 的绑定，发布执行终态。</text>
+<path d="M1414 2913H1574" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="2913" r="3" fill="#244965"/><path d="M1574 2913l-8 -4v8z" fill="#244965"/>
+<text x="1494.0" y="2892" font-size="14" class="wire" text-anchor="middle">close channels(E)</text>
+<path d="M774 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2962" font-size="15" style="fill:#21767c;font-weight:bold">37</text>
+<text x="68" y="2962" font-size="15" class="step">节点 WS 循环若曾观察到 hub，发现其消失就向 SMS 发送 Close。</text>
+<path d="M1574 2971H1254" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1574" cy="2971" r="3" fill="#244965"/><path d="M1254 2971l8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="2950" font-size="14" class="wire" text-anchor="middle">WS Close</text>
+<rect x="0" y="2986" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="3020" font-size="15" style="fill:#21767c;font-weight:bold">38</text>
+<text x="68" y="3010" font-size="15" class="step">SMS reader 标记 hub 不健康、通知客户端 writer 发送 Cl</text>
+<text x="68" y="3030" font-size="15" class="step">ose 并取消 hub。</text>
+<path d="M1254 3029H774" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="3029" r="3" fill="#244965"/><path d="M774 3029l8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="3008" font-size="14" class="wire" text-anchor="middle">Close via clients[C]</text>
+<path d="M774 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="3078" font-size="15" style="fill:#21767c;font-weight:bold">39</text>
+<text x="68" y="3078" font-size="15" class="step">外侧读循环退出后释放 binding 并关闭 S。两进程的清理不是一个原子操作。</text>
+<path d="M934 3087H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="3087" r="3" fill="#244965"/><path d="M1094 3087l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="3066" font-size="14" class="wire" text-anchor="middle">close_session(S)</text>
+<rect x="0" y="3102" width="1840" height="146" fill="#fdf4e6"/>
+<text x="32" y="3134" font-size="20" style="font-weight:bold">建连失败时，哪些东西已经存在？</text>
+<text x="32" y="3166" font-size="16" >升级前：HTTP 拒绝，无 S/T。升级后：提交失败则已创建的 T 记 Failed，不 reserve。若 reserve 后握手失败，临时 binding 析构，T 仍可为 Submitted。</text>
+<text x="32" y="3196" font-size="16" >connect 失败：SMS 尝试向客户端发送 1013，将 S 记为 Closed / UpstreamUnavailable，释放 sender 并等待 writer；不等于 E 已结束。</text>
+<text x="32" y="3226" font-size="14" >¹ 为便于阅读，同列合并 TaskService、准入查询、SessionTriggerStore 与 Execution Index；它们不是同一个存储。</text>
+</svg>

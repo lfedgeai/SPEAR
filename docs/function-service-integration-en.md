@@ -19,10 +19,7 @@ pub struct FunctionServiceImpl {
 
 ```rust
 pub struct FunctionServiceImpl {
-    start_time: SystemTime,
-    execution_manager: TaskExecutionManager,
-    instance_pool: InstancePool,
-    stats: Arc<RwLock<FunctionServiceStats>>,
+    execution_manager: Arc<TaskExecutionManager>,
 }
 ```
 
@@ -32,7 +29,10 @@ pub struct FunctionServiceImpl {
 - Example:
 
 ```rust
-let service = FunctionServiceImpl::new(Arc::new(SpearletConfig::default())).await?;
+let service = FunctionServiceImpl::new(Arc::new(SpearletConfig::default()), None).await?;
+let workers = ExecutionWorkers::start(service.get_execution_manager())?;
+// Serve requests with clones of the service, then stop accepting work.
+workers.shutdown().await?;
 ```
 
 ## Core Component Integration / 核心组件集成
@@ -49,23 +49,12 @@ TaskExecutionManager manages the lifecycle of tasks:
 // Create execution manager / 创建执行管理器
 let runtime_manager = Arc::new(RuntimeManager::new());
 let manager_config = TaskExecutionManagerConfig::default();
-let execution_manager = TaskExecutionManager::new(manager_config, runtime_manager).await?;
+let execution_manager = TaskExecutionManager::new(manager_config, runtime_manager, config, sms_channel).await?;
 ```
 
-### 2. InstancePool Integration
+### 2. Execution Workers
 
-InstancePool manages runtime instances:
-
-- **Instance Scheduling / 实例调度**: Use InstanceScheduler for load balancing
-- **Resource Management / 资源管理**: Manage instance lifecycle
-- **Performance Optimization / 性能优化**: Instance reuse and warm-up
-
-```rust
-// Create instance pool / 创建实例池
-let pool_config = InstancePoolConfig::default();
-let scheduler = Arc::new(InstanceScheduler::new(SchedulingPolicy::RoundRobin));
-let instance_pool = InstancePool::new(pool_config, scheduler).await?;
-```
+Constructing the function service does not start manager workers. The process retains one [ExecutionWorkers](../src/spearlet/execution/manager/workers.rs) owner; the manager's scheduler selects registered instances. Statistics come from the same manager, not from a separately constructed instance pool. Before startup and after admission closes, valid submissions fail without creating pending records.
 
 ### 3. Enhanced Statistics
 
@@ -135,7 +124,7 @@ async fn invoke_function(
         metadata: req.metadata,
     };
 
-    let execution_response = self.execution_manager.submit_invocation(invoke).await?;
+    let execution_response = self.execution_manager.invocation().submit(invoke).await?;
     
     // 3. Convert response
     let response = self.execution_response_to_proto(execution_response)?;
@@ -161,7 +150,7 @@ pub enum ExecutionError {
 ## Performance Optimizations / 性能优化
 
 ### 1. Instance Reuse
-- Instance pool maintains hot instances to reduce cold start time
+- The scheduler reuses registered instances
 - Smart scheduling algorithms optimize resource utilization
 
 ### 2. Asynchronous Execution
@@ -221,7 +210,6 @@ async fn get_health(&self) -> Result<Response<GetHealthResponse>, Status> {
 
 ### 2. Configuration Updates
 - Add TaskExecutionManagerConfig
-- Add InstancePoolConfig
 - Update RuntimeConfig to include `spearlet_config: Option<SpearletConfig>` for full config propagation
 
 ### 4. WASM Artifact Download Path / WASM 制品下载路径

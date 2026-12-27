@@ -1,0 +1,111 @@
+syntax = "proto3";
+package sms;
+
+// Trusted transport identity, never guest/model arguments / 可信传输身份，不接受 guest/模型参数。
+message FsIdentity {
+  oneof principal {
+    string project_id = 1;
+    string task_id = 2;
+  }
+  string owner = 3;
+}
+
+enum FsEntryKind {
+  FS_ENTRY_KIND_UNSPECIFIED = 0;
+  FS_ENTRY_KIND_DIRECTORY = 1;
+  FS_ENTRY_KIND_FILE = 2;
+}
+enum FsOpenMode {
+  FS_OPEN_MODE_UNSPECIFIED = 0;
+  FS_OPEN_MODE_READ = 1;
+  FS_OPEN_MODE_CREATE = 2;
+  FS_OPEN_MODE_REPLACE = 3;
+  FS_OPEN_MODE_APPEND = 4;
+}
+
+// Storage keys never cross the service boundary / 内容存储键不得跨出服务边界。
+message FsEntry {
+  string id = 1;
+  string path = 2;
+  FsEntryKind kind = 3;
+  uint64 size = 4;
+  uint64 revision = 5;
+  uint64 content_revision = 6;
+  string content_type = 7;
+}
+message FsPathRequest {
+  FsIdentity identity = 1;
+  string path = 2;
+}
+message FsListRequest {
+  FsIdentity identity = 1;
+  string path = 2;
+  string after_name = 3;
+  uint32 limit = 4;
+}
+message FsListResponse {
+  repeated FsEntry entries = 1;
+  string next_name = 2;
+}
+message FsMoveRequest {
+  FsIdentity identity = 1;
+  string path = 2;
+  string destination = 3;
+}
+message FsSettingsRequest {
+  FsIdentity identity = 1;
+  // Omitted means read; only administrators may update / 不传表示读取；仅管理员可修改。
+  optional bool agent_writable = 2;
+}
+message FsSettings {
+  bool agent_writable = 1;
+  uint64 max_write_buffer_bytes = 2;
+  uint32 max_transfer_bytes = 3;
+  uint64 close_timeout_secs = 4;
+}
+message FsOpenRequest {
+  FsIdentity identity = 1;
+  string path = 2;
+  FsOpenMode mode = 3;
+  optional uint64 expected_revision = 4;
+}
+message FsOpenResponse {
+  string handle_id = 1;
+  uint64 offset = 2;
+  FsEntry entry = 3;
+  uint64 close_timeout_secs = 4;
+}
+message FsHandleRequest {
+  FsIdentity identity = 1;
+  string handle_id = 2;
+}
+message FsReadRequest {
+  FsHandleRequest handle = 1;
+  uint64 offset = 2;
+  uint32 length = 3;
+}
+message FsReadResponse { bytes data = 1; }
+message FsWriteRequest {
+  FsHandleRequest handle = 1;
+  // Sequential offset also identifies a retried transfer / 顺序偏移同时标识重试传输。
+  uint64 offset = 2;
+  bytes data = 3;
+}
+message FsWriteResponse { uint64 next_offset = 1; }
+message FsOperationResult { bool success = 1; }
+
+// All clients share the SMS coordinator; there is no flush RPC / 全部客户端共用 SMS 协调器，不提供 flush RPC。
+service ProjectFileSystemService {
+  rpc Settings(FsSettingsRequest) returns (FsSettings);
+  rpc List(FsListRequest) returns (FsListResponse);
+  rpc Stat(FsPathRequest) returns (FsEntry);
+  rpc Mkdir(FsPathRequest) returns (FsEntry);
+  rpc Move(FsMoveRequest) returns (FsEntry);
+  rpc Remove(FsPathRequest) returns (FsOperationResult);
+  rpc Open(FsOpenRequest) returns (FsOpenResponse);
+  rpc Read(FsReadRequest) returns (FsReadResponse);
+  rpc Write(FsWriteRequest) returns (FsWriteResponse);
+  rpc Close(FsHandleRequest) returns (FsEntry);
+  rpc Abort(FsHandleRequest) returns (FsOperationResult);
+  rpc AbortOwner(FsIdentity) returns (FsOperationResult);
+}

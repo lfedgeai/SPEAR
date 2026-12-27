@@ -1,9 +1,12 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 /**
  * Template picker dialog for backend creation.
  * backend 创建流程的模板选择对话框。
  */
 
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import {
   listAiBackendTemplatesByScenario,
@@ -22,9 +25,9 @@ const TEMPLATE_CATEGORY_META: Array<{
     description: 'Text and multimodal chat backends for standard request-response generation.',
   },
   {
-    scenario: 'asr',
-    title: 'ASR',
-    description: 'Speech-to-text backends for non-realtime or file-based transcription flows.',
+    scenario: 'file_asr',
+    title: 'File ASR',
+    description: 'File transcription over HTTP, including asynchronous jobs, separate from realtime sessions.',
   },
   {
     scenario: 'realtime_asr',
@@ -43,13 +46,14 @@ export default function BackendTemplatePickerDialog(props: {
   onOpenChange: (open: boolean) => void
   onSelectTemplate: (templateId: AiBackendTemplateId) => void
 }) {
+  const { t: tr } = useTranslation('ai-backends')
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       {props.open ? (
         <DialogContent>
           <DialogHeader
-            title="Add Backend"
-            description="Choose a backend template first, then fill in only the settings needed for that path."
+            title={tr('add_backend')}
+            description={tr('choose_a_backend_template_first_then_fill_in_only_the_settings_needed_for_t')}
           />
 
           <div className="space-y-4">
@@ -58,9 +62,9 @@ export default function BackendTemplatePickerDialog(props: {
               return (
                 <section key={section.scenario} className="space-y-2">
                   <div>
-                    <div className="text-sm font-semibold">{section.title}</div>
+                    <div className="text-sm font-semibold">{tr(`category.${section.scenario}.title`)}</div>
                     <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                      {section.description}
+                      {tr(`category.${section.scenario}.description`)}
                     </div>
                   </div>
 
@@ -75,27 +79,23 @@ export default function BackendTemplatePickerDialog(props: {
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div>
-                              <div className="text-sm font-semibold">{template.title}</div>
+                              <div className="text-sm font-semibold">{tr(`templates.${template.id}.title`)}</div>
                               <div className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
-                                {template.summary}
+                                {tr(`templates.${template.id}.summary`)}
                               </div>
                             </div>
-                            <span className="rounded-full border border-[hsl(var(--border))] px-2 py-0.5 text-[11px] uppercase tracking-wide text-[hsl(var(--muted-foreground))]">
-                              {template.input_mode === 'guided' ? template.hosting : 'custom'}
+                            <span className="rounded-full border border-[hsl(var(--border))] px-2 py-0.5 text-[0.6875rem] uppercase tracking-wide text-[hsl(var(--muted-foreground))]">
+                              {template.input_mode === 'guided' ? template.hosting : tr('custom')}
                             </span>
                           </div>
 
-                          <div className="mt-3 text-xs text-[hsl(var(--muted-foreground))]">
-                            Setup: {template.setup_hint}
+                          <div className="mt-3 text-xs text-[hsl(var(--muted-foreground))]">{tr('setup')} {tr(`templates.${template.id}.setup_hint`)}
                           </div>
                         </button>
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-[var(--radius)] border border-dashed border-[hsl(var(--border))] px-3 py-2 text-xs text-[hsl(var(--muted-foreground))]">
-                      No guided templates yet for this category. Use `Custom Backend` if you need this
-                      path today.
-                    </div>
+                    <div className="rounded-[var(--radius)] border border-dashed border-[hsl(var(--border))] px-3 py-2 text-xs text-[hsl(var(--muted-foreground))]">{tr('no_implemented_profiles_are_available_for_this_category')} </div>
                   )}
                 </section>
               )
@@ -103,9 +103,7 @@ export default function BackendTemplatePickerDialog(props: {
           </div>
 
           <div className="mt-4 flex justify-end border-t border-[hsl(var(--border))] pt-3">
-            <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
-              Cancel
-            </Button>
+            <Button variant="secondary" onClick={() => props.onOpenChange(false)}>{tr('cancel')} </Button>
           </div>
         </DialogContent>
       ) : null}

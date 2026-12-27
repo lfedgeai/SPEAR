@@ -1,5 +1,7 @@
 # SPEAR Formal Installation Phase 5
 
+> Historical phase document. This phase has been completed. The document is retained for rollout context, boundaries, and acceptance evidence only, not as the current implementation or release-operations entry point.
+
 This document describes Phase 5 of the SPEAR release workflow: on top of GitHub Releases, GHCR images, and Helm OCI charts, close the formal installation experience into a default path that can be used directly.
 
 ## Goal

@@ -3,19 +3,23 @@
 
 use clap::Parser;
 use spear_next::config::init_tracing;
-use spear_next::sms::blob_store::build_blob_store;
+use spear_next::network::bound_listeners::BoundListeners;
+use spear_next::network::listeners::ProcessListeners;
 use spear_next::sms::config::{CliArgs, SmsConfig};
 use spear_next::sms::execution_logs::init_execution_logs_dir;
+use spear_next::sms::gateway::ExecutionStreamRegistry;
 use spear_next::sms::grpc_server::GrpcServer;
 use spear_next::sms::http_gateway::HttpGateway;
-use spear_next::sms::service::SmsServiceImpl;
-use spear_next::sms::services::{NodeService, ResourceService, TaskService};
+use spear_next::sms::maintenance::SmsMaintenance;
+use spear_next::sms::service::{SmsProcessSharedState, SmsServiceImpl};
+use spear_next::sms::services::{NodeService, ResourceService};
+use spear_next::sms::session_trigger_store::SessionTriggerStore;
 use spear_next::sms::web_admin::WebAdminServer;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> anyhow::Result<()> {
     // Parse command line arguments / 解析命令行参数
     let args = CliArgs::parse();
 
@@ -30,7 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     init_execution_logs_dir(&config.execution_logs_dir);
 
     // Initialize logging with configuration / 使用配置初始化日志
-    init_tracing(&config.logging.to_logging_config()).unwrap();
+    init_tracing(&config.logging.to_logging_config())?;
 
     tracing::info!("Starting SMS server with args: {}", log_args);
 
@@ -44,140 +48,94 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize services / 初始化服务
     let node_service = NodeService::new();
     let resource_service = ResourceService::new();
-    let _task_service = TaskService::new();
-
+    let process_shared_state = SmsProcessSharedState::new();
     // Create SMS service collection / 创建SMS服务集合
-    let sms_service = SmsServiceImpl::new(
+    let sms_service = SmsServiceImpl::new_with_process_shared_state(
         Arc::new(RwLock::new(node_service)),
         Arc::new(resource_service),
         config.clone(),
+        process_shared_state,
     )
-    .await;
+    .await?;
 
     if !config.mcp.dir.is_empty() {
         let loaded = sms_service.bootstrap_mcp_from_dir(&config.mcp.dir).await?;
         tracing::info!(loaded, dir = %config.mcp.dir, "MCP servers loaded from directory");
     }
-    let sms_service_for_cleanup = sms_service.clone();
+    let sockets = BoundListeners::bind(
+        config.grpc.addr,
+        config.http.addr,
+        config.enable_web_admin.then_some(config.web_admin.addr),
+    )
+    .await?;
+    let grpc_addr = sockets.grpc.local_addr()?;
+    let http_addr = sockets.http.local_addr()?;
+    let shutdown = spear_next::network::shutdown_signal::shutdown_signal()?;
+    let mut maintenance = SmsMaintenance::start(&sms_service);
+    // All transports share one object store and consumer repository.
+    // 所有传输入口共享同一对象存储及消费者仓储。
+    let shared_blob_store = sms_service.blob_store();
+    let shared_object_consumer_repository = sms_service.object_consumer_repository();
+    let shared_session_trigger_store =
+        SessionTriggerStore::with_limits(config.gateway_read_model.session_trigger_store);
+    let shared_execution_stream_registry = ExecutionStreamRegistry::new();
 
     // Initialize gRPC server / 初始化gRPC服务器
-    let grpc_server = GrpcServer::new(config.grpc.addr, sms_service);
-    let (shutdown_tx_grpc, shutdown_rx_grpc) = tokio::sync::oneshot::channel::<()>();
-    let grpc_handle = tokio::spawn({
-        async move {
-            if let Err(e) = grpc_server
-                .start_with_shutdown(async move {
-                    let _ = shutdown_rx_grpc.await;
-                })
-                .await
-            {
-                tracing::error!("gRPC server error: {}", e);
-            }
-        }
-    });
+    let grpc_server = GrpcServer::new(grpc_addr, sms_service);
+    let mut listeners = ProcessListeners::with_grpc(|stop| grpc_server.serve(sockets.grpc, stop));
 
     // Initialize HTTP gateway / 初始化HTTP网关
-    let http_gateway = HttpGateway::new(config.clone());
-    let (shutdown_tx_http, shutdown_rx_http) = tokio::sync::oneshot::channel::<()>();
-    let http_handle = tokio::spawn(async move {
-        if let Err(e) = http_gateway
-            .start_with_shutdown(async move {
-                let _ = shutdown_rx_http.await;
-            })
-            .await
-        {
-            tracing::error!("HTTP gateway error: {}", e);
-        }
+    let http_gateway = HttpGateway::new(
+        config.clone(),
+        shared_session_trigger_store.clone(),
+        shared_execution_stream_registry.clone(),
+        shared_object_consumer_repository.clone(),
+        shared_blob_store.clone(),
+    );
+    listeners.add_http("SMS HTTP", |stop| {
+        http_gateway.serve(sockets.http, grpc_addr, stop)
     });
 
     // Initialize Web Admin (optional) / 初始化Web管理页面（可选）
-    let web_admin_enabled = config.enable_web_admin;
-    let web_admin_addr = config.web_admin.addr;
-    let web_admin_blob_store = build_blob_store(&config).await?;
-    let web_admin_server = WebAdminServer::new(
-        web_admin_addr,
-        config.grpc.addr,
-        web_admin_enabled,
-        config.max_upload_bytes as usize,
-        web_admin_blob_store,
-    );
-    let (shutdown_tx_admin, shutdown_rx_admin) = tokio::sync::oneshot::channel::<()>();
-    let admin_handle = tokio::spawn(async move {
-        if let Err(e) = web_admin_server
-            .start_with_shutdown(async move {
-                let _ = shutdown_rx_admin.await;
-            })
-            .await
-        {
-            tracing::error!("Web Admin server error: {}", e);
-        }
-    });
+    if let Some(admin) = sockets.admin {
+        let web_admin_server = WebAdminServer::new(
+            grpc_addr,
+            config.clone(),
+            config.max_upload_bytes as usize,
+            shared_blob_store,
+            shared_session_trigger_store,
+            shared_execution_stream_registry,
+            shared_object_consumer_repository,
+        );
+        listeners.add_http("Web Admin", |stop| web_admin_server.serve(admin, stop));
+    }
 
-    // Liveness cleanup task / 存活清理任务
-    let cleanup_cfg = config.clone();
-    tokio::spawn(async move {
-        let interval_secs = cleanup_cfg.cleanup_interval;
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
-            let now = chrono::Utc::now().timestamp();
-            let timeout = cleanup_cfg.heartbeat_timeout as i64;
-            let node_service = sms_service_for_cleanup.node_service();
-            let mut ns = node_service.write().await;
-            let mut changed = 0u64;
-            let nodes = ns.list_nodes().await.unwrap_or_default();
-            for mut n in nodes {
-                let stale = now - n.last_heartbeat > timeout;
-                let new_status = if stale { "offline" } else { "online" };
-                if n.status != new_status {
-                    n.status = new_status.to_string();
-                    let _ = ns.update_node(n).await;
-                    changed += 1;
-                }
-            }
-            if changed > 0 {
-                tracing::debug!(
-                    "Cleanup updated node statuses, changed={} (timeout={}s)",
-                    changed,
-                    timeout
-                );
-            }
-        }
-    });
-
-    tracing::info!("SMS server started successfully");
-    tracing::info!("gRPC server: http://{}", config.grpc.addr);
-    tracing::info!("HTTP gateway: http://{}", config.http.addr);
+    tracing::info!("SMS listener tasks launched");
+    tracing::info!("gRPC server: http://{}", grpc_addr);
+    tracing::info!("HTTP gateway: http://{}", http_addr);
     if config.enable_console {
-        tracing::info!("SPEAR Console: http://{}/console", config.http.addr);
+        tracing::info!("SPEAR Console: http://{}/console", http_addr);
     }
     if config.enable_swagger {
-        tracing::info!("Swagger UI: http://{}/swagger-ui", config.http.addr);
-    }
-    if web_admin_enabled {
-        tracing::info!("Web Admin: http://{}", web_admin_addr);
+        tracing::info!("Swagger UI: http://{}/swagger-ui", http_addr);
     }
 
-    tokio::signal::ctrl_c().await?;
+    let stop_reason = tokio::select! {
+        signal = shutdown => signal,
+        failure = maintenance.unexpected_exit() => Err(failure),
+        failure = listeners.unexpected_exit() => Err(failure),
+    };
     tracing::info!("SMS server shutting down");
-    let _ = shutdown_tx_grpc.send(());
-    let _ = shutdown_tx_http.send(());
-    let _ = shutdown_tx_admin.send(());
-
-    let timeout = std::time::Duration::from_secs(5);
-    let deadline = tokio::time::Instant::now() + timeout;
-    loop {
-        if grpc_handle.is_finished() && http_handle.is_finished() && admin_handle.is_finished() {
-            break;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            tracing::warn!("Shutdown timeout reached, aborting servers");
-            grpc_handle.abort();
-            http_handle.abort();
-            admin_handle.abort();
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let transport = listeners.shutdown(deadline).await;
+    let maintenance_result = tokio::time::timeout_at(deadline, maintenance.shutdown()).await;
+    stop_reason?;
+    transport?;
+    maintenance_result.map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "SMS maintenance or Task writes did not drain before the shutdown deadline",
+        )
+    })??;
     Ok(())
 }

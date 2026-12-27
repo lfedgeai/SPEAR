@@ -1,0 +1,49 @@
+/* Messages and composer share a readable column, independently of panel widths.
+   消息与输入框共用阅读宽度，不随侧栏宽度拉长。 */
+.cw-chat { flex: 1; min-height: 0; overflow: auto; padding: 32px 24px 24px; scroll-behavior: auto; }
+.cw-thread { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+.cw-row { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
+.cw-rowUser { justify-content: flex-end; padding-left: 44px; }
+.cw-avatar { width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--cw-border); background: var(--cw-surface3); color: var(--cw-primaryBg); border-radius: 9px; flex-shrink: 0; font-size: 0.75rem; font-weight: 700; }
+.cw-bubble { flex: 1; min-width: 0; font-size: 0.9375rem; line-height: 1.85; overflow-wrap: anywhere; }
+.cw-bubbleUser { flex: 0 1 auto; background: var(--cw-surface2); border: 1px solid var(--cw-border); border-radius: 14px 14px 4px 14px; padding: 12px 18px; }
+.cw-bubbleMeta { color: var(--cw-mutedFg); font-size: 0.75rem; font-weight: 600; margin: 2px 0 10px; }
+.cw-bubbleUser .cw-bubbleMeta { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.cw-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cw-codeWrap { margin: 12px 0; border: 1px solid var(--cw-border); border-radius: 9px; overflow: hidden; }
+.cw-codeHeader { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--cw-surface2); font-size: 0.75rem; color: var(--cw-mutedFg); }
+.cw-code { margin: 0; padding: 14px 16px; overflow: auto; background: var(--cw-sidebar); white-space: pre; font: 0.8125rem/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cw-systemMessage { font-size: 0.75rem; color: var(--cw-mutedFg); }
+.cw-systemMessage summary { cursor: pointer; text-align: center; }
+.cw-systemMessage .cw-text { margin-top: 12px; padding: 12px; border: 1px solid var(--cw-border); border-radius: 8px; }
+.cw-empty { margin: 48px auto 0; width: 100%; border: 0 !important; background: transparent !important; box-shadow: none !important; }
+.cw-emptyTitle { font-size: 1.5rem !important; font-weight: 600; line-height: 1.4; }
+.cw-emptyText { color: var(--cw-mutedFg); font-size: 0.875rem; line-height: 1.8; }
+.cw-emptyEyebrow { font-size: 0.75rem; color: var(--cw-primaryBg); margin-bottom: 12px; }
+.cw-emptyActions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.cw-composer { flex-shrink: 0; padding: 12px 24px 20px; }
+.cw-composerBox, .cw-composerHint, .cw-composer > .cw-error { max-width: 760px; margin: 0 auto; }
+.cw-composerBox { background: var(--cw-surface1); border: 1px solid hsl(var(--input)); border-radius: 14px; padding: 8px 12px 12px; box-shadow: 0 8px 24px var(--cw-shadow); }
+.cw-composerBox:focus-within { border-color: hsl(var(--ring)); }
+.cw-textarea { width: 100%; min-height: 72px !important; max-height: 180px; border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0; padding: 10px 6px; resize: vertical; font-size: 0.9375rem !important; line-height: 1.7; outline: none; }
+.cw-textarea:focus-visible { outline: none; box-shadow: none; --tw-ring-shadow: 0 0 transparent; }
+.cw-composerActions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cw-commandHint { margin-right: auto; color: var(--cw-mutedFg); display: flex; align-items: center; gap: 8px; font-size: 0.75rem; }
+.cw-commandHint kbd { display: grid; place-items: center; border: 1px solid var(--cw-border); border-radius: 5px; width: 24px; height: 24px; }
+.cw-composerHint { margin-top: 10px; font-size: 0.75rem; color: var(--cw-mutedFg); }
+.cw-composer > .cw-error { margin-top: 8px; white-space: pre-wrap; }
+.cw-micSplit { position: relative; display: flex; max-width: 100%; min-width: 0; }
+.cw-micSplitMain { max-width: 220px; overflow: hidden; text-overflow: ellipsis; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cw-micSplitArrow { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+@media (max-width: 720px) {
+  .cw-chat { padding: 24px 12px; }
+  .cw-thread { gap: 24px; }
+  .cw-row { gap: 8px; }
+  .cw-avatar { width: 26px; height: 26px; font-size: 0.625rem; }
+  .cw-bubble { font-size: 0.875rem; }
+  .cw-rowUser { padding-left: 24px; }
+  .cw-composer { padding: 8px 12px 12px; }
+  .cw-commandHint span { display: none; }
+  .cw-composerActions { gap: 6px; }
+  .cw-composerHint { font-size: 0.75rem; }
+}

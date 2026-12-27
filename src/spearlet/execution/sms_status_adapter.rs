@@ -24,21 +24,6 @@ pub(super) fn runtime_execution_status_to_sms(
     }
 }
 
-/// Map success/failure flags into the SMS execution status model.
-/// 将成功/失败标记映射到 SMS 执行状态模型。
-pub(super) fn result_flags_to_sms_execution_status(
-    is_successful: bool,
-    has_failed: bool,
-) -> SmsExecutionStatus {
-    if is_successful {
-        SmsExecutionStatus::Completed
-    } else if has_failed {
-        SmsExecutionStatus::Failed
-    } else {
-        SmsExecutionStatus::Pending
-    }
-}
-
 /// Map local task lifecycle into the coarser SMS task status model.
 /// 将本地 task 生命周期映射到更粗粒度的 SMS task 状态模型。
 pub(super) fn local_task_status_to_sms(

@@ -6,9 +6,9 @@
 async fn test_wasm_user_stream_echo_roundtrip() {
     use spear_next::spearlet::config::SpearletConfig;
     use spear_next::spearlet::execution::host_api::{
-        map_ws_close_to_channels, set_current_wasm_execution_id, ws_pop_any_outbound, ws_push_frame,
+        map_ws_close_to_channels, ws_pop_any_outbound, ws_push_frame,
     };
-    use spear_next::spearlet::execution::runtime::wasm_hostcalls::build_spear_import_with_api;
+    use spear_next::spearlet::execution::runtime::wasm::wasmedge::WasmEdgeHostBindings;
     use spear_next::spearlet::execution::runtime::{
         ResourcePoolConfig, RuntimeConfig, RuntimeType,
     };
@@ -20,6 +20,23 @@ async fn test_wasm_user_stream_echo_roundtrip() {
     use wasmedge_sdk::vm::SyncInst;
     use wasmedge_sdk::wasi::WasiModule;
     use wasmedge_sdk::{params, wat2wasm, Module, Store, Vm};
+
+    /// Wait until the Wasm thread has created the execution-local user stream hub.
+    /// 等待 Wasm 线程创建 execution 级 user stream hub，避免固定 sleep 带来的竞态。
+    async fn push_frame_when_user_stream_ready(execution_id: &str, frame: Vec<u8>) -> i32 {
+        const ENOTCONN: i32 = -107;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let rc = ws_push_frame(execution_id, frame.clone());
+            if rc == 0 || rc != ENOTCONN {
+                return rc;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return rc;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 
     fn build_ssf_v1_frame(stream_id: u32, msg_type: u16, meta: &[u8], data: &[u8]) -> Vec<u8> {
         let header_len: u16 = 32;
@@ -154,21 +171,20 @@ async fn test_wasm_user_stream_echo_roundtrip() {
     let (done_tx, done_rx) = std::sync::mpsc::channel::<Result<i32, String>>();
     let exec_id2 = exec_id.clone();
     std::thread::spawn(move || {
-        set_current_wasm_execution_id(Some(exec_id2.clone()));
-
         let mut wasi_module = WasiModule::create(None, None, None).unwrap();
         let mut instances: std::collections::HashMap<String, &mut dyn SyncInst> =
             std::collections::HashMap::new();
         instances.insert(wasi_module.name().to_string(), wasi_module.as_mut());
 
-        let import = build_spear_import_with_api(
+        let (import, execution_scope) = WasmEdgeHostBindings::new(
             runtime_config,
             "t-user-stream-echo".to_string(),
             Arc::new(McpTaskPolicy::default()),
             "inst-user-stream-echo".to_string(),
             None,
         )
-        .unwrap();
+        .unwrap()
+        .split();
         let mut spear_import = import;
         instances.insert("spear".to_string(), &mut spear_import);
 
@@ -177,17 +193,16 @@ async fn test_wasm_user_stream_echo_roundtrip() {
         let module = Module::from_bytes(None, &wasm).unwrap();
         vm.register_module(Some("m"), module).unwrap();
 
+        execution_scope.write().execution_id = Some(exec_id2.clone());
         let rc = vm
             .run_func(Some("m"), "main", params!())
             .map(|ret| ret.first().map(|v| v.to_i32()).unwrap_or(0))
             .map_err(|e| e.to_string());
-
-        set_current_wasm_execution_id(None);
+        execution_scope.write().execution_id = None;
         let _ = done_tx.send(rc);
     });
 
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    let rc = ws_push_frame(&exec_id, inbound.clone());
+    let rc = push_frame_when_user_stream_ready(&exec_id, inbound.clone()).await;
     assert_eq!(rc, 0);
 
     let echoed = tokio::time::timeout(Duration::from_secs(2), async {

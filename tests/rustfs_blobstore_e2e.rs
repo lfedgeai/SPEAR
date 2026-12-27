@@ -3,7 +3,10 @@
 // E2E test using a real RustFS container for BlobStore validation
 // 端到端测试：使用真实 RustFS 容器验证 BlobStore 行为
 
-use spear_next::sms::blob_store::{build_blob_store, BlobStoreError, PutBlobRequest};
+use spear_next::sms::blob_store::{
+    build_blob_store, BlobClassification, BlobKind, BlobSource, BlobStoreError, ListBlobsRequest,
+    PutBlobRequest,
+};
 use spear_next::sms::config::{ObjectStorageBackend, SmsConfig};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -44,8 +47,13 @@ async fn wait_for_rustfs(
     deadline: Duration,
 ) -> anyhow::Result<spear_next::sms::blob_store::SharedBlobStore> {
     let start = Instant::now();
+    let consumers = std::sync::Arc::new(
+        spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(
+            spear_next::storage::MemoryKvStore::new(),
+        )),
+    );
     loop {
-        match build_blob_store(config).await {
+        match build_blob_store(config, consumers.clone()).await {
             Ok(store) => match store.status().await {
                 Ok(_) => return Ok(store),
                 Err(_) if start.elapsed() < deadline => {}
@@ -89,6 +97,11 @@ async fn e2e_rustfs_blob_store_round_trips_and_enforces_lifecycle() {
             name: Some("artifact.bin".to_string()),
             content_type: Some("application/octet-stream".to_string()),
             bytes: vec![1, 2, 3, 4, 5],
+            classification: BlobClassification {
+                source: BlobSource::UserUploaded,
+                kind: BlobKind::GenericFile,
+                task_executable_types: Vec::new(),
+            },
         })
         .await
         .expect("put_blob should succeed");
@@ -106,7 +119,12 @@ async fn e2e_rustfs_blob_store_round_trips_and_enforces_lifecycle() {
     );
 
     let page = store
-        .list_blobs(Some("artifact"), Some(10), Some(0))
+        .list_blobs(ListBlobsRequest {
+            query: Some("artifact".into()),
+            limit: Some(10),
+            offset: Some(0),
+            ..Default::default()
+        })
         .await
         .expect("list_blobs should succeed");
     assert_eq!(page.total_count, 1);

@@ -2,6 +2,13 @@
 
 ## 1. Background & Goals
 
+**Implemented contract (P2.2).** Each upgraded WebSocket submits a new session trigger and binds once to its own execution. Streams multiplex within that connection; the historical endpoint-wide reuse, stream-level load balancing and recovery proposals below are not the implemented contract.
+
+- [Admission](../src/sms/gateway/admission.rs) derives active, idle and bootstrapped counts from one bounded instance listing per check. The pre-upgrade check does not reserve capacity; submission checks again. No eligible idle instance or ready node yields the existing admission error.
+- [Submission](../src/sms/gateway/trigger.rs) serves both WebSocket and detached triggers. Candidates share a request/execution ID per submission. After an invoke succeeds, only visibility is polled: the ten-second deadline includes outstanding index RPCs. A timeout marks the trigger failed, does not invoke the next candidate, and does not imply remote rollback.
+- [Session binding](../src/sms/gateway/session.rs) owns the exact hub/client and its stream IDs. A duplicate reservation cannot replace an existing connection. A failed forward cannot bind another execution; dropping the binding removes the reservation and signals the hub workers to stop, including on cancelled startup. Closing the connection is not a remote execution termination request.
+- [HTTP/WS adapter](../src/sms/handlers/endpoint_gateway.rs) retains upgrade, close codes, SSF validation, ping/pong and frame I/O. Limits remain 4 MiB per binary frame and 1,024 active stream IDs per connection.
+
 We want SMS (Metadata Server) to expose a single WebSocket route that hosts all registered task `endpoint`s. The endpoint format is restricted to alphanumeric, underscore, and hyphen only (`[A-Za-z0-9_-]+`). When a client connects to an endpoint:
 
 - SMS resolves `endpoint -> task`
@@ -27,11 +34,9 @@ Non-goals (for this phase):
 
 ### 2.1 Current State
 
-- Task registration already stores a string field `endpoint` in SMS, but it is currently not used by the execution pipeline.
-- SMS already provides an execution stream session + WS proxy mechanism:
-  - Control plane: `POST /api/v1/executions/{execution_id}/streams/session` generates a short-lived token (TTL=60s)
-  - Data plane: `GET /api/v1/executions/{execution_id}/streams/ws?token=...` proxies to Spearlet
-- Spearlet exposes `GET /api/v1/executions/{execution_id}/streams/ws` which writes incoming WS frames into an execution-scoped user-stream hub and flushes outbound frames back to WS.
+- Task registration already stores `endpoint` in SMS, but the field is not yet part of the execution path.
+- SMS no longer exposes execution-bound stream session / WS proxy APIs publicly; user-facing Console clients must connect through endpoint/session entrypoints only.
+- Spearlet still exposes the internal `GET /api/v1/executions/{execution_id}/streams/ws`, which writes incoming WS frames into an execution-scoped user-stream hub and flushes outbound frames back to WS so SMS can bridge endpoint sessions to the selected runtime.
 
 ### 2.2 Key Constraints
 
@@ -247,7 +252,7 @@ Extract SSF v1 build/parse into a reusable module (shared crate or a small SMS-s
 2. SMS: validate endpoint; resolve task_id via index
 3. SMS: find a usable execution; if none exists, start one and wait until ready
 4. SMS: create stream-session token bound to execution_id
-5. SMS: connect upstream WS to `ws://sms/api/v1/executions/{execution_id}/streams/ws?token=...` (or connect Spearlet directly)
+5. SMS: connect upstream WS to `ws://<spearlet>/api/v1/executions/{execution_id}/streams/ws`
 6. SMS: start bidirectional proxy: Client WS ↔ Upstream WS (binary frames are forwarded)
 7. Client: send SSF request frame (stream_id=rid)
 8. Task: receives request via user-stream and writes back a response frame
@@ -338,7 +343,7 @@ Implement a small SSF JS module (header parse/build + stream_id allocation) and 
 
 ### 11.3 Auth & Security (Best Practice)
 
-Browsers cannot attach arbitrary headers to WS requests (except subprotocol), so prefer a two-step flow:
+Browsers cannot attach arbitrary headers to WS requests (except subprotocol). Today Console connects directly to `/e/{endpoint}/ws`; if stronger tenant/user constraints are needed later, upgrade to a two-step flow:
 
 1. Console calls HTTPS to mint a short-lived token (avoid exposing endpoint WS to cross-site scripts or unauthenticated users).
 2. Console connects to WSS using a tokenized URL.
@@ -364,7 +369,7 @@ On WS handshake, enforce:
 
 ### 11.5 Fit Into Existing Architecture
 
-- Console does not need to understand scheduling details: SMS endpoint gateway still performs per-stream routing and stream_id rewrite.
+- Console does not need to understand scheduling details: SMS endpoint gateway still finds an available instance with no running execution, triggers work, and performs per-stream routing plus stream_id rewrite.
 - If production must forbid direct `/e/` access from Console, use the session-minting control plane above, plus environment/tenant/user gating and degradation.
 
 ## 12. Risks & Open Questions (Review Items)

@@ -23,7 +23,6 @@ jobs:
         rust-version: [stable]
         features:
           - default
-          - sled
           - rocksdb
           - all-features
 
@@ -152,7 +151,6 @@ jobs:
           
           ### Coverage by Features
           - Default features: See artifacts
-          - Sled backend: See artifacts  
           - RocksDB backend: See artifacts
           - All features: See artifacts
           

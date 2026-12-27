@@ -9,11 +9,14 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockListMcpServers = vi.fn()
+const mockMcpTotal = vi.fn()
 const mockDeleteMcpServer = vi.fn()
 const mockUpsertMcpServer = vi.fn()
 
 vi.mock('@/api/mcp', () => ({
-  listMcpServers: (params?: unknown) => mockListMcpServers(params),
+  // Keep list fixtures independent of the unfiltered summary query.
+  // 列表夹具与未筛选概况查询保持独立。
+  listMcpServers: (params?: { limit?: number }) => params?.limit === 1 ? mockMcpTotal(params) : mockListMcpServers(params),
   deleteMcpServer: (serverId: string) => mockDeleteMcpServer(serverId),
   upsertMcpServer: (input: unknown) => mockUpsertMcpServer(input),
 }))
@@ -37,8 +40,23 @@ function renderPage() {
 }
 
 describe('McpPage', () => {
+  it('renders builtins read-only even when external discovery fails', async () => {
+    // Runtime capabilities do not expose server mutation actions.
+    // 运行时能力不暴露 server 修改操作。
+    mockListMcpServers.mockResolvedValue({
+      success: true, total_count: 1, message: 'External registry unavailable',
+      servers: [{ server_id: 'core', display_name: 'Core Builtin', kind: 'builtin', transport: 'builtin' }],
+    })
+    renderPage()
+    await screen.findByText('Core Builtin')
+    expect(screen.getByText('Built-in')).not.toBeNull()
+    expect(screen.getByText('External registry unavailable')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Quick edit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+  })
   beforeEach(() => {
     mockDeleteMcpServer.mockReset()
+    mockMcpTotal.mockReset().mockResolvedValue({ success: true, servers: [], total_count: 25 })
     mockListMcpServers.mockReset()
     mockListMcpServers.mockResolvedValue({
       success: true,

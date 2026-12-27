@@ -8,6 +8,8 @@ import type {
 } from '@/api/types'
 
 export type ListTasksParams = {
+  /** Exact project filter / 精确项目过滤 */
+  project_id?: string
   /** Query string for fuzzy search / 模糊搜索关键词 */
   q?: string
   /** Sort field name / 排序字段 */
@@ -27,6 +29,7 @@ export type ListTasksParams = {
 export async function listTasks(params: ListTasksParams) {
   return fetchJson<{ tasks: TaskSummary[]; total_count: number }>(
     buildAdminPath('/admin/api/tasks', {
+      project_id: params.project_id,
       q: params.q,
       sort_by: params.sort_by,
       order: params.order,
@@ -45,6 +48,8 @@ export function getTaskDetail(taskId: string) {
 }
 
 export type CreateTaskPayload = {
+  /** Required immutable project ownership / 必填且不可变的项目归属 */
+  project_id: string
   /** Task name / 任务名称 */
   name: string
   /** Task description (optional) / 任务描述（可选） */
@@ -91,6 +96,7 @@ export function createTask(payload: CreateTaskPayload) {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
+        project_id: payload.project_id,
         name: payload.name,
         description: payload.description,
         priority: payload.priority,

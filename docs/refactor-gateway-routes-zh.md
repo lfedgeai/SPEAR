@@ -1,5 +1,7 @@
 # HTTP Gateway和Routes模块重构文档
 
+> 历史重构记录。本文描述的一次性清理与模块迁移已完成，保留仅用于仓库演进追溯。
+
 ## 重构概述 / Refactoring Overview
 
 本次重构将SMS专用的HTTP gateway和routes组件从通用的`http`模块移动到`sms`模块下，进一步提高了代码的模块化程度和服务边界的清晰度。
@@ -124,6 +126,19 @@ src/
 - **内部API**: 所有内部接口保持不变
 - **外部API**: HTTP API端点和功能完全不受影响
 - **配置**: 无需修改任何配置文件
+
+## 网关状态回归护栏 / Gateway State Regression Guards
+
+[gateway_test.rs](../src/sms/gateway_test.rs) 中的 `test_gateway_state_memory_usage` 检查结构体内联尺寸，不测量总堆内存。它保留引入 Project 前的 2560 字节预算，仅为 Project/ProjectFS 增加两个标准 `NodeServiceClient<Channel>` 大小的客户端槽位和一个 `Arc<ObjectConsumerRepository>` 句柄。新增客户端尺寸会与既有客户端类型比较，不能独立扩大额度；其他状态增长仍占用原预算。
+
+`test_gateway_state_clone` 同时验证克隆后的配置、Blob 存储、Object consumer 仓储及执行流登记表仍然共享。更新内联预算不能掩盖共享资源被深拷贝的问题。本次测试修复不改变生产结构布局或请求行为。
+
+两种 Wasm 后端的定向验证：
+
+```bash
+cargo test --no-default-features --features wasmi --lib sms::gateway_test::
+cargo test --no-default-features --features wasmedge --lib sms::gateway_test::
+```
 
 ## 后续工作 / Future Work
 

@@ -8,15 +8,15 @@
 //! 此模块包含所有与存储相关的抽象和实现。
 //! 它为不同的存储后端提供统一的接口。
 
+pub mod content;
 pub mod kv;
 
 // Re-export commonly used types for convenience
 // 为方便使用重新导出常用类型
 pub use kv::{
-    create_kv_store, create_kv_store_from_config, create_kv_store_from_env, get_kv_store_factory,
-    serialization, set_kv_store_factory, DefaultKvStoreFactory, KvKey, KvPair, KvStore,
-    KvStoreConfig, KvStoreFactory, KvStoreType, KvValue, MemoryKvStore, RangeOptions,
+    create_kv_store_from_config, serialization, DefaultKvStoreFactory, KvError, KvKey, KvPair,
+    KvStore, KvStoreConfig, KvValue, MemoryKvStore, RangeOptions,
 };
 
-#[cfg(feature = "sled")]
-pub use kv::SledKvStore;
+#[cfg(feature = "rocksdb")]
+pub use kv::RocksDbKvStore;

@@ -21,7 +21,7 @@ Do **not** use this crate as a place for sample-specific state machines or produ
 - `spear-wasm-sys`: raw hostcall bindings
 - `spear-wasm`: safe low-level Rust wrappers
 - `spear-wasm-helper`: reusable higher-level building blocks for Rust-on-WASM apps
-- `samples/wasm-rust/*`: concrete app state machines and behavior
+- `examples/guests/rust/*`: concrete app state machines and behavior
 
 ## Modules
 

@@ -1,12 +1,9 @@
-use crate::spearlet::execution::ai::ir::{CanonicalError, CanonicalRequestEnvelope};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError};
 use crate::spearlet::execution::ai::router::registry::BackendInstance;
 
 /// Build a detailed no-candidate routing error from the full instance view.
 /// 基于完整实例视图构造详细的无候选路由错误。
-pub fn build_no_candidate_error(
-    req: &CanonicalRequestEnvelope,
-    instances: &[&BackendInstance],
-) -> CanonicalError {
+pub fn build_no_candidate_error(req: &AiRequest, instances: &[&BackendInstance]) -> CanonicalError {
     let mut supporting: Vec<String> = Vec::new();
     for inst in instances.iter().copied() {
         if !inst.capabilities.supports_operation(&req.operation) {
@@ -36,7 +33,7 @@ pub fn build_no_candidate_error(
 
 /// Format one backend support entry for no-candidate diagnostics.
 /// 为无候选诊断格式化单个 backend 的支持信息。
-fn format_support_entry(req: &CanonicalRequestEnvelope, inst: &BackendInstance) -> String {
+fn format_support_entry(req: &AiRequest, inst: &BackendInstance) -> String {
     let mut missing_features: Vec<&str> = Vec::new();
     for f in req.requirements.required_features.iter() {
         if !inst.capabilities.has_feature(f) {
@@ -52,12 +49,13 @@ fn format_support_entry(req: &CanonicalRequestEnvelope, inst: &BackendInstance) 
     }
 
     format!(
-        "{}(missing_features={:?}, missing_transports={:?}, features={:?}, transports={:?})",
+        "{}(missing_features={:?}, missing_transports={:?}, features={:?}, transports={:?}, request_compatible={})",
         inst.spec.name,
         missing_features,
         missing_transports,
         inst.capabilities.features,
-        inst.capabilities.transports
+        inst.capabilities.transports,
+        inst.adapter.supports_request(req)
     )
 }
 
@@ -70,17 +68,17 @@ mod tests {
     use crate::ai_backend_types::BACKEND_PROVIDER_INTERNAL;
     use crate::proto::sms::BackendSpec;
     use crate::spearlet::execution::ai::backends::stub::StubBackendAdapter;
-    use crate::spearlet::execution::ai::backends::KIND_STUB;
+    use crate::spearlet::execution::ai::backends::API_PROFILE_INTERNAL_STUB;
     use crate::spearlet::execution::ai::ir::{
-        CanonicalRequestEnvelope, ChatCompletionsPayload, ChatMessage, Operation, Payload,
-        Requirements, RoutingHints,
+        AiRequest, ChatCompletionsPayload, ChatMessage, Operation, Payload, Requirements,
+        RoutingHints,
     };
     use crate::spearlet::execution::ai::router::capabilities::Capabilities;
     use crate::spearlet::execution::ai::router::registry::{BackendInstance, Hosting};
     use serde_json::Value;
 
-    fn mk_req() -> CanonicalRequestEnvelope {
-        CanonicalRequestEnvelope {
+    fn mk_req() -> AiRequest {
+        AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -111,14 +109,14 @@ mod tests {
         BackendInstance {
             spec: BackendSpec {
                 name: name.to_string(),
-                kind: KIND_STUB.to_string(),
+                api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
                 operations: vec!["chat_completions".to_string()],
                 features: vec![],
                 transports: vec!["http".to_string()],
                 weight: 100,
                 priority: 0,
                 base_url: String::new(),
-                provider: BACKEND_PROVIDER_INTERNAL.to_string(),
+                provider_name: BACKEND_PROVIDER_INTERNAL.to_string(),
                 model: String::new(),
                 hosting: 0,
                 credential_ref: String::new(),

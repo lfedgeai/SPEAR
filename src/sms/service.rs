@@ -1,7 +1,10 @@
 //! SMS Service Implementation / SMS服务实现
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::{broadcast, RwLock};
+use tokio::sync::RwLock;
+
+mod task_application;
+use tokio_stream::StreamExt;
 use tonic::{Request, Response, Status};
 
 use uuid::Uuid;
@@ -12,9 +15,8 @@ use crate::sms::execution_artifacts::ExecutionArtifactIndex;
 use crate::sms::global_settings::GlobalSettingsState;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
 use crate::sms::mailbox::service::MailboxServiceImpl;
-use crate::sms::orphan_instance_cleanup::{
-    cleanup_orphan_instances, task_exists, tombstone_orphan_instance,
-};
+use crate::sms::object_consumers::ObjectConsumerRepository;
+use crate::sms::orphan_instance_cleanup::tombstone_orphan_instance;
 use crate::sms::placement::outcome::normalize_outcome_class;
 use crate::sms::placement::policy::select_top_candidates;
 use crate::sms::placement::state::PlacementState;
@@ -22,19 +24,15 @@ use crate::sms::registry::mcp::{
     delete_mcp_record, list_mcp_records, restore_persisted_mcp_records, upsert_mcp_record,
 };
 use crate::sms::registry::state::{BackendRegistryState, McpRegistryState};
-use crate::sms::running_execution_reconciler::reconcile_stale_running_executions;
-use crate::sms::runtime::{
-    build_runtime_stores, start_assignment_reconcile_loop, start_cleanup_loop,
-};
+use crate::sms::runtime::build_runtime_stores;
 use crate::sms::services::{
     node_service::{NodeListQuery, NodeService},
     resource_service::ResourceService,
     task_assignment_service::TaskAssignmentService as TaskAssignmentServiceImpl,
-    task_service::TaskService as TaskServiceImpl,
 };
-use crate::sms::unified_events::UnifiedEventBus;
+use crate::sms::tasks::{TaskDomainContext, TaskRegistry as TaskRegistryImpl};
+
 use anyhow::Context;
-use futures::{stream::unfold, StreamExt};
 use tracing::{debug, warn};
 
 use crate::sms::admin_credentials::AdminCredentialsState;
@@ -44,7 +42,6 @@ use crate::sms::ai_backends::KvAiBackendRepository;
 use crate::proto::sms::{
     admin_credential_service_server::AdminCredentialService as AdminCredentialServiceTrait,
     backend_registry_service_server::BackendRegistryService as BackendRegistryServiceTrait,
-    events_service_server::EventsService as EventsServiceTrait,
     execution_artifact_service_server::ExecutionArtifactService as ExecutionArtifactServiceTrait,
     execution_index_service_server::ExecutionIndexService as ExecutionIndexServiceTrait,
     execution_log_ingest_service_server::ExecutionLogIngestService as ExecutionLogIngestServiceTrait,
@@ -71,8 +68,6 @@ use crate::proto::sms::{
     DeleteNodeResponse,
     DownloadExecutionArtifactRequest,
     DownloadExecutionArtifactResponse,
-    EventEnvelope,
-    EventOp,
     Execution,
     ExecutionArtifactMetadata,
     FinalizeExecutionLogsRequest,
@@ -142,7 +137,6 @@ use crate::proto::sms::{
     ReportNodeBackendsResponse,
     SendMailboxMessageRequest,
     SendMailboxMessageResponse,
-    SubscribeEventsRequest,
     UpdateGlobalExecutionArchiveSettingsRequest,
     UpdateGlobalExecutionArchiveSettingsResponse,
     UpdateNodeRequest,
@@ -179,9 +173,14 @@ pub struct SmsServiceImpl {
     pub(crate) node_service: Arc<RwLock<NodeService>>,
     pub(crate) resource_service: Arc<ResourceService>,
     pub(crate) config: Arc<SmsConfig>,
-    pub(crate) task_service: Arc<RwLock<TaskServiceImpl>>,
+    /// Task domain collaborators grouped as one cohesive context /
+    /// 将 task 领域协作者聚合成一个内聚上下文
+    pub(crate) tasks: Arc<TaskDomainContext>,
+    /// Shared Project identities and membership coordination / 共享 Project 身份与归属协调
+    pub(crate) projects: Arc<crate::sms::projects::ProjectRepository>,
+    /// Shared filesystem coordinator, separate from Objects / 共享文件系统协调器，与 Objects 分离。
+    pub(crate) project_fs: Arc<crate::sms::project_fs::ProjectFileSystem>,
     pub(crate) task_assignment_service: Arc<TaskAssignmentServiceImpl>,
-    pub(crate) unified_events: Arc<UnifiedEventBus>,
     pub(crate) instance_execution_index: Arc<InstanceExecutionIndex>,
     pub(crate) execution_artifact_index: Arc<ExecutionArtifactIndex>,
     pub(crate) blob_store: SharedBlobStore,
@@ -212,6 +211,33 @@ enum RouterFilterEngine {
 #[derive(Debug, Clone, Default)]
 struct BuiltinRouterFilterEngine {}
 
+/// Listener-shared SMS control-plane state /
+/// listener 共享的 SMS 控制面状态
+#[derive(Debug, Clone)]
+pub struct SmsProcessSharedState {
+    task_assignment_service: Arc<TaskAssignmentServiceImpl>,
+    backend_registry: Arc<BackendRegistryState>,
+    placement_state: Arc<PlacementState>,
+}
+
+impl Default for SmsProcessSharedState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SmsProcessSharedState {
+    /// Create one process-scoped control-plane state bundle /
+    /// 创建一份进程级控制面状态集合
+    pub fn new() -> Self {
+        Self {
+            task_assignment_service: Arc::new(TaskAssignmentServiceImpl::new()),
+            backend_registry: Arc::new(BackendRegistryState::new()),
+            placement_state: Arc::new(PlacementState::new()),
+        }
+    }
+}
+
 impl RouterFilterEngine {
     fn filter(&self, req: RouterFilterRequest) -> RouterFilterResponse {
         match self {
@@ -241,6 +267,18 @@ impl RouterFilterEngine {
 }
 
 impl SmsServiceImpl {
+    /// Share the runtime-owned object store with HTTP and Admin transports.
+    /// 向 HTTP 和 Admin 入口共享运行时持有的对象存储。
+    pub fn blob_store(&self) -> SharedBlobStore {
+        self.blob_store.clone()
+    }
+
+    /// Return the shared authoritative object-consumer repository used by the SMS runtime.
+    /// 返回 SMS runtime 使用的共享权威对象消费者仓储。
+    pub fn object_consumer_repository(&self) -> Arc<ObjectConsumerRepository> {
+        self.tasks.object_consumers()
+    }
+
     pub async fn bootstrap_mcp_from_dir(&self, dir: &str) -> anyhow::Result<usize> {
         if dir.is_empty() {
             return Ok(0);
@@ -377,62 +415,75 @@ impl SmsServiceImpl {
         node_service: Arc<RwLock<NodeService>>,
         resource_service: Arc<ResourceService>,
         config: Arc<SmsConfig>,
-    ) -> Self {
-        // Create task service / 创建任务服务
-        let task_service = Arc::new(RwLock::new(TaskServiceImpl::new()));
-        let task_assignment_service = Arc::new(TaskAssignmentServiceImpl::new());
-        let runtime = build_runtime_stores(config.clone()).await;
-        let unified_events = runtime.unified_events.clone();
-        let instance_execution_index = runtime.instance_execution_index.clone();
-        let execution_artifact_index = runtime.execution_artifact_index.clone();
-        let admin_credentials = runtime.admin_credentials.clone();
-        let ai_backend_repository = runtime.ai_backend_repository.clone();
-        let mcp_registry_repository = runtime.mcp_registry_repository.clone();
-        let mailbox_repository = runtime.mailbox_repository.clone();
-        let global_settings = runtime.global_settings.clone();
+    ) -> anyhow::Result<Self> {
+        Self::new_with_process_shared_state(
+            node_service,
+            resource_service,
+            config,
+            SmsProcessSharedState::new(),
+        )
+        .await
+    }
+
+    /// Create SMS service with explicit process-shared control-plane state /
+    /// 使用显式进程共享控制面状态创建 SMS 服务
+    pub async fn new_with_process_shared_state(
+        node_service: Arc<RwLock<NodeService>>,
+        resource_service: Arc<ResourceService>,
+        config: Arc<SmsConfig>,
+        process_shared_state: SmsProcessSharedState,
+    ) -> anyhow::Result<Self> {
+        // Create the in-memory task registry / 创建内存 Task 登记表
+        let task_registry = Arc::new(RwLock::new(TaskRegistryImpl::new()));
+        let crate::sms::runtime::SmsRuntimeStores {
+            projects,
+            project_fs,
+            instance_execution_index,
+            execution_artifact_index,
+            admin_credentials,
+            ai_backend_repository,
+            mcp_registry_repository,
+            mailbox_repository,
+            task_repository,
+            task_operational_state_repository,
+            object_consumer_repository,
+            global_settings,
+        } = build_runtime_stores(config.clone()).await?;
         let mailbox_service = Arc::new(MailboxServiceImpl::new(
             mailbox_repository,
-            task_service.clone(),
+            task_repository.clone(),
             instance_execution_index.clone(),
         ));
-        let blob_store = build_blob_store(&config)
+        let blob_store = build_blob_store(&config, object_consumer_repository.clone())
             .await
-            .expect("Failed to build SMS blob store");
-
-        {
-            crate::sms::projectors::start_index_projectors(
-                instance_execution_index.clone(),
-                unified_events.clone(),
-            );
-        }
-
-        start_cleanup_loop(
-            node_service.clone(),
-            resource_service.clone(),
-            task_service.clone(),
-            mailbox_service.clone(),
-            config.clone(),
-            instance_execution_index.clone(),
-            unified_events.clone(),
-        );
+            .context("open SMS object store")?;
+        let task_domain = Arc::new(TaskDomainContext::new(
+            task_registry,
+            task_repository,
+            task_operational_state_repository,
+            object_consumer_repository,
+            blob_store.clone(),
+            admin_credentials.clone(),
+        ));
 
         let service = Self {
             node_service,
             resource_service,
             config,
-            task_service,
-            task_assignment_service,
-            unified_events,
+            tasks: task_domain,
+            projects,
+            project_fs,
+            task_assignment_service: process_shared_state.task_assignment_service.clone(),
             instance_execution_index,
             execution_artifact_index,
             blob_store,
-            placement_state: Arc::new(PlacementState::new()),
+            placement_state: process_shared_state.placement_state.clone(),
             mcp_registry: Arc::new(McpRegistryState::new(
                 Some(mcp_registry_repository),
                 1024,
                 1024,
             )),
-            backend_registry: Arc::new(BackendRegistryState::new()),
+            backend_registry: process_shared_state.backend_registry.clone(),
             admin_credentials,
             ai_backend_repository,
             mailbox_service,
@@ -442,27 +493,22 @@ impl SmsServiceImpl {
             )),
         };
 
-        start_assignment_reconcile_loop(service.clone());
+        // An unreadable authoritative registry must not be published as empty.
+        // 权威登记表读取失败时，不得对外发布为空登记表。
+        let restored_mcp = restore_persisted_mcp_records(&service.mcp_registry)
+            .await
+            .context("restore persisted MCP registry")?;
+        let restored_tasks = service.tasks.restore(&service.projects).await?;
+        service
+            .reconcile_file_consumers()
+            .await
+            .context("restore Project file consumer protection")?;
+        tracing::info!(restored_mcp, restored_tasks, "SMS registries restored");
 
-        match restore_persisted_mcp_records(&service.mcp_registry).await {
-            Ok(restored) if restored > 0 => {
-                tracing::info!(
-                    restored,
-                    "restored persisted mcp registry records during sms startup"
-                );
-            }
-            Ok(_) => {}
-            Err(error) => {
-                warn!(error = %error, "failed to restore persisted mcp registry records during sms startup");
-            }
-        }
-
-        match cleanup_orphan_instances(
-            service.task_service.clone(),
-            service.instance_execution_index.clone(),
-            service.unified_events.clone(),
-        )
-        .await
+        match service
+            .tasks
+            .cleanup_orphans(service.instance_execution_index.clone())
+            .await
         {
             Ok(cleaned) if cleaned > 0 => {
                 warn!(cleaned, "cleaned orphan instances during sms startup");
@@ -473,13 +519,13 @@ impl SmsServiceImpl {
             }
         }
 
-        match reconcile_stale_running_executions(
-            &service.instance_execution_index,
-            &service.task_service,
-            &service.unified_events,
-            chrono::Utc::now().timestamp_millis(),
-        )
-        .await
+        match service
+            .tasks
+            .reconcile_running(
+                &service.instance_execution_index,
+                chrono::Utc::now().timestamp_millis(),
+            )
+            .await
         {
             Ok(result) if result.reconciled > 0 => {
                 warn!(
@@ -494,7 +540,7 @@ impl SmsServiceImpl {
             }
         }
 
-        service
+        Ok(service)
     }
 
     /// Convert proto NodeResource to internal NodeResourceInfo / 将proto NodeResource转换为内部NodeResourceInfo
@@ -557,17 +603,21 @@ impl SmsServiceImpl {
     }
 
     /// Create SMS service with storage configuration / 使用存储配置创建SMS服务
-    pub async fn with_storage_config(storage_config: &crate::config::base::StorageConfig) -> Self {
-        // Create KV store from storage config / 从存储配置创建KV存储
-        use crate::storage::{create_kv_store_from_config, KvStoreConfig};
-        let kv_config = KvStoreConfig::from_storage_config(storage_config);
-        let _kv_store = create_kv_store_from_config(&kv_config)
-            .await
-            .expect("Failed to create KV store from storage config");
-
+    pub async fn with_storage_config(
+        storage_config: &crate::config::base::StorageConfig,
+    ) -> anyhow::Result<Self> {
+        // Runtime owns database opening and budget allocation.
+        // 数据库打开及预算分配统一由运行时负责。
         let node_service = Arc::new(RwLock::new(NodeService::new()));
         let resource_service = Arc::new(ResourceService::new());
-        let config = Arc::new(SmsConfig::default());
+        let mut config = SmsConfig::default();
+        // Keep the runtime config aligned with the injected storage backend so tests and
+        // in-process construction do not silently drift back to unrelated defaults.
+        // 让运行时配置与注入的存储后端保持一致，避免测试和进程内构造悄悄漂回无关默认值。
+        config.database.db_type = storage_config.backend.clone();
+        config.database.path = storage_config.data_dir.clone();
+        config.database.max_cache_size_mb = storage_config.max_cache_size_mb;
+        let config = Arc::new(config);
 
         Self::new(node_service, resource_service, config).await
     }
@@ -713,8 +763,8 @@ impl BackendRegistryServiceTrait for SmsServiceImpl {
             .retain(|b| b.spec.as_ref().is_some_and(|s| !s.name.trim().is_empty()));
         snapshot.backends.iter_mut().for_each(|b| {
             let spec = b.spec.get_or_insert_with(BackendSpec::default);
-            if spec.kind.trim().is_empty() {
-                spec.kind = "unknown".to_string();
+            if spec.api_profile.trim().is_empty() {
+                spec.api_profile = "unknown".to_string();
             }
             if b.status == BackendStatus::Unspecified as i32 {
                 b.status = BackendStatus::Unavailable as i32;
@@ -919,12 +969,6 @@ impl NodeServiceTrait for SmsServiceImpl {
         match node_service.register_node(node.clone()).await {
             Ok(()) => {
                 tracing::info!(uuid = %node.uuid, ip = %node.ip_address, port = %node.port, "SPEARlet registered");
-                self.publish_node_topology_event(
-                    &node,
-                    EventOp::Create,
-                    "Publish unified node create event failed",
-                )
-                .await;
                 let response = RegisterNodeResponse {
                     node_uuid: node.uuid.clone(),
                     success: true,
@@ -956,19 +1000,12 @@ impl NodeServiceTrait for SmsServiceImpl {
         let node = req
             .node
             .ok_or_else(|| Status::invalid_argument("Node is required"))?;
-        let node_for_event = node.clone();
 
         // Use update_node to update the existing node / 使用update_node来更新现有节点
         let mut node_service = self.node_service.write().await;
 
         match node_service.update_node(node).await {
             Ok(_) => {
-                self.publish_node_topology_event(
-                    &node_for_event,
-                    EventOp::Update,
-                    "Publish unified node update event failed",
-                )
-                .await;
                 let response = UpdateNodeResponse {
                     success: true,
                     message: "Node updated successfully".to_string(),
@@ -998,11 +1035,6 @@ impl NodeServiceTrait for SmsServiceImpl {
             Ok(_) => {
                 let _ = self.resource_service.remove_resource(&node_uuid).await;
                 tracing::info!(uuid = %node_uuid, "SPEARlet unregistered");
-                self.publish_node_deleted_event(
-                    &node_uuid.to_string(),
-                    "Publish unified node delete event failed",
-                )
-                .await;
                 let response = DeleteNodeResponse {
                     success: true,
                     message: "Node deleted successfully".to_string(),
@@ -1030,14 +1062,6 @@ impl NodeServiceTrait for SmsServiceImpl {
             .await
         {
             Ok(changed) => {
-                if let Some(ref node) = changed {
-                    self.publish_node_topology_event(
-                        node,
-                        EventOp::Update,
-                        "Publish unified node online event failed",
-                    )
-                    .await;
-                }
                 tracing::debug!(uuid = %req.uuid, "Heartbeat received");
                 if changed.is_some() {
                     self.reconcile_assignments_after_node_change(
@@ -1266,82 +1290,6 @@ impl NodeServiceTrait for SmsServiceImpl {
 }
 
 #[tonic::async_trait]
-impl EventsServiceTrait for SmsServiceImpl {
-    type SubscribeEventsStream = std::pin::Pin<
-        Box<dyn tokio_stream::Stream<Item = Result<EventEnvelope, Status>> + Send + 'static>,
-    >;
-
-    async fn subscribe_events(
-        &self,
-        request: Request<SubscribeEventsRequest>,
-    ) -> Result<Response<Self::SubscribeEventsStream>, Status> {
-        let req = request.into_inner();
-        let selector = req
-            .selector
-            .and_then(|s| s.selector)
-            .ok_or_else(|| Status::invalid_argument("selector is required"))?;
-
-        let stream = match selector {
-            crate::proto::sms::subscribe_events_selector::Selector::Stream(s) => {
-                if s.is_empty() {
-                    return Err(Status::invalid_argument("stream is required"));
-                }
-                s
-            }
-            crate::proto::sms::subscribe_events_selector::Selector::NodeUuid(node_uuid) => {
-                if node_uuid.is_empty() {
-                    Err(Status::invalid_argument("node_uuid is required"))
-                } else {
-                    Ok(format!("node.{}", node_uuid))
-                }?
-            }
-            crate::proto::sms::subscribe_events_selector::Selector::ResourceType(rt) => {
-                let s = match crate::proto::sms::ResourceType::try_from(rt) {
-                    Ok(crate::proto::sms::ResourceType::Task) => "type.task".to_string(),
-                    Ok(crate::proto::sms::ResourceType::Node) => "type.node".to_string(),
-                    Ok(crate::proto::sms::ResourceType::Artifact) => "type.artifact".to_string(),
-                    Ok(crate::proto::sms::ResourceType::Instance) => "type.instance".to_string(),
-                    Ok(crate::proto::sms::ResourceType::Execution) => "type.execution".to_string(),
-                    Ok(crate::proto::sms::ResourceType::TaskAssignment) => {
-                        "type.task_assignment".to_string()
-                    }
-                    _ => return Err(Status::invalid_argument("unsupported resource_type")),
-                };
-                s
-            }
-            crate::proto::sms::subscribe_events_selector::Selector::All(_) => "all".to_string(),
-        };
-
-        let replay_limit = if req.replay_limit == 0 {
-            1000usize
-        } else {
-            (req.replay_limit as usize).min(1000)
-        };
-
-        let replay = self
-            .unified_events
-            .replay_since(&stream, req.after_seq, replay_limit)
-            .await
-            .map_err(|e| Status::internal(format!("Replay failed: {}", e)))?;
-        let replay_stream = tokio_stream::iter(replay.into_iter().map(Ok));
-
-        let rx = self.unified_events.subscribe(&stream).await;
-        let live_stream = unfold(rx, |mut r| async move {
-            match r.recv().await {
-                Ok(ev) => Some((Ok(ev), r)),
-                Err(broadcast::error::RecvError::Lagged(_)) => {
-                    Some((Err(Status::aborted("watch lagged; resync required")), r))
-                }
-                Err(broadcast::error::RecvError::Closed) => None,
-            }
-        });
-        let stream = replay_stream.chain(live_stream);
-
-        Ok(Response::new(Box::pin(stream)))
-    }
-}
-
-#[tonic::async_trait]
 impl InstanceRegistryServiceTrait for SmsServiceImpl {
     async fn report_instance(
         &self,
@@ -1354,19 +1302,17 @@ impl InstanceRegistryServiceTrait for SmsServiceImpl {
         if inst.last_seen_ms == 0 {
             inst.last_seen_ms = inst.updated_at_ms;
         }
-        if !task_exists(self.task_service.clone(), &inst.task_id)
+        if !self
+            .task_queries()
+            .exists(&inst.task_id)
             .await
             .map_err(|e| Status::internal(e.to_string()))?
         {
             let deleted_at_ms = inst.updated_at_ms.max(inst.last_seen_ms);
-            let accepted = tombstone_orphan_instance(
-                &self.instance_execution_index,
-                &self.unified_events,
-                &inst,
-                deleted_at_ms,
-            )
-            .await
-            .map_err(|e| Status::internal(e.to_string()))?;
+            let accepted =
+                tombstone_orphan_instance(&self.instance_execution_index, &inst, deleted_at_ms)
+                    .await
+                    .map_err(|e| Status::internal(e.to_string()))?;
             warn!(
                 instance_id = %inst.instance_id,
                 task_id = %inst.task_id,
@@ -1380,22 +1326,9 @@ impl InstanceRegistryServiceTrait for SmsServiceImpl {
         }
         let (accepted, stored_updated_at_ms) = self
             .instance_execution_index
-            .upsert_instance_record(inst.clone())
+            .upsert_instance_record(inst)
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
-        if accepted {
-            self.instance_execution_index
-                .project_instance_views(&inst, inst.updated_at_ms)
-                .await
-                .map_err(|e| Status::internal(e.to_string()))?;
-            if let Err(e) = self
-                .unified_events
-                .publish_instance_event(&inst, EventOp::Upsert)
-                .await
-            {
-                warn!(error = %e, instance_id = %inst.instance_id, "Publish unified instance event failed");
-            }
-        }
         Ok(Response::new(ReportInstanceResponse {
             accepted,
             stored_updated_at_ms,
@@ -1416,36 +1349,14 @@ impl InstanceRegistryServiceTrait for SmsServiceImpl {
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
         if accepted {
-            let inst = Instance {
-                instance_id: req.instance_id,
-                task_id: req.task_id,
-                node_uuid: String::new(),
-                status: crate::proto::sms::InstanceStatus::Terminated as i32,
-                created_at_ms: 0,
-                updated_at_ms: req.deleted_at_ms,
-                last_seen_ms: req.deleted_at_ms,
-                current_execution_id: String::new(),
-                metadata: std::collections::HashMap::new(),
-            };
-            if let Err(e) = self
-                .unified_events
-                .publish_instance_event(&inst, EventOp::Delete)
-                .await
-            {
-                warn!(
-                    error = %e,
-                    instance_id = %inst.instance_id,
-                    "Publish unified instance delete event failed"
-                );
-            }
             if let Err(error) = self
                 .mailbox_service
-                .mark_mailbox_orphaned(&format!("agent/{}", inst.instance_id))
+                .mark_mailbox_orphaned(&format!("agent/{}", req.instance_id))
                 .await
             {
                 warn!(
                     error = %error,
-                    instance_id = %inst.instance_id,
+                    instance_id = %req.instance_id,
                     "failed to mark agent mailbox orphaned after instance delete"
                 );
             }
@@ -1477,18 +1388,9 @@ impl ExecutionRegistryServiceTrait for SmsServiceImpl {
         }
         let (accepted, stored_updated_at_ms) = self
             .instance_execution_index
-            .upsert_execution_record(exe.clone())
+            .upsert_execution_record(exe)
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
-        if accepted {
-            if let Err(e) = self
-                .unified_events
-                .publish_execution_event(&exe, EventOp::Upsert)
-                .await
-            {
-                warn!(error = %e, execution_id = %exe.execution_id, "Publish unified execution event failed");
-            }
-        }
         Ok(Response::new(ReportExecutionResponse {
             accepted,
             stored_updated_at_ms,
@@ -1498,6 +1400,21 @@ impl ExecutionRegistryServiceTrait for SmsServiceImpl {
 
 #[tonic::async_trait]
 impl ExecutionIndexServiceTrait for SmsServiceImpl {
+    /// Aggregate persisted records rather than the freshness-filtered task index.
+    /// 汇总持久化记录，而非已经过滤过期项的任务索引。
+    async fn get_instance_overview(
+        &self,
+        _request: Request<crate::proto::sms::GetInstanceOverviewRequest>,
+    ) -> Result<Response<crate::proto::sms::InstanceOverview>, Status> {
+        let overview = crate::sms::instance_overview::read(
+            &self.instance_execution_index,
+            chrono::Utc::now().timestamp_millis(),
+        )
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?;
+        Ok(Response::new(overview))
+    }
+
     async fn list_task_instances(
         &self,
         request: Request<ListTaskInstancesRequest>,
@@ -1536,14 +1453,17 @@ impl ExecutionIndexServiceTrait for SmsServiceImpl {
         } else {
             req.limit as usize
         };
-        let (executions, next_page_token) = self
+        let page = self
             .instance_execution_index
             .list_instance_executions(&req.instance_id, limit, &req.page_token)
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
         Ok(Response::new(ListInstanceExecutionsResponse {
-            executions,
-            next_page_token,
+            executions: page.executions,
+            next_page_token: page.next_page_token,
+            retention_limited: page.retention.retention_limited,
+            evicted_before_started_at_ms: page.retention.evicted_before_started_at_ms,
+            retention_limit: page.retention.retention_limit as i32,
         }))
     }
 
@@ -1634,19 +1554,6 @@ impl ExecutionIndexServiceTrait for SmsServiceImpl {
         )
         .await
         .map_err(map_delete_execution_archive_error_to_status)?;
-        if let Some(execution) = result.deleted_execution.clone() {
-            if let Err(error) = self
-                .unified_events
-                .publish_execution_event(&execution, EventOp::Delete)
-                .await
-            {
-                warn!(
-                    error = %error,
-                    execution_id = %execution.execution_id,
-                    "Publish unified execution delete event failed"
-                );
-            }
-        }
         Ok(Response::new(DeleteExecutionResponse {
             found: result.deleted_execution.is_some(),
             deleted: result.deleted_execution.is_some(),
@@ -1944,6 +1851,7 @@ impl PlacementServiceTrait for SmsServiceImpl {
             req.max_candidates
         };
         let candidates = self
+            .placement_planner()
             .list_scored_placement_candidates()
             .await
             .map_err(Status::internal)?;
@@ -1994,23 +1902,6 @@ impl RouterFilterServiceTrait for SmsServiceImpl {
 }
 
 impl SmsServiceImpl {
-    async fn publish_node_topology_event(
-        &self,
-        node: &crate::proto::sms::Node,
-        op: EventOp,
-        failure_log: &'static str,
-    ) {
-        if let Err(e) = self.unified_events.publish_node_event(node, op).await {
-            warn!(error = %e, uuid = %node.uuid, "{failure_log}");
-        }
-    }
-
-    async fn publish_node_deleted_event(&self, node_uuid: &str, failure_log: &'static str) {
-        if let Err(e) = self.unified_events.publish_node_deleted(node_uuid).await {
-            warn!(error = %e, uuid = %node_uuid, "{failure_log}");
-        }
-    }
-
     async fn reconcile_assignments_after_node_change(&self, reason: &'static str) {
         if let Err(error) = self.reconcile_all_task_assignments().await {
             warn!(error = %error, "{reason}");
@@ -2024,3 +1915,9 @@ impl SmsServiceImpl {
         self.placement_state.get_node_penalty_snapshot(node_uuid)
     }
 }
+
+#[cfg(test)]
+mod shared_state_tests;
+
+#[cfg(test)]
+mod lifecycle_tests;

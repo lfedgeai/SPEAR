@@ -42,6 +42,7 @@ The local compose setup provisions a standalone RustFS container:
 - default object root: `local`
 - default local credential master key: `local-dev-master-key`
 - local compose builds `sms` and `spearlet` with the Cargo `dev` profile by default to keep RustFS-enabled startup practical on developer machines
+- local compose builds `spearlet` with `WASM_BACKEND=wasmi` by default; export `WASM_BACKEND=wasmedge` before startup if you want the WasmEdge image instead
 
 SMS connects to RustFS through these environment variables:
 
@@ -70,6 +71,18 @@ Optional overrides:
 docker compose -f deploy/docker/compose.local.yaml up -d --build
 ```
 
+To build the Wasmi variant of `spearlet` instead:
+
+```bash
+WASM_BACKEND=wasmi docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+If you also want the lighter Wasmi runtime target, add:
+
+```bash
+WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET=runtime docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
 After startup, you can verify that SMS is really using RustFS:
 
 ```bash
@@ -92,6 +105,15 @@ make e2e-compose
 
 ```bash
 docker compose \
+  -f deploy/docker/compose.local.yaml \
+  -f deploy/docker/compose.https.yaml \
+  up -d --build
+```
+
+To start the Wasmi variant with the HTTPS overlay:
+
+```bash
+WASM_BACKEND=wasmi docker compose \
   -f deploy/docker/compose.local.yaml \
   -f deploy/docker/compose.https.yaml \
   up -d --build

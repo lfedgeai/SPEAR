@@ -12,8 +12,20 @@
 
 ## 顶部设置
 
-- 主题：暗/亮切换使用 Ant Design 主题算法，所有控件自动适配
-- 时区：设置页选择后，页面所有时间按所选时区显示（包括任务与文件）
+- 主题：暗/亮切换。
+- 语言：顶栏和设置页均可选择跟随浏览器、简体中文或 English。切换即时生效且保留草稿，详见[界面语言偏好](ui-internationalization-zh.md)。语言不改变时区。
+
+## 列表概况
+
+- 资源列表在页面标题下使用紧凑的只读统计行，不再单独占用统计卡片，也不增加筛选入口。窄屏自动换行，复用现有主题与语言设置。
+- Credentials 复用原响应中未筛选的分类计数，显示总计、已启用、已禁用；已禁用使用中性色而非错误色。Projects 统计现有完整目录，包含子项目。两者都不额外发起概况请求。
+- Nodes、Tasks、Objects、MCP、AI Backends 和 AI Models 通过现有 API 仅请求一个条目，读取未筛选总数。搜索、分页和状态筛选不改变该总数；匹配结果数量仍留在列表内。
+- 明确保留统计范围：项目任务不含子项目；Objects 仅包含 `user_uploaded`，不含 ProjectFS；本地和远程模型页保留对应 hosting 范围。切换后端视图时，总数在后端与模型视图之间切换。
+- [ListSummary](../web-admin/src/features/shared/ListSummary.tsx) 只负责展示。[useListTotal](../web-admin/src/features/shared/useListTotal.ts) 在各资源查询族中缓存总数 15 秒，并在页面活跃期间每 15 秒刷新。API 调用、范围及刷新由页面管理；原资源缓存失效通知和成功的变更操作会刷新概况。
+- 加载时显示 `...`；缺失、无效或失败的计数显示 `-`，不伪造为零。MCP 降级后仅含内建能力的部分目录，不作为完整总数。
+- 高密度网格列表现在会保留一个最小内容宽度，在较窄视口下退回为横向滚动，避免元数据列互相挤压。对象目录还把更新时间放到操作按钮组上方，保证最密集的行布局依旧稳定。
+- Dashboard 保留概览卡片。Execution History 没有可靠总数，Task Instances 是逐步加载的详情视图，均不推算全局数量。只有已有可靠聚合数据时才展示状态细分。
+- [展示测试](../web-admin/src/features/shared/ListSummary.test.tsx)、[缓存测试](../web-admin/src/features/shared/useListTotal.test.tsx)及[页面集成测试](../web-admin/src/features/shared/ListSummaryPages.test.tsx)覆盖未知值、语言切换、范围隔离、搜索独立、刷新和部分目录。
 
 ## 节点（Nodes）
 
@@ -38,11 +50,21 @@
 - 页面默认展示 metadata，不在列表页直接展示对象内容
 - 当对象被引用或已被 pin 时，前端会禁用删除按钮
 
+## 项目选择
+
+- 已有项目但尚未选择时，内容区显示文件夹图标、“选择一个项目”标题、目录指引及次要创建按钮。
+- 项目目录为空时，改为“创建第一个项目”与主要创建按钮。URL 中的 `project_id` 不存在时显示“未找到项目”，即使目录为空也优先保留这一含义。
+- 两个创建入口共用原有根项目弹窗。显示引导不会自动选中项目或请求任务、文件资源；点击目录后只打开对应项目的内容。
+- 加载和请求失败保留独立的加载、重试状态，不会被误报为空目录。
+- 引导复用现有明暗主题和双语目录。在两栏布局断点以下，指引改为上方目录，而不是左侧。
+- [ProjectEmptyState](../web-admin/src/features/projects/ProjectEmptyState.tsx) 只负责展示；[ProjectsPage](../web-admin/src/features/projects/ProjectsPage.tsx) 继续管理查询、URL 选择及变更操作，不引入额外状态存储或通用空状态框架。
+- [页面测试](../web-admin/src/features/projects/ProjectsPage.test.tsx) 覆盖状态优先级、创建、选择、加载与重试、语言切换及无提前资源请求。
+
 ## 任务创建（Tasks → Create Task）
 
 - `Tasks` 主列表现在支持翻页，搜索后的结果集也会继续分页而不是只展示前若干条。
 - `Tasks` 列表的搜索、排序与分页现在由 SMS `TaskService` gRPC 接口直接处理，Web Admin 只补充副本统计等管理视图字段，避免重复实现查询逻辑。
-- 创建流程现在先进入 task template picker。
+- 选定模板后才打开新草稿，并请求创建表单所需的 MCP 目录。返回模板选择器会丢弃当前草稿；提交失败则保留输入和显式 MCP 选择，可直接重试。请求进行中，创建、返回和取消按钮均不可用。
 - 当前提供的模板包括：
   - `Binary`
   - `Script`
@@ -86,6 +108,14 @@
   - 可以为任务启用 MCP，并从 MCP registry 里选择该任务可见的 server
   - “默认启用” server 会映射到 `Task.config["mcp.default_enabled_server_ids"]`
   - “Allowed” server 会映射到 `Task.config["mcp.allowed_server_ids"]`，作为任务级上界
+
+## Task 与 Instance 详情页
+
+- `Task Detail` 页面现在新增 `Gateway sessions` 与 `Recent triggers` 两块运行时面板，统一通过 `/admin/api/tasks/{task_id}/gateway-*` 这组 Web Admin API 暴露，同时复用同一份 SMS gateway runtime handler 逻辑。
+- 在多 listener 部署下，这两块面板现在会复用 SMS HTTP gateway 写路径使用的同一份进程级 `SessionTriggerStore`，因此 Console 创建的 endpoint session 也能稳定出现在 Web Admin 里。
+- 选择某条 session 后，页面会展开一个内联 inspector，同屏展示聚合后的 session 快照与其关联 trigger outcome，方便运维直接定位 gateway admission 和 upstream 失败原因，而不必手工拼多条接口。
+- 当有界的内存热读模型已经淘汰较老的 session/trigger 记录时，Task 详情页会显式展示 retention 提示，不再把热视图伪装成完整历史。
+- `Instance Detail` 页面现在也会在 `recent executions` 已经发生 retention 裁剪时显示提示条，并提供跳转到 `Execution History` 的入口，以便查看更大范围的 task 级历史。
 
 ## MCP Servers
 
@@ -161,6 +191,9 @@
   - `DeepSeek API`、`TokenRhythm API` 和 `Other OpenAI Compatible` 只存在于 template picker，用来提供默认值而不是引入新的 provider family
 - OpenAI-compatible 模板在创建/更新时会统一收敛到 canonical remote `openai` provider family
 - OpenAI-compatible chat 模板现在会继承 canonical `openai` family 的默认值，因此 `supports_tools` 会默认开启；只有在明确确认某个 gateway 不支持 tool calling 时，才需要由操作员手动关闭。
+- `Qwen API` 的 chat 模板现在默认预填：
+  - `model = qwen4-max`
+  - `base_url = https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`
 - 当编辑已有的 OpenAI/Qwen chat backend 且其缺少 `supports_tools` 时，完整编辑器现在会显示一个可一键修复的提示，因为带工具的 cchat 会话否则可能会在模型路由前就被过滤掉。
 - `qwen` 现已出现在 remote provider 选择器中：
   - chat / 多模态理解走 `chat_http`
@@ -254,12 +287,41 @@
 ## Execution History
 
 - `Execution History` 现在支持基于当前 filter 的 cursor 翻页，筛选后的结果集也可以持续前后翻页查看。
+- 复选框仅选择当前页的终态记录（`completed`、`failed`、`cancelled`、`timeout`）。表头支持半选态，运行中记录不可选；选择记录与打开执行详情相互独立。
+- 选中记录后，列表标题原位替换为紧凑操作栏，显示数量、仅当前页、清空选择和删除。翻页、修改每页条数、应用/清空筛选或跳转至其他筛选 URL 都会清空选择，不支持跨页“选择全部筛选结果”。
+- 确认弹窗列出准确目标，键盘默认焦点在取消按钮。删除会永久清理执行归档记录、日志、captures、产物及其索引，但不会删除 Task、实例或 ProjectFS 文件；操作不可撤销。请求进行中禁止重复提交和改变列表范围。
+- 结果持续显示，直到主动关闭或列表范围改变。成功行从列表移除，失败行保留服务端原始错误，可再次确认并仅重试失败项。网络错误显示为结果未知，不声称服务端没有执行删除。清理不是原子事务，失败前可能已移除部分关联数据，重试会继续同一幂等清理链路。删除后页的全部记录后仍可通过分页返回。
+- `POST /admin/api/executions/batch-delete` 接收 `{"execution_ids":["id-1","id-2"]}`，返回 `{ "success": boolean, "results": [...] }`，按请求顺序为每个标识符返回既有单条删除响应。每批接受 1–100 个唯一、非空、无首尾空白且各不超过 256 bytes 的标识符，请求体上限为 64 KiB；开始删除前会校验整个请求。
+- [批量处理器](../src/sms/web_admin/execution_delete.rs) 以最多 4 路并发调用既有单条删除处理器和 SMS 清理链路。各项沿用服务端终态校验，已不存在的记录视为幂等成功；单项失败不取消其他项，整体成功只表示所有项成功，不代表事务原子性。单条删除接口保持不变，不引入 Group 实体、protobuf 变更或新依赖。
+- 页面局部状态集中在 [useExecutionDeletion](../web-admin/src/features/executions/useExecutionDeletion.ts) 中；表格按需启用选择功能，确认弹窗和持续结果由独立组件负责。回归测试包括：[UI 交互](../web-admin/src/features/executions/ExecutionHistoryBatch.test.tsx)、[API 序列化](../web-admin/src/api/control.test.ts) 和 [HTTP/RPC 清理链路](../src/sms/web_admin/execution_delete/tests.rs)。
 
 ## 常见问题
 
 - 下拉长期悬浮：已移除强制 `open`，恢复默认交互
 - Scheme 重置：当 URI 不包含 `://` 不再重置；对象资源统一使用对象引用，不再依赖 legacy 文件 URI
 - 对象选择弹窗：支持按对象 key 过滤、分页浏览与快速选择
+- 对象上传后现在会同时失效对象目录与任务可执行对象选择器缓存，并且重新打开选择弹窗时会强制刷新，因此新上传的 WASM 对象会立刻出现，不再需要等之前的五秒缓存窗口自然过期
+- 已新增 `web-admin/src/features/objects/ObjectsPage.test.tsx` 回归测试，覆盖“对象上传后，已经打开的可执行对象选择弹窗也会立刻刷新到新 WASM 列表”的场景
+
+## 共享外观
+
+Admin 与 Console 的色板现统一来自
+[共享主题](../packages/web-ui/src/theme.css)：低饱和绿色操作、柔和浅色表面、
+炭灰深色表面。Console 不再局部覆盖这些语义颜色。字体排版和主题选择
+保持共享，各自页面布局保持独立。后续应集中修改语义 token，
+而不是在页面 CSS 中另行覆盖。
+
+按钮、输入框、选择器和多行文本框复用共享基础控件。标准控件高 36px，
+紧凑按钮高 32px，粗指针设备上的控件高 44px，控件圆角为 6px、字号为 14px。
+纯图标按钮遵循相同密度。Console 按钮包装只提供局部 class 标记，不再维护另一套尺寸。
+原生表单属性、焦点样式、禁用状态及 ref 保持可用。
+密度 token 与色板选择器分离，避免明暗主题的选择器优先级覆盖粗指针尺寸。
+浏览器检查覆盖两个应用的明暗主题、桌面宽度和窄屏触控宽度。
+
+Console 运行时详情使用
+[请求隔离状态](../web-console/src/hooks/useInspectorRuntime.ts)。
+任务、endpoint 或连接状态变化后立即隐藏过期结果，迟到响应不能覆盖新选择。
+加载状态根据请求身份派生，不再在 effect 内同步重置状态；这不是任务缓存。
 
 ## 相关文档
 

@@ -38,6 +38,7 @@ impl TerminationState {
 pub struct TerminationRequestRegistry {
     scope: TerminationScope,
     inner: Arc<DashMap<String, Arc<TerminationState>>>,
+    changed: Arc<tokio::sync::Notify>,
 }
 
 impl TerminationRequestRegistry {
@@ -45,10 +46,11 @@ impl TerminationRequestRegistry {
         Self {
             scope,
             inner: Arc::new(DashMap::new()),
+            changed: Default::default(),
         }
     }
 
-    pub fn request_termination(&self, key: &str, errno: i32, message: Option<String>) {
+    fn request_termination(&self, key: &str, errno: i32, message: Option<String>) {
         let entry = self.inner.entry(key.to_string()).or_insert_with(|| {
             Arc::new(TerminationState {
                 terminated: AtomicBool::new(false),
@@ -57,14 +59,29 @@ impl TerminationRequestRegistry {
                 message: Mutex::new(None),
             })
         });
-        entry.terminated.store(true, Ordering::Release);
         *entry.message.lock() = message;
+        entry.terminated.store(true, Ordering::Release);
+        drop(entry);
+        self.changed.notify_waiters();
+    }
+
+    /// Register before checking state so termination cannot be lost between check and await.
+    /// 先注册通知再检查状态，避免检查与等待之间丢失终止信号。
+    pub async fn wait_for_termination(&self, key: &str) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if self.read_termination_request(key).is_some() {
+                return;
+            }
+            changed.await;
+        }
     }
 
     /// Clear one previously registered termination request.
     /// 清理一条先前登记的终止请求。
-    #[cfg_attr(not(any(test, feature = "wasmedge")), allow(dead_code))]
-    pub fn clear_termination_request(&self, key: &str) {
+    fn clear_termination_request(&self, key: &str) {
         self.inner.remove(key);
     }
 
@@ -102,7 +119,7 @@ pub fn register_execution_termination_request(
 
 /// Clear an execution-scoped termination request after the runtime consumes it.
 /// 在运行时消费完 execution 级终止请求后清理对应状态。
-#[cfg(feature = "wasmedge")]
+#[allow(dead_code)]
 pub fn clear_execution_termination_request(execution_id: &str) {
     execution_termination_registry().clear_termination_request(execution_id);
 }
@@ -113,6 +130,12 @@ pub fn register_instance_destruction_request(
     reason: Option<String>,
 ) {
     instance_termination_registry().request_termination(instance_id, errno, reason);
+}
+
+/// Clear an instance-scoped destruction request after the instance is fully stopped and removed.
+/// 在实例完成停止并移除后，清理对应的 instance 级销毁请求。
+pub fn clear_instance_destruction_request(instance_id: &str) {
+    instance_termination_registry().clear_termination_request(instance_id);
 }
 
 #[cfg(test)]
@@ -135,45 +158,55 @@ mod tests {
     #[test]
     fn test_exec_registry_mark_check_clear() {
         let exec_id = "exec-test-1";
-        let reg = execution_termination_registry();
-        reg.clear_termination_request(exec_id);
+        clear_execution_termination_request(exec_id);
 
-        assert!(reg.read_termination_request(exec_id).is_none());
+        assert!(execution_termination_registry()
+            .read_termination_request(exec_id)
+            .is_none());
 
-        reg.request_termination(exec_id, -11, Some("terminated".to_string()));
-        let s = reg.read_termination_request(exec_id).unwrap();
+        register_execution_termination_request(exec_id, -11, Some("terminated".to_string()));
+        let s = execution_termination_registry()
+            .read_termination_request(exec_id)
+            .unwrap();
         assert_eq!(s.scope, TerminationScope::Execution);
         assert_eq!(s.errno, -11);
         assert_eq!(s.message.as_deref(), Some("terminated"));
 
-        reg.clear_termination_request(exec_id);
-        assert!(reg.read_termination_request(exec_id).is_none());
+        clear_execution_termination_request(exec_id);
+        assert!(execution_termination_registry()
+            .read_termination_request(exec_id)
+            .is_none());
     }
 
     #[test]
     fn test_instance_registry_mark_check_clear() {
         let instance_id = "inst-test-1";
-        let reg = instance_termination_registry();
-        reg.clear_termination_request(instance_id);
+        clear_instance_destruction_request(instance_id);
 
-        assert!(reg.read_termination_request(instance_id).is_none());
+        assert!(instance_termination_registry()
+            .read_termination_request(instance_id)
+            .is_none());
 
-        reg.request_termination(instance_id, -123, Some("destroyed".to_string()));
-        let s = reg.read_termination_request(instance_id).unwrap();
+        register_instance_destruction_request(instance_id, -123, Some("destroyed".to_string()));
+        let s = instance_termination_registry()
+            .read_termination_request(instance_id)
+            .unwrap();
         assert_eq!(s.scope, TerminationScope::Instance);
         assert_eq!(s.errno, -123);
         assert_eq!(s.message.as_deref(), Some("destroyed"));
 
-        reg.clear_termination_request(instance_id);
-        assert!(reg.read_termination_request(instance_id).is_none());
+        clear_instance_destruction_request(instance_id);
+        assert!(instance_termination_registry()
+            .read_termination_request(instance_id)
+            .is_none());
     }
 
     #[test]
     fn test_default_host_api_prefers_execution_over_instance() {
         let exec_id = "exec-test-2";
         let instance_id = "inst-test-2";
-        execution_termination_registry().clear_termination_request(exec_id);
-        instance_termination_registry().clear_termination_request(instance_id);
+        clear_execution_termination_request(exec_id);
+        clear_instance_destruction_request(instance_id);
 
         register_execution_termination_request(exec_id, -libc::ECANCELED, Some("e".to_string()));
         register_instance_destruction_request(instance_id, -libc::ECANCELED, Some("i".to_string()));
@@ -186,7 +219,7 @@ mod tests {
         assert_eq!(s.scope, TerminationScope::Execution);
         assert_eq!(s.message.as_deref(), Some("e"));
 
-        execution_termination_registry().clear_termination_request(exec_id);
-        instance_termination_registry().clear_termination_request(instance_id);
+        clear_execution_termination_request(exec_id);
+        clear_instance_destruction_request(instance_id);
     }
 }

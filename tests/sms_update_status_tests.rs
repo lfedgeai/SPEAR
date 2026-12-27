@@ -11,10 +11,22 @@ async fn test_update_task_status_persists_and_returns_updated_task() {
         backend: "memory".to_string(),
         ..Default::default()
     })
-    .await;
+    .await
+    .unwrap();
 
-    // Register a task
+    // Register under an explicit Project / 在显式 Project 下注册任务
+    use spear_next::proto::sms::project_service_server::ProjectService;
+    let project = svc
+        .create_project(Request::new(spear_next::proto::sms::CreateProjectRequest {
+            parent_project_id: String::new(),
+            name: "status-test".into(),
+            description: String::new(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
     let req = RegisterTaskRequest {
+        project_id: project.project_id.clone(),
         name: "t".to_string(),
         description: "d".to_string(),
         priority: 2,
@@ -53,4 +65,5 @@ async fn test_update_task_status_persists_and_returns_updated_task() {
     let updated = resp.task.unwrap();
     assert_eq!(updated.task_id, task_id);
     assert_eq!(updated.status, TaskStatus::Active as i32);
+    assert_eq!(updated.project_id, project.project_id);
 }

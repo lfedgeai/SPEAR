@@ -1,9 +1,9 @@
 //! Validation helpers for unified AI backends / 统一 AI backend 的校验辅助
 
-use crate::ai_backend_types::{AllowedHosting, CanonicalBackendKind, CanonicalBackendProvider};
+use crate::ai_backend_types::{AllowedHosting, ApiProfile, ProviderName};
 use crate::sms::ai_backends::model::{
-    AiBackendHostingModel, AiBackendManagementModeModel, AiBackendPlacementRecordModel,
-    AiBackendRecordModel, AiBackendSpecModel,
+    AiBackendPlacementRecordModel, AiBackendRecordModel, AiBackendSpecModel, BackendHosting,
+    BackendManagementMode,
 };
 use crate::sms::services::error::SmsError;
 
@@ -11,15 +11,42 @@ use crate::sms::services::error::SmsError;
 pub fn validate_backend_record(record: &AiBackendRecordModel) -> Result<(), SmsError> {
     validate_non_empty(&record.backend_id, "backend_id")?;
     validate_non_empty(&record.display_name, "display_name")?;
-    validate_non_empty(&record.provider, "provider")?;
+    validate_non_empty(&record.provider_name, "provider_name")?;
     validate_non_empty(&record.model, "model")?;
-    validate_non_empty(&record.backend_kind, "backend_kind")?;
+    validate_non_empty(&record.api_profile, "api_profile")?;
     validate_backend_spec(&record.spec)?;
     validate_metadata_is_object(&record.metadata)?;
     validate_hosting_management_mode(record)?;
-    validate_backend_kind_for_hosting(record)?;
-    validate_backend_provider_for_kind(record)?;
+    validate_api_profile_for_hosting(record)?;
+    ProviderName::parse(&record.provider_name).map_err(SmsError::InvalidRequest)?;
     validate_record_spec_consistency(record)?;
+    validate_vllm_endpoint(record)?;
+    Ok(())
+}
+
+/// vLLM supports existing endpoints only; no process launch is implied by an empty URL.
+/// vLLM 仅支持已有 endpoint，空 URL 不表示可以启动进程。
+fn validate_vllm_endpoint(record: &AiBackendRecordModel) -> Result<(), SmsError> {
+    if !matches!(
+        ApiProfile::parse(&record.api_profile),
+        ApiProfile::Vllm | ApiProfile::VllmOpenAiCompatible
+    ) {
+        return Ok(());
+    }
+    if record.spec.base_url.trim().is_empty() {
+        return Err(SmsError::InvalidRequest(
+            "vLLM requires an existing endpoint; managed process launch is not supported".into(),
+        ));
+    }
+    if record
+        .metadata
+        .get("mode")
+        .is_some_and(|mode| mode.as_str() != Some("external_endpoint"))
+    {
+        return Err(SmsError::InvalidRequest(
+            "vLLM supports only mode=external_endpoint".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -34,9 +61,13 @@ pub fn validate_placement_record(record: &AiBackendPlacementRecordModel) -> Resu
 /// Validate the backend execution spec / 校验 backend 执行规格
 pub fn validate_backend_spec(spec: &AiBackendSpecModel) -> Result<(), SmsError> {
     validate_non_empty(&spec.name, "spec.name")?;
-    validate_non_empty(&spec.kind, "spec.kind")?;
-    validate_non_empty(&spec.provider, "spec.provider")?;
+    validate_non_empty(&spec.api_profile, "spec.api_profile")?;
+    validate_non_empty(&spec.provider_name, "spec.provider_name")?;
     validate_non_empty(&spec.model, "spec.model")?;
+    ProviderName::parse(&spec.provider_name).map_err(SmsError::InvalidRequest)?;
+    ApiProfile::parse(&spec.api_profile)
+        .validate_capabilities(&spec.operations, &spec.transports)
+        .map_err(SmsError::InvalidRequest)?;
     if spec.operations.is_empty() {
         return Err(SmsError::InvalidRequest(
             "spec.operations must not be empty".to_string(),
@@ -74,13 +105,8 @@ fn validate_non_empty(value: &str, field_name: &str) -> Result<(), SmsError> {
 fn validate_hosting_management_mode(record: &AiBackendRecordModel) -> Result<(), SmsError> {
     let matches = matches!(
         (record.hosting, record.management_mode),
-        (
-            AiBackendHostingModel::Remote,
-            AiBackendManagementModeModel::SmsRemote
-        ) | (
-            AiBackendHostingModel::Local,
-            AiBackendManagementModeModel::SmsLocal
-        )
+        (BackendHosting::Remote, BackendManagementMode::SmsRemote)
+            | (BackendHosting::Local, BackendManagementMode::SmsLocal)
     );
     if matches {
         Ok(())
@@ -91,50 +117,30 @@ fn validate_hosting_management_mode(record: &AiBackendRecordModel) -> Result<(),
     }
 }
 
-fn validate_backend_kind_for_hosting(record: &AiBackendRecordModel) -> Result<(), SmsError> {
-    let kind = CanonicalBackendKind::parse(&record.backend_kind);
+fn validate_api_profile_for_hosting(record: &AiBackendRecordModel) -> Result<(), SmsError> {
+    let api_profile = ApiProfile::parse(&record.api_profile);
 
     match record.hosting {
-        AiBackendHostingModel::Remote if kind.allowed_hosting() == AllowedHosting::LocalOnly => {
+        BackendHosting::Remote if api_profile.allowed_hosting() == AllowedHosting::LocalOnly => {
             Err(SmsError::InvalidRequest(format!(
-                "backend_kind {} is local-only and cannot be used with remote hosting",
-                record.backend_kind
+                "api_profile {} is local-only and cannot be used with remote hosting",
+                record.api_profile
             )))
         }
-        AiBackendHostingModel::Local if kind.allowed_hosting() == AllowedHosting::RemoteOnly => {
+        BackendHosting::Local if api_profile.allowed_hosting() == AllowedHosting::RemoteOnly => {
             Err(SmsError::InvalidRequest(format!(
-                "backend_kind {} is remote-only and cannot be used with local hosting",
-                record.backend_kind
+                "api_profile {} is remote-only and cannot be used with local hosting",
+                record.api_profile
             )))
         }
         _ => Ok(()),
     }
 }
 
-/// Validate that one provider is allowed for the selected backend kind.
-/// 校验所选 backend kind 是否允许当前 provider。
-fn validate_backend_provider_for_kind(record: &AiBackendRecordModel) -> Result<(), SmsError> {
-    let kind = CanonicalBackendKind::parse(&record.backend_kind);
-    let provider = CanonicalBackendProvider::parse(&record.provider);
-    if matches!(provider, CanonicalBackendProvider::Unknown(_)) {
-        return Err(SmsError::InvalidRequest(format!(
-            "backend provider {} is not supported",
-            record.provider
-        )));
-    }
-    if kind.supports_provider(&provider) {
-        return Ok(());
-    }
-    Err(SmsError::InvalidRequest(format!(
-        "backend provider {} is not supported for backend_kind {}",
-        record.provider, record.backend_kind
-    )))
-}
-
 fn validate_record_spec_consistency(record: &AiBackendRecordModel) -> Result<(), SmsError> {
-    if record.provider.trim() != record.spec.provider.trim() {
+    if record.provider_name.trim() != record.spec.provider_name.trim() {
         return Err(SmsError::InvalidRequest(
-            "provider and spec.provider must match".to_string(),
+            "provider_name and spec.provider_name must match".to_string(),
         ));
     }
     if record.model.trim() != record.spec.model.trim() {
@@ -142,9 +148,9 @@ fn validate_record_spec_consistency(record: &AiBackendRecordModel) -> Result<(),
             "model and spec.model must match".to_string(),
         ));
     }
-    if record.backend_kind.trim() != record.spec.kind.trim() {
+    if record.api_profile.trim() != record.spec.api_profile.trim() {
         return Err(SmsError::InvalidRequest(
-            "backend_kind and spec.kind must match".to_string(),
+            "api_profile and spec.api_profile must match".to_string(),
         ));
     }
 
@@ -156,9 +162,7 @@ fn validate_record_spec_consistency(record: &AiBackendRecordModel) -> Result<(),
         ));
     }
 
-    if matches!(record.hosting, AiBackendHostingModel::Remote)
-        && record.spec.base_url.trim().is_empty()
-    {
+    if matches!(record.hosting, BackendHosting::Remote) && record.spec.base_url.trim().is_empty() {
         return Err(SmsError::InvalidRequest(
             "remote backends require spec.base_url".to_string(),
         ));
@@ -171,21 +175,21 @@ fn validate_record_spec_consistency(record: &AiBackendRecordModel) -> Result<(),
 mod tests {
     use super::*;
     use crate::sms::ai_backends::model::{
-        AiBackendDesiredStateModel, AiBackendHostingModel, AiBackendManagementModeModel,
+        BackendDesiredState, BackendHosting, BackendManagementMode,
     };
     use std::collections::BTreeMap;
 
     fn sample_spec() -> AiBackendSpecModel {
         AiBackendSpecModel {
             name: "backend-1".to_string(),
-            kind: "openai-compatible".to_string(),
-            operations: vec!["chat".to_string()],
+            api_profile: "chat_http".to_string(),
+            operations: vec!["chat_completions".to_string()],
             features: vec!["stream".to_string()],
             transports: vec!["http".to_string()],
             weight: 1,
             priority: 0,
             base_url: "https://example.com".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt-4.1".to_string(),
             credential_ref: "cred-1".to_string(),
             origin: 0,
@@ -198,12 +202,12 @@ mod tests {
         let record = AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "openai-compatible".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: Some("cred-1".to_string()),
             spec: sample_spec(),
             labels: BTreeMap::new(),
@@ -214,7 +218,9 @@ mod tests {
         };
 
         let err = validate_backend_record(&record).expect_err("metadata should fail");
-        assert!(matches!(err, SmsError::InvalidRequest(_)));
+        assert!(
+            matches!(err, SmsError::InvalidRequest(message) if message == "metadata must be a JSON object")
+        );
     }
 
     #[test]
@@ -222,17 +228,17 @@ mod tests {
         let record = AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "chat_http".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsLocal,
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsLocal,
             credential_ref: Some("cred-1".to_string()),
             spec: AiBackendSpecModel {
-                kind: "chat_http".to_string(),
+                api_profile: "chat_http".to_string(),
                 operations: vec!["chat_completions".to_string()],
-                provider: "openai".to_string(),
+                provider_name: "openai".to_string(),
                 model: "gpt-4.1".to_string(),
                 base_url: "https://api.openai.com/v1".to_string(),
                 credential_ref: "cred-1".to_string(),
@@ -251,21 +257,21 @@ mod tests {
     }
 
     #[test]
-    fn rejects_remote_with_local_only_backend_kind() {
+    fn rejects_remote_with_local_only_api_profile() {
         let record = AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "llamacpp".to_string(),
+            provider_name: "llamacpp".to_string(),
             model: "qwen".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "llamacpp".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            hosting: BackendHosting::Remote,
+            api_profile: "llamacpp".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: None,
             spec: AiBackendSpecModel {
-                kind: "llamacpp".to_string(),
+                api_profile: "llamacpp".to_string(),
                 operations: vec!["chat_completions".to_string()],
-                provider: "llamacpp".to_string(),
+                provider_name: "llamacpp".to_string(),
                 model: "qwen".to_string(),
                 base_url: "https://example.com".to_string(),
                 credential_ref: String::new(),
@@ -284,22 +290,22 @@ mod tests {
     }
 
     #[test]
-    fn allows_local_ollama_chat_backend_kind() {
+    fn allows_local_ollama_chat_api_profile() {
         let record = AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "ollama".to_string(),
-            model: "llama3.1:8b".to_string(),
-            hosting: AiBackendHostingModel::Local,
-            backend_kind: "ollama_chat".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsLocal,
+            provider_name: "ollama".to_string(),
+            model: "llama3".to_string(),
+            hosting: BackendHosting::Local,
+            api_profile: "ollama_chat".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsLocal,
             credential_ref: None,
             spec: AiBackendSpecModel {
-                kind: "ollama_chat".to_string(),
+                api_profile: "ollama_chat".to_string(),
                 operations: vec!["chat_completions".to_string()],
-                provider: "ollama".to_string(),
-                model: "llama3.1:8b".to_string(),
+                provider_name: "ollama".to_string(),
+                model: "llama3".to_string(),
                 base_url: "http://127.0.0.1:11434".to_string(),
                 credential_ref: String::new(),
                 ..sample_spec()
@@ -315,22 +321,22 @@ mod tests {
     }
 
     #[test]
-    fn rejects_provider_kind_mismatch() {
+    fn accepts_provider_identity_independently_of_profile() {
         let record = AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "ollama".to_string(),
-            model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "chat_http".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            provider_name: "ollama".to_string(),
+            model: "llama3".to_string(),
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: Some("cred-1".to_string()),
             spec: AiBackendSpecModel {
-                kind: "chat_http".to_string(),
+                api_profile: "chat_http".to_string(),
                 operations: vec!["chat_completions".to_string()],
-                provider: "ollama".to_string(),
-                model: "gpt-4.1".to_string(),
+                provider_name: "ollama".to_string(),
+                model: "llama3".to_string(),
                 base_url: "https://example.com/v1".to_string(),
                 credential_ref: "cred-1".to_string(),
                 ..sample_spec()
@@ -342,11 +348,7 @@ mod tests {
             updated_at_ms: 1,
         };
 
-        let err = validate_backend_record(&record).expect_err("provider-kind mismatch should fail");
-        assert!(matches!(err, SmsError::InvalidRequest(_)));
-        assert!(err
-            .to_string()
-            .contains("backend provider ollama is not supported for backend_kind"));
+        validate_backend_record(&record).expect("identity does not restrict protocol support");
     }
 
     #[test]
@@ -355,7 +357,9 @@ mod tests {
         spec.deployment_id = "legacy-deployment".to_string();
 
         let err = validate_backend_spec(&spec).expect_err("legacy deployment_id should fail");
-        assert!(matches!(err, SmsError::InvalidRequest(_)));
+        assert!(
+            matches!(err, SmsError::InvalidRequest(message) if message.contains("deployment_id"))
+        );
     }
 
     #[test]
@@ -363,18 +367,18 @@ mod tests {
         let record = AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "openai".to_string(),
-            model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "chat_http".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            provider_name: "openai".to_string(),
+            model: "gpt-4o".to_string(),
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: Some("cred-1".to_string()),
             spec: AiBackendSpecModel {
-                kind: "chat_http".to_string(),
+                api_profile: "chat_http".to_string(),
                 operations: vec!["chat_completions".to_string()],
-                provider: "azure-openai".to_string(),
-                model: "gpt-4.1".to_string(),
+                provider_name: "azure-openai".to_string(),
+                model: "gpt-4o".to_string(),
                 base_url: "https://api.openai.com/v1".to_string(),
                 credential_ref: "cred-1".to_string(),
                 ..sample_spec()

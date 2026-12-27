@@ -7,8 +7,8 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::sms::ai_backends::model::{
-    AiBackendDesiredStateModel, AiBackendHostingModel, AiBackendManagementModeModel,
-    AiBackendRecordModel, AiBackendSpecModel,
+    AiBackendRecordModel, AiBackendSpecModel, BackendDesiredState, BackendHosting,
+    BackendManagementMode,
 };
 use crate::sms::ai_backends::repository::AiBackendRepository;
 use crate::sms::ai_backends::validator::validate_backend_record;
@@ -18,16 +18,16 @@ use crate::sms::services::error::SmsError;
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateAiBackendInput {
     pub display_name: String,
-    pub provider: String,
+    pub provider_name: String,
     pub model: String,
-    pub hosting: AiBackendHostingModel,
-    pub backend_kind: String,
-    pub management_mode: AiBackendManagementModeModel,
+    pub hosting: BackendHosting,
+    pub api_profile: String,
+    pub management_mode: BackendManagementMode,
     pub credential_ref: Option<String>,
     pub spec: AiBackendSpecModel,
     pub labels: BTreeMap<String, String>,
     pub metadata: serde_json::Value,
-    pub desired_state: AiBackendDesiredStateModel,
+    pub desired_state: BackendDesiredState,
 }
 
 /// Input used to update a backend / 更新 backend 的输入
@@ -35,16 +35,16 @@ pub struct CreateAiBackendInput {
 pub struct UpdateAiBackendInput {
     pub backend_id: String,
     pub display_name: String,
-    pub provider: String,
+    pub provider_name: String,
     pub model: String,
-    pub hosting: AiBackendHostingModel,
-    pub backend_kind: String,
-    pub management_mode: AiBackendManagementModeModel,
+    pub hosting: BackendHosting,
+    pub api_profile: String,
+    pub management_mode: BackendManagementMode,
     pub credential_ref: Option<String>,
     pub spec: AiBackendSpecModel,
     pub labels: BTreeMap<String, String>,
     pub metadata: serde_json::Value,
-    pub desired_state: AiBackendDesiredStateModel,
+    pub desired_state: BackendDesiredState,
 }
 
 /// Backend CRUD service / backend CRUD 服务
@@ -69,10 +69,10 @@ impl AiBackendService {
         let record = AiBackendRecordModel {
             backend_id: backend_id.clone(),
             display_name: input.display_name,
-            provider: input.provider,
+            provider_name: input.provider_name,
             model: input.model,
             hosting: input.hosting,
-            backend_kind: input.backend_kind,
+            api_profile: input.api_profile,
             desired_state: input.desired_state,
             management_mode: input.management_mode,
             credential_ref: input.credential_ref,
@@ -100,10 +100,10 @@ impl AiBackendService {
         let record = AiBackendRecordModel {
             backend_id: existing.backend_id.clone(),
             display_name: input.display_name,
-            provider: input.provider,
+            provider_name: input.provider_name,
             model: input.model,
             hosting: input.hosting,
-            backend_kind: input.backend_kind,
+            api_profile: input.api_profile,
             desired_state: input.desired_state,
             management_mode: input.management_mode,
             credential_ref: input.credential_ref,
@@ -162,7 +162,7 @@ impl AiBackendService {
     pub async fn set_desired_state(
         &self,
         backend_id: &str,
-        desired_state: AiBackendDesiredStateModel,
+        desired_state: BackendDesiredState,
     ) -> Result<AiBackendRecordModel, SmsError> {
         let mut record = self
             .repository
@@ -180,9 +180,9 @@ impl AiBackendService {
 /// Normalize backend spec fields owned by the control plane / 归一化由控制面托管的 spec 字段
 fn normalize_spec(mut spec: AiBackendSpecModel, backend_id: &str) -> AiBackendSpecModel {
     spec.name = AiBackendSpecModel::generated_name(backend_id);
-    spec.provider = spec.provider.trim().to_string();
+    spec.provider_name = spec.provider_name.trim().to_string();
     spec.model = spec.model.trim().to_string();
-    spec.kind = spec.kind.trim().to_string();
+    spec.api_profile = spec.api_profile.trim().to_string();
     spec
 }
 
@@ -195,22 +195,22 @@ mod tests {
     fn sample_create_input() -> CreateAiBackendInput {
         CreateAiBackendInput {
             display_name: "OpenAI Prod".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "openai-compatible".to_string(),
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: Some("cred-1".to_string()),
             spec: AiBackendSpecModel {
                 name: "ignored".to_string(),
-                kind: "openai-compatible".to_string(),
-                operations: vec!["chat".to_string()],
+                api_profile: "chat_http".to_string(),
+                operations: vec!["chat_completions".to_string()],
                 features: vec!["stream".to_string()],
                 transports: vec!["http".to_string()],
                 weight: 1,
                 priority: 0,
                 base_url: "https://example.com".to_string(),
-                provider: "openai".to_string(),
+                provider_name: "openai".to_string(),
                 model: "gpt-4.1".to_string(),
                 credential_ref: "cred-1".to_string(),
                 origin: 0,
@@ -218,7 +218,7 @@ mod tests {
             },
             labels: BTreeMap::new(),
             metadata: serde_json::json!({}),
-            desired_state: AiBackendDesiredStateModel::Enabled,
+            desired_state: BackendDesiredState::Enabled,
         }
     }
 

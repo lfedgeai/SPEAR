@@ -1,6 +1,16 @@
-# Spear Canonical IR (Multi-Operation / Multi-Modal)
+# Spear AI Request/Response IR (Multi-Operation / Multi-Modal)
 
 This document specifies the recommended “canonical intermediate representation (IR)” used by the Spear adapter layer. It is the stable contract between hostcall/session inputs and backend-specific requests.
+
+## Implemented Types
+
+The engine uses [`AiRequest` and `AiResponse`](../../src/spearlet/execution/ai/ir.rs).
+These names describe their role, without compatibility aliases. Renaming the Rust types does
+not change serialized JSON fields or guest ABI. `AiResponse` contains `version`, `request_id`,
+`operation`, a backend name, optional `BackendResponseMetadata`, `ResultPayload`, and optional
+raw bytes. The host API separately encodes the guest-facing response; it does not expose the
+entire engine response automatically. The field recommendations below are design proposals,
+not a claim that every proposed field or operation is implemented.
 
 ## 1. Goals
 
@@ -15,7 +25,7 @@ This document specifies the recommended “canonical intermediate representation
 All AI-related hostcalls should normalize into a unified request envelope:
 
 ```text
-CanonicalRequestEnvelope
+AiRequest
   - meta
   - routing
   - requirements
@@ -23,7 +33,7 @@ CanonicalRequestEnvelope
   - payload (oneof)
 ```
 
-### 2.1 CanonicalRequestEnvelope (recommended fields)
+### 2.1 AiRequest (recommended fields)
 
 - `version: u32`
 - `request_id: String` (or u64)
@@ -51,7 +61,7 @@ Notes:
 - `payload` lives inside the envelope and should align with `operation` (typically 1:1). Payload skeletons are defined in `operations-en.md`.
 - Large binaries should not be embedded directly into JSON fields; use `MediaRef` (e.g., `object_ref`) to reference data locations (see Section 3).
 
-### 2.2 CanonicalResponseEnvelope (recommended fields)
+### 2.2 AiResponse (recommended fields)
 
 Responses should also be wrapped for uniform consumption, observability, and error handling:
 

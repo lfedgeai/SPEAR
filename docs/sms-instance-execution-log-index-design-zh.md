@@ -1,5 +1,9 @@
 # SMS Instance / Execution / Log 索引细节设计（面向 UI 与未来 MQ）
 
+> 历史方案，非当前实现。索引已改为[显式原子提交](instance-execution-index-commits-zh.md)，公共事件设施已[退役](event-transport-retirement-zh.md)。
+>
+> Historical proposal, not the current implementation. Indexes now use [explicit atomic commits](instance-execution-index-commits-en.md); the public event transport is [retired](event-transport-retirement-en.md).
+
 ## 背景
 
 UI 需求：
@@ -7,11 +11,11 @@ UI 需求：
 - 在 UI 选择某个 task 后，展示该 task 当前有哪些运行中的 instance（以及它们所在 node）。
 - 用户进一步选择 instance 后，能够查看该 instance 相关的“现有 log”（用于排障与追踪）。
 
-仓库现状（已存在的相关能力）：
+当时的仓库背景：
 
 - SMS 统一事件（Unified Events）内核与订阅接口已具备，采用 durable replay + live fanout（KV outbox + broadcast）的最小可用模式：
   - 设计：[sms-unified-events-design-zh.md](./sms-unified-events-design-zh.md)
-  - 实现：[unified_events.rs](../src/sms/unified_events.rs)、[service.rs](../src/sms/service.rs)
+  - 原实现：`unified_events.rs` 与 `service.rs` 中的订阅 RPC（现均已删除 / both removed）
 - Spearlet invocation/execution 的协议已明确，且响应包含 `execution_id` 与 `instance_id`，并可流式输出：
   - [function.proto](../proto/spearlet/function.proto)
 - 日志系统已有“按 execution 持久化/分页/tail/下载”的设计文档：
@@ -173,7 +177,7 @@ Key：
 
 ## 事件模型与 stream taxonomy（与 Unified Events 对齐）
 
-SMS 统一事件已具备 `ResourceType::INSTANCE` 与 `ResourceType::EXECUTION`（见 [events.proto](../proto/sms/events.proto)）。
+当时 SMS 统一事件包含 `ResourceType::INSTANCE` 与 `ResourceType::EXECUTION`（原 `events.proto` 已删除 / original protocol removed）。
 
 建议采用你们当前已实现的多流写入策略（避免复杂服务器端过滤）：
 

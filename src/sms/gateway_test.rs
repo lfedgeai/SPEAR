@@ -27,7 +27,10 @@ async fn create_mock_gateway_state() -> GatewayState {
         .to_string_lossy()
         .to_string();
 
+    let consumers = crate::sms::object_consumers::test_object_consumer_repository();
     GatewayState {
+        project_client: crate::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+        project_fs_client: crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
         config: Arc::new(crate::sms::config::SmsConfig::default()),
         node_client: NodeServiceClient::new(channel.clone()),
         task_client: TaskServiceClient::new(channel.clone()),
@@ -47,11 +50,12 @@ async fn create_mock_gateway_state() -> GatewayState {
         ai_backend_control_plane_client:
             crate::proto::sms::ai_backend_control_plane_service_client::AiBackendControlPlaneServiceClient::new(channel.clone()),
         admin_credential_client: AdminCredentialServiceClient::new(channel.clone()),
-        stream_sessions: crate::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: crate::sms::gateway::ExecutionStreamPool::new(),
+        session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStore::default(),
+        execution_stream_registry: crate::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone(), consumers.clone()).await.expect("initialize test Objects store"),
+        object_consumer_repository: consumers,
     }
 }
 
@@ -78,6 +82,19 @@ async fn test_gateway_state_clone() {
     assert!(std::mem::size_of_val(&cloned_state.node_client) > 0);
     assert!(std::mem::size_of_val(&cloned_state.task_client) > 0);
     assert!(std::mem::size_of_val(&cloned_state.placement_client) > 0);
+
+    // Cloning a gateway must share resources, not duplicate their heap contents.
+    // 克隆网关必须共享资源，而不是复制它们的堆内容。
+    assert!(Arc::ptr_eq(&state.config, &cloned_state.config));
+    assert!(Arc::ptr_eq(&state.blob_store, &cloned_state.blob_store));
+    assert!(Arc::ptr_eq(
+        &state.object_consumer_repository,
+        &cloned_state.object_consumer_repository,
+    ));
+    assert_eq!(
+        state.execution_stream_registry.shared_identity(),
+        cloned_state.execution_stream_registry.shared_identity(),
+    );
 }
 
 #[tokio::test]
@@ -111,18 +128,30 @@ async fn test_gateway_router_with_different_states() {
 
 #[tokio::test]
 async fn test_gateway_state_memory_usage() {
-    // Test gateway state memory usage / 测试网关状态内存使用
+    // Measure inline layout only; this does not measure shared heap allocations.
+    // 仅测量内联布局，不包含共享资源的堆分配。
     let state = create_mock_gateway_state().await;
     let state_size = std::mem::size_of_val(&state);
 
-    // Gateway state should stay reasonably compact even as the gateway accumulates more shared
-    // clients and stores. Keep a guardrail, but allow modest structural growth.
-    // 网关状态即使随着 gateway 增加共享 client 和 store，也应保持相对紧凑。这里保留一个护栏，
-    // 但允许适度的结构性增长。
+    // Keep the pre-Project budget; allow only two standard RPC clients and one Arc handle.
+    // 保留 Project 引入前的预算，仅增加两个标准 RPC 客户端和一个 Arc 句柄的额度。
+    const PRE_PROJECT_BUDGET_BYTES: usize = 2560;
+    let client_bytes = std::mem::size_of::<NodeServiceClient<Channel>>();
+    let repository_handle_bytes =
+        std::mem::size_of::<Arc<crate::sms::object_consumers::ObjectConsumerRepository>>();
+    assert_eq!(std::mem::size_of_val(&state.project_client), client_bytes);
+    assert_eq!(
+        std::mem::size_of_val(&state.project_fs_client),
+        client_bytes
+    );
+    assert_eq!(
+        std::mem::size_of_val(&state.object_consumer_repository),
+        repository_handle_bytes,
+    );
+    let budget_bytes = PRE_PROJECT_BUDGET_BYTES + 2 * client_bytes + repository_handle_bytes;
     assert!(
-        state_size <= 2560,
-        "Gateway state uses too much memory: {} bytes",
-        state_size
+        state_size <= budget_bytes,
+        "Gateway state inline size {state_size} bytes exceeds budget {budget_bytes} bytes"
     );
 }
 
@@ -185,7 +214,10 @@ async fn test_gateway_state_with_different_endpoints() {
             .join(format!("spear-sms-objects-{}", Uuid::new_v4()))
             .to_string_lossy()
             .to_string();
+        let consumers = crate::sms::object_consumers::test_object_consumer_repository();
         let state = GatewayState {
+            project_client: crate::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+            project_fs_client: crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
             config: Arc::new(crate::sms::config::SmsConfig::default()),
             node_client,
             task_client,
@@ -205,11 +237,12 @@ async fn test_gateway_state_with_different_endpoints() {
             ai_backend_control_plane_client:
                 crate::proto::sms::ai_backend_control_plane_service_client::AiBackendControlPlaneServiceClient::new(channel.clone()),
             admin_credential_client,
-            stream_sessions: crate::sms::gateway::StreamSessionStore::new(),
-            execution_stream_pool: crate::sms::gateway::ExecutionStreamPool::new(),
+            session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStore::default(),
+            execution_stream_registry: crate::sms::gateway::ExecutionStreamRegistry::new(),
             cancel_token: CancellationToken::new(),
             max_upload_bytes: 64 * 1024 * 1024,
-            blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+            blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone(), consumers.clone()).await.expect("initialize test Objects store"),
+            object_consumer_repository: consumers,
         };
 
         // State should be created successfully with any endpoint / 任何端点都应该成功创建状态

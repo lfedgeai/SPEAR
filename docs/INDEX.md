@@ -7,7 +7,8 @@
 | 文档 / Document | 英文版 / English | 中文版 / Chinese | 描述 / Description |
 |---|---|---|---|
 | System Architecture Diagram | - | - | 架构图：`docs/diagrams/spear-architecture.png` |
-| Project Architecture Overview | [project-architecture-overview-en.md](./project-architecture-overview-en.md) | [project-architecture-overview-zh.md](./project-architecture-overview-zh.md) | 项目架构全面概述 |
+| Current module owners | [English](module-owners-en.md) | [中文](module-owners-zh.md) | Current extension and verification points / 当前扩展与验证入口 |
+| Historical project overview | [English](project-architecture-overview-en.md) | [中文](project-architecture-overview-zh.md) | Earlier architecture / 历史架构概述 |
 | Task Execution Model | [task-execution-model-en.md](./task-execution-model-en.md) | [task-execution-model-zh.md](./task-execution-model-zh.md) | Task 执行模型与方案 A 约定 |
 | SMS Terminology | [sms-terminology-en.md](./sms-terminology-en.md) | [sms-terminology-zh.md](./sms-terminology-zh.md) | SMS术语和架构说明 |
 | AI Backends Configuration | [llm-backends-configuration-en.md](./llm-backends-configuration-en.md) | [llm-backends-configuration-zh.md](./llm-backends-configuration-zh.md) | AI backend/credentials 配置说明与示例 |
@@ -20,17 +21,17 @@
 
 | 文档 / Document | 英文版 / English | 中文版 / Chinese | 描述 / Description |
 |---|---|---|---|
-| KV Abstraction | [kv-abstraction-en.md](./kv-abstraction-en.md) | [kv-abstraction-zh.md](./kv-abstraction-zh.md) | KV抽象层设计与实现 |
-| KV Factory Pattern | [kv-factory-pattern-en.md](./kv-factory-pattern-en.md) | [kv-factory-pattern-zh.md](./kv-factory-pattern-zh.md) | KV工厂模式实现 |
-| Unified KV Architecture | [unified-kv-architecture-en.md](./unified-kv-architecture-en.md) | [unified-kv-architecture-zh.md](./unified-kv-architecture-zh.md) | 统一KV存储架构 |
-| RocksDB Support | [rocksdb-support-en.md](./rocksdb-support-en.md) | [rocksdb-support-zh.md](./rocksdb-support-zh.md) | RocksDB集成支持 |
-| KV Testing Architecture | [kv-testing-architecture-en.md](./kv-testing-architecture-en.md) | [kv-testing-architecture-zh.md](./kv-testing-architecture-zh.md) | KV测试架构设计 |
+| KV Abstraction | [kv-abstraction-en.md](./kv-abstraction-en.md) | [kv-abstraction-zh.md](./kv-abstraction-zh.md) | 当前 KV 抽象与 RocksDB + Memory 模型 |
+| KV Factory Pattern | [kv-factory-pattern-en.md](./kv-factory-pattern-en.md) | [kv-factory-pattern-zh.md](./kv-factory-pattern-zh.md) | 历史工厂模式背景，现行实现以显式配置为主 |
+| Unified KV Architecture | [unified-kv-architecture-en.md](./unified-kv-architecture-en.md) | [unified-kv-architecture-zh.md](./unified-kv-architecture-zh.md) | 统一 KV 存储架构与当前配置方式 |
+| RocksDB Support | [rocksdb-support-en.md](./rocksdb-support-en.md) | [rocksdb-support-zh.md](./rocksdb-support-zh.md) | 当前 RocksDB 持久化后端说明 |
+| KV Testing Architecture | [kv-testing-architecture-en.md](./kv-testing-architecture-en.md) | [kv-testing-architecture-zh.md](./kv-testing-architecture-zh.md) | 当前 KV 测试矩阵与验证策略 |
 
 ### ⚙️ Service Layer / 服务层
 
 | 文档 / Document | 英文版 / English | 中文版 / Chinese | 描述 / Description |
 |---|---|---|---|
-| Task API Refactor | [task-api-refactor-en.md](./task-api-refactor-en.md) | [task-api-refactor-zh.md](./task-api-refactor-zh.md) | Task API重构文档 |
+| Task API Refactor | [task-api-refactor-en.md](./task-api-refactor-en.md) | [task-api-refactor-zh.md](./task-api-refactor-zh.md) | Task API 历史重构记录 |
 | Task List Filtering | [task-filter-refactoring-en.md](./task-filter-refactoring-en.md) | [task-filter-refactoring-zh.md](./task-filter-refactoring-zh.md) | Task 列表过滤与分页实现说明 |
 | Task Service Optimization | [task-service-optimization-en.md](./task-service-optimization-en.md) | [task-service-optimization-zh.md](./task-service-optimization-zh.md) | Task服务优化文档 |
 | Resource Service Refactoring | [resource-service-refactoring-en.md](./resource-service-refactoring-en.md) | [resource-service-refactoring-zh.md](./resource-service-refactoring-zh.md) | 资源服务代码重构指南 |
@@ -73,7 +74,7 @@
 
 | 文档 / Document | 英文版 / English | 中文版 / Chinese | 描述 / Description |
 |---|---|---|---|
-| gRPC API Implementation | [grpc-api-implementation-en.md](./grpc-api-implementation-en.md) | [grpc-api-implementation-zh.md](./grpc-api-implementation-zh.md) | gRPC API实现文档 |
+| gRPC API Implementation | [grpc-api-implementation-en.md](./grpc-api-implementation-en.md) | [grpc-api-implementation-zh.md](./grpc-api-implementation-zh.md) | 当前 SMS TaskService gRPC / HTTP gateway 实现说明 |
 | Function Service Implementation | [function-service-implementation-en.md](./function-service-implementation-en.md) | [function-service-implementation-zh.md](./function-service-implementation-zh.md) | 函数服务gRPC实现文档 |
 | gRPC Error Handling Fix | [grpc-error-handling-fix-en.md](./grpc-error-handling-fix-en.md) | [grpc-error-handling-fix-zh.md](./grpc-error-handling-fix-zh.md) | gRPC错误处理修复文档 |
 | Registration.proto Removal Analysis | [registration-proto-removal-analysis-en.md](./registration-proto-removal-analysis-en.md) | [registration-proto-removal-analysis-zh.md](./registration-proto-removal-analysis-zh.md) | Registration.proto删除可行性分析 |
@@ -128,7 +129,7 @@
 
 | 文件 / File | 描述 / Description |
 |---|---|
-| [kv-factory-examples.rs](../examples/kv-factory-examples.rs) | KV工厂模式使用示例 |
+| [kv-config.rs](../examples/kv-config.rs) | 显式 KV 配置及共享实例 / Explicit KV configuration and shared instance |
 
 ### 📚 Documentation Guidelines / 文档规范
 

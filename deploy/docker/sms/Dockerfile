@@ -9,6 +9,8 @@ ARG DEBIAN_IMAGE=debian:${DEBIAN_SUITE}-slim
 FROM ${NODE_IMAGE} AS web_builder
 WORKDIR /work
 COPY web-admin/ web-admin/
+COPY packages/web-ui/ packages/web-ui/
+COPY frontend-test/ frontend-test/
 COPY web-console/ web-console/
 COPY assets/ assets/
 RUN cd /work/web-admin \
@@ -36,6 +38,7 @@ ARG CARGO_NET_RETRY=10
 ARG CARGO_HTTP_TIMEOUT=600
 ARG CARGO_BUILD_PROFILE=release
 ARG CARGO_OUTPUT_DIR=release
+ARG WASM_BACKEND=wasmedge
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 ENV CARGO_NET_RETRY=${CARGO_NET_RETRY}
 ENV CARGO_HTTP_TIMEOUT=${CARGO_HTTP_TIMEOUT}
@@ -83,10 +86,17 @@ COPY sdk/rust/crates/spear-ssf/ sdk/rust/crates/spear-ssf/
 COPY --from=web_builder /work/assets/admin assets/admin
 COPY --from=web_builder /work/assets/console assets/console
 
-RUN if [ "${CARGO_BUILD_PROFILE}" = "release" ]; then \
-    cargo build --release --locked --no-default-features --features rocksdb,sms-rustfs --bin sms; \
+RUN set -e; \
+  cargo_feature_args=""; \
+  case "${WASM_BACKEND}" in \
+    wasmedge) cargo_feature_args="--no-default-features --features wasmedge,rocksdb,sms-rustfs" ;; \
+    wasmi) cargo_feature_args="--no-default-features --features wasmi,rocksdb,sms-rustfs" ;; \
+    *) echo "unsupported WASM_BACKEND: ${WASM_BACKEND}" >&2; exit 1 ;; \
+  esac; \
+  if [ "${CARGO_BUILD_PROFILE}" = "release" ]; then \
+    cargo build --release --locked ${cargo_feature_args} --bin sms; \
   else \
-    cargo build --profile "${CARGO_BUILD_PROFILE}" --locked --no-default-features --features rocksdb,sms-rustfs --bin sms; \
+    cargo build --profile "${CARGO_BUILD_PROFILE}" --locked ${cargo_feature_args} --bin sms; \
   fi
 
 FROM ${DEBIAN_IMAGE} AS runtime
@@ -128,6 +138,10 @@ RUN mkdir -p /var/lib/sms /var/lib/sms/files /var/lib/sms/execution_logs /var/lo
   && chown -R 10001:10001 /var/lib/sms /var/log/sms
 
 RUN chmod +x /entrypoint.sh
+
+# Resolve relative storage paths under the non-root writable data directory.
+# 在非 root 用户可写的数据目录下解析相对存储路径。
+WORKDIR /var/lib/sms
 
 USER 10001:10001
 

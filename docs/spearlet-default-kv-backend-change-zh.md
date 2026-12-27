@@ -1,5 +1,7 @@
 # SPEARlet 默认 KV 后端配置变更
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 概述
 
 本文档记录了将 SPEARlet 的默认 KV 后端配置从 RocksDB 更改为内存存储的变更。
@@ -35,7 +37,7 @@
 - ✅ **CLI 覆盖**: 用户仍可通过 `--storage-backend rocksdb` 指定持久化存储
 
 ### SMS 服务
-- ✅ **无影响**: SMS 继续使用 `sled` 作为默认数据库后端
+- ✅ **无影响**: SMS 当前使用 `rocksdb` 作为默认持久化数据库后端
 - ✅ **独立配置**: SMS 数据库配置保持不变
 
 ## 修改的文件
@@ -71,10 +73,9 @@
 
 ## 配置选项
 
-SPEARlet 支持多种 KV 后端：
+SPEARlet 当前支持的 KV 后端为：
 - `memory`: 内存存储（新默认值）
 - `rocksdb`: 持久化 RocksDB 存储
-- `sled`: 持久化 Sled 存储（如果启用）
 
 ## 最佳实践
 

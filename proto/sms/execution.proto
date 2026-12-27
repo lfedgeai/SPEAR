@@ -27,6 +27,7 @@ message Instance {
   int64 last_seen_ms = 7;
   string current_execution_id = 8;
   map<string, string> metadata = 9;
+  bool bootstrapped = 10;
 }
 
 enum ExecutionStatus {
@@ -60,6 +61,7 @@ message InstanceSummary {
   InstanceStatus status = 3;
   int64 last_seen_ms = 4;
   string current_execution_id = 5;
+  bool bootstrapped = 6;
 }
 
 message ExecutionSummary {
@@ -121,6 +123,9 @@ message ListInstanceExecutionsRequest {
 message ListInstanceExecutionsResponse {
   repeated ExecutionSummary executions = 1;
   string next_page_token = 2;
+  bool retention_limited = 3;
+  int64 evicted_before_started_at_ms = 4;
+  int32 retention_limit = 5;
 }
 
 message ListExecutionsRequest {
@@ -154,6 +159,18 @@ message GetExecutionResponse {
   Execution execution = 2;
 }
 
+// Read-only global snapshot; terminated records are excluded.
+// 只读全局快照；不计入已终止记录。
+message GetInstanceOverviewRequest {}
+message InstanceOverview {
+  uint64 total = 1;
+  uint64 running = 2;
+  uint64 idle = 3;
+  uint64 stale = 4;
+  uint64 terminating = 5;
+  uint64 unknown = 6;
+}
+
 service InstanceRegistryService {
   rpc ReportInstance(Instance) returns (ReportInstanceResponse);
   rpc DeleteInstance(DeleteInstanceRequest) returns (DeleteInstanceResponse);
@@ -164,6 +181,7 @@ service ExecutionRegistryService {
 }
 
 service ExecutionIndexService {
+  rpc GetInstanceOverview(GetInstanceOverviewRequest) returns (InstanceOverview);
   rpc ListTaskInstances(ListTaskInstancesRequest) returns (ListTaskInstancesResponse);
   rpc ListInstanceExecutions(ListInstanceExecutionsRequest) returns (ListInstanceExecutionsResponse);
   rpc ListExecutions(ListExecutionsRequest) returns (ListExecutionsResponse);

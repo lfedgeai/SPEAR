@@ -185,43 +185,43 @@ pub(super) fn rtasr_clear_event_text() -> String {
         .unwrap_or_else(|_| "{\"type\":\"input_audio_buffer.clear\"}".to_string())
 }
 
+/// The earliest eligible trigger, constrained by the minimum gap and queue capacity.
+/// 计算最早可触发时间，同时受最小间隔与队列容量约束。
+pub(super) fn next_autoflush_deadline(st: &RtAsrState) -> Option<std::time::Instant> {
+    if st.segmentation.strategy != RtAsrSegmentationStrategy::ClientCommit
+        || st.pending_flush
+        || st.buffered_audio_bytes_since_flush == 0
+        || st
+            .send_queue_bytes
+            .saturating_add(rtasr_flush_event_text().len())
+            > st.max_send_queue_bytes
+    {
+        return None;
+    }
+    let cfg = st.segmentation.client_commit.as_ref()?;
+    let after = |at: std::time::Instant, ms| at.checked_add(std::time::Duration::from_millis(ms));
+    let gap = after(st.last_flush_at, cfg.min_flush_gap_ms)?;
+    let bytes = cfg
+        .max_buffer_bytes
+        .filter(|max| st.buffered_audio_bytes_since_flush >= *max)
+        .map(|_| st.last_flush_at);
+    let interval = cfg
+        .flush_interval_ms
+        .and_then(|ms| after(st.last_flush_at, ms));
+    let silence = cfg.silence_ms.and_then(|ms| after(st.last_audio_at, ms));
+    [bytes, interval, silence]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|trigger| trigger.max(gap))
+}
+
 pub(super) fn maybe_enqueue_autoflush_locked(st: &mut RtAsrState, now: std::time::Instant) {
-    if st.segmentation.strategy != RtAsrSegmentationStrategy::ClientCommit {
+    if !next_autoflush_deadline(st).is_some_and(|deadline| deadline <= now) {
         return;
     }
-    let Some(cfg) = st.segmentation.client_commit.as_ref() else {
-        return;
-    };
-    if st.pending_flush {
-        return;
-    }
-    if st.buffered_audio_bytes_since_flush == 0 {
-        return;
-    }
-    if now.duration_since(st.last_flush_at).as_millis() < (cfg.min_flush_gap_ms as u128) {
-        return;
-    }
-
-    let mut triggered = false;
-    if let Some(max) = cfg.max_buffer_bytes {
-        triggered |= st.buffered_audio_bytes_since_flush >= max;
-    }
-    if let Some(ms) = cfg.flush_interval_ms {
-        triggered |= now.duration_since(st.last_flush_at) >= std::time::Duration::from_millis(ms);
-    }
-    if let Some(ms) = cfg.silence_ms {
-        triggered |= now.duration_since(st.last_audio_at) >= std::time::Duration::from_millis(ms);
-    }
-
-    if !triggered {
-        return;
-    }
-
     let txt = rtasr_flush_event_text();
     let n = txt.len();
-    if st.send_queue_bytes.saturating_add(n) > st.max_send_queue_bytes {
-        return;
-    }
     st.send_queue.push_back(RtAsrSendItem::WsText(txt));
     st.send_queue_bytes = st.send_queue_bytes.saturating_add(n);
     st.pending_flush = true;

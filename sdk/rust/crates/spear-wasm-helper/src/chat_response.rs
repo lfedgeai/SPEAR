@@ -36,10 +36,12 @@ pub struct SpearDebugView {
 pub struct BackendDebugView {
     #[serde(default)]
     pub backend_name: Option<String>,
+    /// Configured vendor identity and protocol; no legacy field aliases.
+    /// 配置中的厂商身份与协议，不提供旧字段别名。
     #[serde(default)]
-    pub provider: Option<String>,
+    pub provider_name: Option<String>,
     #[serde(default)]
-    pub adapter_kind: Option<String>,
+    pub api_profile: Option<String>,
     /// Effective backend model for this response.
     /// 本次响应实际生效的 backend 模型。
     #[serde(default)]
@@ -143,6 +145,49 @@ pub fn extract_display_text(raw: &str) -> String {
         .unwrap_or_else(|| raw.to_string())
 }
 
+/// Extract one visible display string when the response actually contains
+/// user-facing assistant text.
+/// 仅在响应里确实存在面向用户可见的 assistant 文本时提取一条显示字符串。
+pub fn extract_non_empty_display_text(raw: &str) -> Option<String> {
+    match ChatCompletionResponseView::from_raw(raw) {
+        Ok(response) => response
+            .display_text()
+            .filter(|text| !text.trim().is_empty()),
+        Err(_) => {
+            if raw.trim().is_empty() {
+                None
+            } else {
+                Some(raw.to_string())
+            }
+        }
+    }
+}
+
+/// Extract one visible string for guest UX, preferring non-empty assistant text
+/// and then a structured upstream error message.
+/// 为 guest 交互提取一条可见字符串；优先返回非空 assistant 文本，其次返回结构化上游错误。
+pub fn extract_non_empty_display_or_error_text(raw: &str) -> Option<String> {
+    match ChatCompletionResponseView::from_raw(raw) {
+        Ok(response) => response
+            .display_text()
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| {
+                response
+                    .error_message()
+                    .map(str::trim)
+                    .filter(|message| !message.is_empty())
+                    .map(|message| format!("error: {message}"))
+            }),
+        Err(_) => {
+            if raw.trim().is_empty() {
+                None
+            } else {
+                Some(raw.to_string())
+            }
+        }
+    }
+}
+
 fn extract_display_text_from_content(content: &Value) -> Option<String> {
     match content {
         Value::String(text) => Some(text.clone()),
@@ -177,8 +222,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn backend_identity_keeps_custom_vendor_and_local_profile() {
+        // A reused HTTP adapter must not turn vLLM into chat_http or OpenAI.
+        // 复用 HTTP adapter 不能把 vLLM 改写为 chat_http 或 OpenAI。
+        let raw = r#"{"_backend":{"provider_name":"my-company-gateway","api_profile":"vllm"},"choices":[]}"#;
+        let backend = ChatCompletionResponseView::from_raw(raw)
+            .unwrap()
+            .backend
+            .unwrap();
+        assert_eq!(backend.provider_name.as_deref(), Some("my-company-gateway"));
+        assert_eq!(backend.api_profile.as_deref(), Some("vllm"));
+
+        let old = r#"{"_backend":{"provider":"openai","adapter_kind":"chat_http"}}"#;
+        let backend = ChatCompletionResponseView::from_raw(old)
+            .unwrap()
+            .backend
+            .unwrap();
+        assert!(backend.provider_name.is_none());
+        assert!(backend.api_profile.is_none());
+    }
+
+    #[test]
     fn display_text_prefers_assistant_message_content() {
-        let raw = r#"{"_spear":{"backend":"backend-1","model":"deepseek-v4-pro"},"_backend":{"backend_name":"backend-1","provider":"deepseek","model":"deepseek-v4-pro"},"choices":[{"message":{"content":"Hi! How can I help you today?","tool_calls":[]}}],"usage":{"total_tokens":109}}"#;
+        let raw = r#"{"_spear":{"backend":"backend-1","model":"deepseek-v4-pro"},"_backend":{"backend_name":"backend-1","provider_name":"deepseek","api_profile":"chat_http","model":"deepseek-v4-pro"},"choices":[{"message":{"content":"Hi! How can I help you today?","tool_calls":[]}}],"usage":{"total_tokens":109}}"#;
         let response = ChatCompletionResponseView::from_raw(raw).expect("parse response");
         assert_eq!(
             response
@@ -191,13 +257,49 @@ mod tests {
             response
                 .backend
                 .as_ref()
-                .and_then(|value| value.provider.as_deref()),
+                .and_then(|value| value.provider_name.as_deref()),
             Some("deepseek")
+        );
+        assert_eq!(
+            response
+                .backend
+                .as_ref()
+                .and_then(|value| value.api_profile.as_deref()),
+            Some("chat_http")
         );
         assert_eq!(
             response.display_text().as_deref(),
             Some("Hi! How can I help you today?")
         );
+    }
+
+    #[test]
+    fn extract_non_empty_display_text_rejects_blank_assistant_content() {
+        let raw = r#"{"choices":[{"message":{"content":"   ","tool_calls":[]}}]}"#;
+        assert_eq!(extract_non_empty_display_text(raw), None);
+    }
+
+    #[test]
+    fn extract_non_empty_display_text_keeps_non_json_plaintext() {
+        assert_eq!(
+            extract_non_empty_display_text("plain text reply").as_deref(),
+            Some("plain text reply")
+        );
+    }
+
+    #[test]
+    fn extract_non_empty_display_or_error_text_returns_structured_error() {
+        let raw = r#"{"error":{"message":"no candidate backend for model=\"hi\": available_models=[\"qwen4-max\"]"}}"#;
+        assert_eq!(
+            extract_non_empty_display_or_error_text(raw).as_deref(),
+            Some("error: no candidate backend for model=\"hi\": available_models=[\"qwen4-max\"]")
+        );
+    }
+
+    #[test]
+    fn extract_non_empty_display_or_error_text_still_rejects_blank_assistant_content() {
+        let raw = r#"{"choices":[{"message":{"content":"   ","tool_calls":[]}}]}"#;
+        assert_eq!(extract_non_empty_display_or_error_text(raw), None);
     }
 
     #[test]

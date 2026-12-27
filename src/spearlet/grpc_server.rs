@@ -1,7 +1,6 @@
 //! gRPC server implementation for spearlet
 //! spearlet的gRPC服务器实现
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use tonic::transport::Channel;
 use tonic::transport::Server;
@@ -14,19 +13,13 @@ use crate::proto::spearlet::invocation_service_server::InvocationServiceServer;
 use crate::proto::spearlet::object_service_server::ObjectServiceServer;
 use crate::spearlet::config::SpearletConfig;
 use crate::spearlet::function_service::FunctionServiceImpl;
-use crate::spearlet::instance_service::InstanceServiceImpl;
 use crate::spearlet::object_service::ObjectServiceImpl;
+use crate::spearlet::shared_services::SpearletSharedServices;
 
 /// gRPC server for spearlet / spearlet的gRPC服务器
 pub struct GrpcServer {
-    /// Server configuration / 服务器配置
-    config: Arc<SpearletConfig>,
-    /// Object service implementation / 对象服务实现
-    object_service: ObjectServiceImpl,
-    /// Function service implementation / 函数服务实现
-    function_service: FunctionServiceImpl,
-    /// Instance service implementation / 实例服务实现
-    instance_service: InstanceServiceImpl,
+    /// Shared service graph backing this listener / 为当前 listener 提供支撑的共享服务图
+    shared_services: SpearletSharedServices,
 }
 
 impl GrpcServer {
@@ -35,67 +28,47 @@ impl GrpcServer {
         config: Arc<SpearletConfig>,
         sms_channel: Option<Channel>,
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let object_service = ObjectServiceImpl::new_with_memory(config.storage.max_object_size);
-        let function_service = FunctionServiceImpl::new(config.clone(), sms_channel).await?;
-        let instance_service = InstanceServiceImpl::new(function_service.clone());
+        let shared_services = SpearletSharedServices::new(config, sms_channel).await?;
+        Ok(Self::from_shared(shared_services))
+    }
 
-        Ok(Self {
-            config,
-            object_service,
-            function_service,
-            instance_service,
-        })
+    /// Create gRPC server from an explicit shared service graph /
+    /// 使用显式共享服务图创建 gRPC 服务器
+    pub fn from_shared(shared_services: SpearletSharedServices) -> Self {
+        Self { shared_services }
     }
 
     /// Get object service snapshot / 获取对象服务快照
     pub fn get_object_service(&self) -> ObjectServiceImpl {
-        self.object_service.clone()
+        self.shared_services.object_service()
     }
 
     /// Get function service snapshot / 获取函数服务快照
     pub fn get_function_service(&self) -> FunctionServiceImpl {
-        self.function_service.clone()
+        self.shared_services.function_service()
     }
 
     /// Start gRPC server / 启动gRPC服务器
     pub async fn start(self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let (addr, object_service, invocation_service, execution_service, instance_service) =
-            self.prepare().await?;
-        let server = Server::builder()
-            .add_service(object_service)
-            .add_service(invocation_service)
-            .add_service(execution_service)
-            .add_service(instance_service)
-            .serve(addr);
-
-        match server.await {
-            Ok(_) => {
-                info!("gRPC server stopped gracefully");
-                Ok(())
-            }
-            Err(e) => {
-                error!("gRPC server error: {}", e);
-                Err(Box::new(e))
-            }
-        }
+        let listener =
+            tokio::net::TcpListener::bind(self.shared_services.config().grpc.addr).await?;
+        self.serve(listener, std::future::pending()).await
     }
 
     /// Start gRPC server with shutdown signal / 使用关闭信号启动gRPC服务器
-    pub async fn start_with_shutdown<F>(
+    pub async fn serve<F>(
         self,
+        listener: tokio::net::TcpListener,
         shutdown: F,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        let (addr, object_service, invocation_service, execution_service, instance_service) =
-            self.prepare().await?;
-        let server = Server::builder()
-            .add_service(object_service)
-            .add_service(invocation_service)
-            .add_service(execution_service)
-            .add_service(instance_service)
-            .serve_with_shutdown(addr, shutdown);
+        info!("Starting gRPC server on {}", listener.local_addr()?);
+        let incoming = crate::network::bound_listeners::grpc_incoming(listener)?;
+        let server = self
+            .router()
+            .serve_with_incoming_shutdown(incoming, shutdown);
 
         match server.await {
             Ok(_) => {
@@ -109,44 +82,36 @@ impl GrpcServer {
         }
     }
 
-    async fn prepare(
-        self,
-    ) -> Result<
-        (
-            SocketAddr,
-            ObjectServiceServer<ObjectServiceImpl>,
-            InvocationServiceServer<FunctionServiceImpl>,
-            ExecutionServiceServer<FunctionServiceImpl>,
-            InstanceServiceServer<InstanceServiceImpl>,
-        ),
-        Box<dyn std::error::Error + Send + Sync>,
-    > {
-        let addr: SocketAddr = self.config.grpc.addr;
-        info!("Starting gRPC server on {}", addr);
+    fn router(self) -> tonic::transport::server::Router {
+        let config = self.shared_services.config();
 
-        let object_service = ObjectServiceServer::new(self.object_service.clone())
-            .max_decoding_message_size(self.config.storage.max_object_size as usize)
-            .max_encoding_message_size(self.config.storage.max_object_size as usize);
+        let object_service = ObjectServiceServer::new(self.shared_services.object_service())
+            .max_decoding_message_size(config.storage.max_object_size as usize)
+            .max_encoding_message_size(config.storage.max_object_size as usize);
 
-        let invocation_service = InvocationServiceServer::new(self.function_service.clone())
-            .max_decoding_message_size(self.config.storage.max_object_size as usize)
-            .max_encoding_message_size(self.config.storage.max_object_size as usize);
+        let invocation_service =
+            InvocationServiceServer::new(self.shared_services.function_service())
+                .max_decoding_message_size(config.storage.max_object_size as usize)
+                .max_encoding_message_size(config.storage.max_object_size as usize);
 
-        let execution_service = ExecutionServiceServer::new(self.function_service.clone())
-            .max_decoding_message_size(self.config.storage.max_object_size as usize)
-            .max_encoding_message_size(self.config.storage.max_object_size as usize);
+        let execution_service =
+            ExecutionServiceServer::new(self.shared_services.function_service())
+                .max_decoding_message_size(config.storage.max_object_size as usize)
+                .max_encoding_message_size(config.storage.max_object_size as usize);
 
-        let instance_service = InstanceServiceServer::new(self.instance_service.clone())
-            .max_decoding_message_size(self.config.storage.max_object_size as usize)
-            .max_encoding_message_size(self.config.storage.max_object_size as usize);
+        let instance_service = InstanceServiceServer::new(self.shared_services.instance_service())
+            .max_decoding_message_size(config.storage.max_object_size as usize)
+            .max_encoding_message_size(config.storage.max_object_size as usize);
 
-        Ok((
-            addr,
-            object_service,
-            invocation_service,
-            execution_service,
-            instance_service,
-        ))
+        // Served by the same transport as the execution and object services.
+        // 与执行服务、对象服务使用同一传输入口。
+        let (_, health) = tonic_health::server::health_reporter();
+        Server::builder()
+            .add_service(health)
+            .add_service(object_service)
+            .add_service(invocation_service)
+            .add_service(execution_service)
+            .add_service(instance_service)
     }
 }
 

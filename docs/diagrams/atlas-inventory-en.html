@@ -1,0 +1,906 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Architecture atlas · source inventory</title>
+<style>body{max-width:1050px;margin:2em auto;padding:0 1em;font:15px/1.6 system-ui;color:#173d41}a{color:#086d60}summary{cursor:pointer}li{overflow-wrap:anywhere}input{padding:.6em;width:min(30em,90%)}small{color:#657475}</style>
+<a href="spear-atlas-en.html">← Atlas</a><h1>Architecture atlas · source inventory</h1><b>760 files · 176 distinct mapped files · 22 proto services · 22 Admin routes</b><p>Mapped entries have component descriptions and relations. Index-only does not mean unused or retired. Includes test files, independent of features or runtime configuration.</p>
+<p><code>src · proto · sdk/c/include · sdk/rust/crates · web-admin/src · web-console/src · packages/web-ui · build.rs</code></p>
+<p>Scope: Rust, proto, C headers, JS/TS, CSS in these roots plus existing map anchors. Deployment, examples, separate integration tests and build artifacts are outside the inventory.</p>
+<input type="search" aria-label="Filter" placeholder="Filter by path or component">
+<details><summary>. · 0/1</summary><ul>
+<li><a href="../../build.rs">build.rs</a> · Index only</li>
+</ul></details>
+<details><summary>packages/web-ui · 1/1</summary><ul>
+<li><a href="../../packages/web-ui/package.json">packages/web-ui/package.json</a> · <a href="spear-atlas-en.html#ui">@spear/web-ui</a></li>
+</ul></details>
+<details><summary>packages/web-ui/src · 0/15</summary><ul>
+<li><a href="../../packages/web-ui/src/FontSizePreference.tsx">packages/web-ui/src/FontSizePreference.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/components/ui/button.tsx">packages/web-ui/src/components/ui/button.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/components/ui/card.tsx">packages/web-ui/src/components/ui/card.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/components/ui/input.tsx">packages/web-ui/src/components/ui/input.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/components/ui/select.tsx">packages/web-ui/src/components/ui/select.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/components/ui/textarea.tsx">packages/web-ui/src/components/ui/textarea.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/font-size.ts">packages/web-ui/src/font-size.ts</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/i18n/LanguagePreferences.tsx">packages/web-ui/src/i18n/LanguagePreferences.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/i18n/LanguageSelect.tsx">packages/web-ui/src/i18n/LanguageSelect.tsx</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/i18n/language.ts">packages/web-ui/src/i18n/language.ts</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/i18n/react.ts">packages/web-ui/src/i18n/react.ts</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/i18n/runtime.ts">packages/web-ui/src/i18n/runtime.ts</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/lib/utils.ts">packages/web-ui/src/lib/utils.ts</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/theme-mode.ts">packages/web-ui/src/theme-mode.ts</a> · Index only</li>
+<li><a href="../../packages/web-ui/src/theme.css">packages/web-ui/src/theme.css</a> · Index only</li>
+</ul></details>
+<details><summary>proto/sms · 15/19</summary><ul>
+<li><a href="../../proto/sms/admin_credentials.proto">proto/sms/admin_credentials.proto</a> · <a href="spear-atlas-en.html#rpc_AdminCredentialService">AdminCredentialService</a></li>
+<li><a href="../../proto/sms/ai_backend.proto">proto/sms/ai_backend.proto</a> · Index only</li>
+<li><a href="../../proto/sms/ai_backend_control_plane.proto">proto/sms/ai_backend_control_plane.proto</a> · <a href="spear-atlas-en.html#rpc_AiBackendControlPlaneService">AiBackendControlPlaneService</a></li>
+<li><a href="../../proto/sms/ai_backend_placement.proto">proto/sms/ai_backend_placement.proto</a> · Index only</li>
+<li><a href="../../proto/sms/ai_backend_status.proto">proto/sms/ai_backend_status.proto</a> · Index only</li>
+<li><a href="../../proto/sms/backend_registry.proto">proto/sms/backend_registry.proto</a> · <a href="spear-atlas-en.html#rpc_BackendRegistryService">BackendRegistryService</a></li>
+<li><a href="../../proto/sms/backend_spec.proto">proto/sms/backend_spec.proto</a> · Index only</li>
+<li><a href="../../proto/sms/execution.proto">proto/sms/execution.proto</a> · <a href="spear-atlas-en.html#rpc_InstanceRegistryService">InstanceRegistryService</a> · <a href="spear-atlas-en.html#rpc_ExecutionRegistryService">ExecutionRegistryService</a> · <a href="spear-atlas-en.html#rpc_ExecutionIndexService">ExecutionIndexService</a></li>
+<li><a href="../../proto/sms/execution_artifact.proto">proto/sms/execution_artifact.proto</a> · <a href="spear-atlas-en.html#rpc_ExecutionArtifactService">ExecutionArtifactService</a></li>
+<li><a href="../../proto/sms/execution_log_ingest.proto">proto/sms/execution_log_ingest.proto</a> · <a href="spear-atlas-en.html#rpc_ExecutionLogIngestService">ExecutionLogIngestService</a></li>
+<li><a href="../../proto/sms/global_settings.proto">proto/sms/global_settings.proto</a> · <a href="spear-atlas-en.html#rpc_GlobalSettingsService">GlobalSettingsService</a></li>
+<li><a href="../../proto/sms/mailbox.proto">proto/sms/mailbox.proto</a> · <a href="spear-atlas-en.html#rpc_MailboxService">MailboxService</a></li>
+<li><a href="../../proto/sms/mcp_registry.proto">proto/sms/mcp_registry.proto</a> · <a href="spear-atlas-en.html#rpc_McpRegistryService">McpRegistryService</a></li>
+<li><a href="../../proto/sms/node.proto">proto/sms/node.proto</a> · <a href="spear-atlas-en.html#rpc_NodeService">NodeService</a></li>
+<li><a href="../../proto/sms/placement.proto">proto/sms/placement.proto</a> · <a href="spear-atlas-en.html#rpc_PlacementService">PlacementService</a></li>
+<li><a href="../../proto/sms/project.proto">proto/sms/project.proto</a> · <a href="spear-atlas-en.html#rpc_ProjectService">ProjectService</a></li>
+<li><a href="../../proto/sms/project_fs.proto">proto/sms/project_fs.proto</a> · <a href="spear-atlas-en.html#rpc_ProjectFileSystemService">ProjectFileSystemService</a></li>
+<li><a href="../../proto/sms/task.proto">proto/sms/task.proto</a> · <a href="spear-atlas-en.html#rpc_TaskService">TaskService</a></li>
+<li><a href="../../proto/sms/task_assignment.proto">proto/sms/task_assignment.proto</a> · <a href="spear-atlas-en.html#rpc_TaskPlacementAssignmentService">TaskPlacementAssignmentService</a></li>
+</ul></details>
+<details><summary>proto/spearlet · 4/4</summary><ul>
+<li><a href="../../proto/spearlet/function.proto">proto/spearlet/function.proto</a> · <a href="spear-atlas-en.html#rpc_InvocationService">InvocationService</a> · <a href="spear-atlas-en.html#rpc_ExecutionService">ExecutionService</a></li>
+<li><a href="../../proto/spearlet/instance.proto">proto/spearlet/instance.proto</a> · <a href="spear-atlas-en.html#rpc_InstanceService">InstanceService</a></li>
+<li><a href="../../proto/spearlet/object.proto">proto/spearlet/object.proto</a> · <a href="spear-atlas-en.html#rpc_ObjectService">ObjectService</a></li>
+<li><a href="../../proto/spearlet/router_filter.proto">proto/spearlet/router_filter.proto</a> · <a href="spear-atlas-en.html#rpc_RouterFilterService">RouterFilterService</a></li>
+</ul></details>
+<details><summary>sdk/c/include · 0/2</summary><ul>
+<li><a href="../../sdk/c/include/spear.h">sdk/c/include/spear.h</a> · Index only</li>
+<li><a href="../../sdk/c/include/spear_ssf.h">sdk/c/include/spear_ssf.h</a> · Index only</li>
+</ul></details>
+<details><summary>sdk/rust/crates · 5/27</summary><ul>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear.mjs">sdk/rust/crates/spear-boa/src/js/spear.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear_chat.mjs">sdk/rust/crates/spear-boa/src/js/spear_chat.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear_rtasr.mjs">sdk/rust/crates/spear-boa/src/js/spear_rtasr.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear_rtasr_event.mjs">sdk/rust/crates/spear-boa/src/js/spear_rtasr_event.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear_ssf.mjs">sdk/rust/crates/spear-boa/src/js/spear_ssf.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear_stream_gate.mjs">sdk/rust/crates/spear-boa/src/js/spear_stream_gate.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear_time_format.mjs">sdk/rust/crates/spear-boa/src/js/spear_time_format.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/js/spear_user_stream_protocol.mjs">sdk/rust/crates/spear-boa/src/js/spear_user_stream_protocol.mjs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-boa/src/lib.rs">sdk/rust/crates/spear-boa/src/lib.rs</a> · <a href="spear-atlas-en.html#boa">spear-boa</a></li>
+<li><a href="../../sdk/rust/crates/spear-ssf/src/lib.rs">sdk/rust/crates/spear-ssf/src/lib.rs</a> · <a href="spear-atlas-en.html#ssflib">spear-ssf</a></li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/app_event.rs">sdk/rust/crates/spear-wasm-helper/src/app_event.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/chat_response.rs">sdk/rust/crates/spear-wasm-helper/src/chat_response.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/ctl_pump.rs">sdk/rust/crates/spear-wasm-helper/src/ctl_pump.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/event_loop.rs">sdk/rust/crates/spear-wasm-helper/src/event_loop.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/lib.rs">sdk/rust/crates/spear-wasm-helper/src/lib.rs</a> · <a href="spear-atlas-en.html#helperlib">spear-wasm-helper</a></li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/rtasr_protocol.rs">sdk/rust/crates/spear-wasm-helper/src/rtasr_protocol.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/rtasr_session.rs">sdk/rust/crates/spear-wasm-helper/src/rtasr_session.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/stream.rs">sdk/rust/crates/spear-wasm-helper/src/stream.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/time_format.rs">sdk/rust/crates/spear-wasm-helper/src/time_format.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/transcript_draft.rs">sdk/rust/crates/spear-wasm-helper/src/transcript_draft.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-helper/src/user_stream_protocol.rs">sdk/rust/crates/spear-wasm-helper/src/user_stream_protocol.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm-sys/src/lib.rs">sdk/rust/crates/spear-wasm-sys/src/lib.rs</a> · <a href="spear-atlas-en.html#syslib">spear-wasm-sys</a></li>
+<li><a href="../../sdk/rust/crates/spear-wasm/src/asr.rs">sdk/rust/crates/spear-wasm/src/asr.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm/src/fs.rs">sdk/rust/crates/spear-wasm/src/fs.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm/src/lib.rs">sdk/rust/crates/spear-wasm/src/lib.rs</a> · <a href="spear-atlas-en.html#wasmlib">spear-wasm</a></li>
+<li><a href="../../sdk/rust/crates/spear-wasm/src/ssf.rs">sdk/rust/crates/spear-wasm/src/ssf.rs</a> · Index only</li>
+<li><a href="../../sdk/rust/crates/spear-wasm/src/ssf_meta.rs">sdk/rust/crates/spear-wasm/src/ssf_meta.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src · 0/6</summary><ul>
+<li><a href="../../src/ai_backend_lifecycle.rs">src/ai_backend_lifecycle.rs</a> · Index only</li>
+<li><a href="../../src/ai_backend_preflight.rs">src/ai_backend_preflight.rs</a> · Index only</li>
+<li><a href="../../src/ai_backend_proto.rs">src/ai_backend_proto.rs</a> · Index only</li>
+<li><a href="../../src/ai_backend_types.rs">src/ai_backend_types.rs</a> · Index only</li>
+<li><a href="../../src/lib.rs">src/lib.rs</a> · Index only</li>
+<li><a href="../../src/mcp_catalog.rs">src/mcp_catalog.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/apps/sms · 1/1</summary><ul>
+<li><a href="../../src/apps/sms/main.rs">src/apps/sms/main.rs</a> · <a href="spear-atlas-en.html#sms">SMS</a></li>
+</ul></details>
+<details><summary>src/apps/spearlet · 1/1</summary><ul>
+<li><a href="../../src/apps/spearlet/main.rs">src/apps/spearlet/main.rs</a> · <a href="spear-atlas-en.html#node">Spearlet</a></li>
+</ul></details>
+<details><summary>src/config · 0/2</summary><ul>
+<li><a href="../../src/config/base.rs">src/config/base.rs</a> · Index only</li>
+<li><a href="../../src/config/mod.rs">src/config/mod.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/network · 3/6</summary><ul>
+<li><a href="../../src/network/bound_listeners.rs">src/network/bound_listeners.rs</a> · <a href="spear-atlas-en.html#bound">BoundListeners</a></li>
+<li><a href="../../src/network/grpc.rs">src/network/grpc.rs</a> · Index only</li>
+<li><a href="../../src/network/listeners.rs">src/network/listeners.rs</a> · <a href="spear-atlas-en.html#listeners">ProcessListeners</a></li>
+<li><a href="../../src/network/mod.rs">src/network/mod.rs</a> · Index only</li>
+<li><a href="../../src/network/readiness.rs">src/network/readiness.rs</a> · <a href="spear-atlas-en.html#ready">network::readiness</a></li>
+<li><a href="../../src/network/shutdown_signal.rs">src/network/shutdown_signal.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/network/readiness · 0/1</summary><ul>
+<li><a href="../../src/network/readiness/tests.rs">src/network/readiness/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/proto · 0/1</summary><ul>
+<li><a href="../../src/proto/mod.rs">src/proto/mod.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms · 24/57</summary><ul>
+<li><a href="../../src/sms/admin_api.rs">src/sms/admin_api.rs</a> · Index only</li>
+<li><a href="../../src/sms/admin_credentials.rs">src/sms/admin_credentials.rs</a> · <a href="spear-atlas-en.html#credState">AdminCredentialsState</a> · <a href="spear-atlas-en.html#cipher">AesGcmSecretCipher</a></li>
+<li><a href="../../src/sms/ai_admin_api.rs">src/sms/ai_admin_api.rs</a> · Index only</li>
+<li><a href="../../src/sms/ai_backend_rpc.rs">src/sms/ai_backend_rpc.rs</a> · <a href="spear-atlas-en.html#controlRpc">AiBackendControlPlaneService</a></li>
+<li><a href="../../src/sms/blob_store.rs">src/sms/blob_store.rs</a> · Index only</li>
+<li><a href="../../src/sms/blob_store_rustfs.rs">src/sms/blob_store_rustfs.rs</a> · Index only</li>
+<li><a href="../../src/sms/config.rs">src/sms/config.rs</a> · Index only</li>
+<li><a href="../../src/sms/config_test.rs">src/sms/config_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/execution_archive_delete.rs">src/sms/execution_archive_delete.rs</a> · <a href="spear-atlas-en.html#delarchive">execution_archive_delete</a></li>
+<li><a href="../../src/sms/execution_artifacts.rs">src/sms/execution_artifacts.rs</a> · <a href="spear-atlas-en.html#artindex">ExecutionArtifactIndex</a></li>
+<li><a href="../../src/sms/execution_logs.rs">src/sms/execution_logs.rs</a> · <a href="spear-atlas-en.html#logstore">execution_logs</a></li>
+<li><a href="../../src/sms/gateway.rs">src/sms/gateway.rs</a> · <a href="spear-atlas-en.html#stream">ExecutionStreamRegistry</a></li>
+<li><a href="../../src/sms/gateway_test.rs">src/sms/gateway_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/global_settings.rs">src/sms/global_settings.rs</a> · <a href="spear-atlas-en.html#settings">GlobalSettingsState</a></li>
+<li><a href="../../src/sms/grpc_server.rs">src/sms/grpc_server.rs</a> · <a href="spear-atlas-en.html#grpc">GrpcServer · SMS</a></li>
+<li><a href="../../src/sms/grpc_server_test.rs">src/sms/grpc_server_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers_test.rs">src/sms/handlers_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/http_gateway.rs">src/sms/http_gateway.rs</a> · <a href="spear-atlas-en.html#gateway">HttpGateway · SMS</a></li>
+<li><a href="../../src/sms/http_gateway_test.rs">src/sms/http_gateway_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index.rs">src/sms/instance_execution_index.rs</a> · <a href="spear-atlas-en.html#index">InstanceExecutionIndex</a></li>
+<li><a href="../../src/sms/instance_overview.rs">src/sms/instance_overview.rs</a> · Index only</li>
+<li><a href="../../src/sms/maintenance.rs">src/sms/maintenance.rs</a> · <a href="spear-atlas-en.html#maintenance">SmsMaintenance</a></li>
+<li><a href="../../src/sms/mod.rs">src/sms/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/node_api.rs">src/sms/node_api.rs</a> · Index only</li>
+<li><a href="../../src/sms/object_admin_test.rs">src/sms/object_admin_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/object_consumers.rs">src/sms/object_consumers.rs</a> · <a href="spear-atlas-en.html#consumers">ObjectConsumerRepository</a></li>
+<li><a href="../../src/sms/object_service_test.rs">src/sms/object_service_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/orphan_instance_cleanup.rs">src/sms/orphan_instance_cleanup.rs</a> · <a href="spear-atlas-en.html#orphan">orphan_instance_cleanup</a></li>
+<li><a href="../../src/sms/placement_penalty_test.rs">src/sms/placement_penalty_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_files.rs">src/sms/project_files.rs</a> · <a href="spear-atlas-en.html#legacygrant">Project Object grant retirement</a></li>
+<li><a href="../../src/sms/project_files_test.rs">src/sms/project_files_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_hierarchy_test.rs">src/sms/project_hierarchy_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_rpc.rs">src/sms/project_rpc.rs</a> · <a href="spear-atlas-en.html#projectRpc">ProjectService</a></li>
+<li><a href="../../src/sms/project_test.rs">src/sms/project_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/projects.rs">src/sms/projects.rs</a> · <a href="spear-atlas-en.html#projects">ProjectRepository</a></li>
+<li><a href="../../src/sms/query_support.rs">src/sms/query_support.rs</a> · Index only</li>
+<li><a href="../../src/sms/registry_watch.rs">src/sms/registry_watch.rs</a> · Index only</li>
+<li><a href="../../src/sms/routes.rs">src/sms/routes.rs</a> · Index only</li>
+<li><a href="../../src/sms/routes_test.rs">src/sms/routes_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/running_execution_reconciler.rs">src/sms/running_execution_reconciler.rs</a> · <a href="spear-atlas-en.html#runrec">running_execution_reconciler</a></li>
+<li><a href="../../src/sms/runtime.rs">src/sms/runtime.rs</a> · Index only</li>
+<li><a href="../../src/sms/runtime_api.rs">src/sms/runtime_api.rs</a> · Index only</li>
+<li><a href="../../src/sms/service.rs">src/sms/service.rs</a> · <a href="spear-atlas-en.html#service">SmsServiceImpl</a></li>
+<li><a href="../../src/sms/services.rs">src/sms/services.rs</a> · Index only</li>
+<li><a href="../../src/sms/session_trigger_store.rs">src/sms/session_trigger_store.rs</a> · <a href="spear-atlas-en.html#sessionstore">SessionTriggerStore</a></li>
+<li><a href="../../src/sms/stream_mux.rs">src/sms/stream_mux.rs</a> · <a href="spear-atlas-en.html#streamrouter">ExecutionStreamRouter</a></li>
+<li><a href="../../src/sms/task_api.rs">src/sms/task_api.rs</a> · Index only</li>
+<li><a href="../../src/sms/task_assignment_rpc.rs">src/sms/task_assignment_rpc.rs</a> · <a href="spear-atlas-en.html#assignrpc">task_assignment_rpc</a></li>
+<li><a href="../../src/sms/task_indexing.rs">src/sms/task_indexing.rs</a> · Index only</li>
+<li><a href="../../src/sms/task_lookup.rs">src/sms/task_lookup.rs</a> · Index only</li>
+<li><a href="../../src/sms/task_operational_state.rs">src/sms/task_operational_state.rs</a> · <a href="spear-atlas-en.html#opstate">KvTaskOperationalStateRepository</a></li>
+<li><a href="../../src/sms/task_repository.rs">src/sms/task_repository.rs</a> · <a href="spear-atlas-en.html#repo">TaskRepository</a></li>
+<li><a href="../../src/sms/task_rpc.rs">src/sms/task_rpc.rs</a> · Index only</li>
+<li><a href="../../src/sms/task_semantics.rs">src/sms/task_semantics.rs</a> · Index only</li>
+<li><a href="../../src/sms/task_status_test.rs">src/sms/task_status_test.rs</a> · Index only</li>
+<li><a href="../../src/sms/types.rs">src/sms/types.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin.rs">src/sms/web_admin.rs</a> · <a href="spear-atlas-en.html#adminhttp">WebAdminServer</a></li>
+</ul></details>
+<details><summary>src/sms/ai_backends · 5/10</summary><ul>
+<li><a href="../../src/sms/ai_backends/mod.rs">src/sms/ai_backends/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/ai_backends/model.rs">src/sms/ai_backends/model.rs</a> · Index only</li>
+<li><a href="../../src/sms/ai_backends/placement_service.rs">src/sms/ai_backends/placement_service.rs</a> · <a href="spear-atlas-en.html#placementService">AiBackendPlacementService</a></li>
+<li><a href="../../src/sms/ai_backends/proto_conv.rs">src/sms/ai_backends/proto_conv.rs</a> · Index only</li>
+<li><a href="../../src/sms/ai_backends/read_model.rs">src/sms/ai_backends/read_model.rs</a> · <a href="spear-atlas-en.html#modelViews">build_ai_model_views</a></li>
+<li><a href="../../src/sms/ai_backends/repository.rs">src/sms/ai_backends/repository.rs</a> · Index only</li>
+<li><a href="../../src/sms/ai_backends/repository_kv.rs">src/sms/ai_backends/repository_kv.rs</a> · <a href="spear-atlas-en.html#backendRepo">KvAiBackendRepository</a></li>
+<li><a href="../../src/sms/ai_backends/service.rs">src/sms/ai_backends/service.rs</a> · <a href="spear-atlas-en.html#backendService">AiBackendService</a></li>
+<li><a href="../../src/sms/ai_backends/status_service.rs">src/sms/ai_backends/status_service.rs</a> · <a href="spear-atlas-en.html#statusService">AiBackendStatusService</a></li>
+<li><a href="../../src/sms/ai_backends/validator.rs">src/sms/ai_backends/validator.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/blob_store · 2/6</summary><ul>
+<li><a href="../../src/sms/blob_store/durability_tests.rs">src/sms/blob_store/durability_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/blob_store/metadata.rs">src/sms/blob_store/metadata.rs</a> · <a href="spear-atlas-en.html#objmeta">ObjectMetadataRepository</a></li>
+<li><a href="../../src/sms/blob_store/queries.rs">src/sms/blob_store/queries.rs</a> · Index only</li>
+<li><a href="../../src/sms/blob_store/store.rs">src/sms/blob_store/store.rs</a> · <a href="spear-atlas-en.html#blobs">KvBlobStore</a></li>
+<li><a href="../../src/sms/blob_store/test_kv.rs">src/sms/blob_store/test_kv.rs</a> · Index only</li>
+<li><a href="../../src/sms/blob_store/tests.rs">src/sms/blob_store/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/blob_store_rustfs · 0/3</summary><ul>
+<li><a href="../../src/sms/blob_store_rustfs/provisioning_tests.rs">src/sms/blob_store_rustfs/provisioning_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/blob_store_rustfs/range_tests.rs">src/sms/blob_store_rustfs/range_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/blob_store_rustfs/tests.rs">src/sms/blob_store_rustfs/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/config · 0/1</summary><ul>
+<li><a href="../../src/sms/config/tests.rs">src/sms/config/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/gateway · 3/6</summary><ul>
+<li><a href="../../src/sms/gateway/admission.rs">src/sms/gateway/admission.rs</a> · <a href="spear-atlas-en.html#admission">gateway::admission</a></li>
+<li><a href="../../src/sms/gateway/admission/tests.rs">src/sms/gateway/admission/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/gateway/session.rs">src/sms/gateway/session.rs</a> · <a href="spear-atlas-en.html#session">gateway::session</a></li>
+<li><a href="../../src/sms/gateway/session/tests.rs">src/sms/gateway/session/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/gateway/trigger.rs">src/sms/gateway/trigger.rs</a> · <a href="spear-atlas-en.html#trigger">gateway::trigger</a></li>
+<li><a href="../../src/sms/gateway/trigger/tests.rs">src/sms/gateway/trigger/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/handlers · 0/18</summary><ul>
+<li><a href="../../src/sms/handlers/common.rs">src/sms/handlers/common.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/console_ui.rs">src/sms/handlers/console_ui.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/docs.rs">src/sms/handlers/docs.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/endpoint_gateway.rs">src/sms/handlers/endpoint_gateway.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/execution_artifacts.rs">src/sms/handlers/execution_artifacts.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/execution_captures.rs">src/sms/handlers/execution_captures.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/execution_index.rs">src/sms/handlers/execution_index.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/execution_logs.rs">src/sms/handlers/execution_logs.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/gateway_runtime.rs">src/sms/handlers/gateway_runtime.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/gateway_trigger.rs">src/sms/handlers/gateway_trigger.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/health.rs">src/sms/handlers/health.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/mod.rs">src/sms/handlers/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/node.rs">src/sms/handlers/node.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/objects.rs">src/sms/handlers/objects.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/placement.rs">src/sms/handlers/placement.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/resource.rs">src/sms/handlers/resource.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/stream.rs">src/sms/handlers/stream.rs</a> · Index only</li>
+<li><a href="../../src/sms/handlers/task.rs">src/sms/handlers/task.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/http_gateway · 0/1</summary><ul>
+<li><a href="../../src/sms/http_gateway/tests.rs">src/sms/http_gateway/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/instance_execution_index · 0/8</summary><ul>
+<li><a href="../../src/sms/instance_execution_index/commit.rs">src/sms/instance_execution_index/commit.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index/durability_tests.rs">src/sms/instance_execution_index/durability_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index/executions.rs">src/sms/instance_execution_index/executions.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index/instances.rs">src/sms/instance_execution_index/instances.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index/queries.rs">src/sms/instance_execution_index/queries.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index/rpc_tests.rs">src/sms/instance_execution_index/rpc_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index/test_kv.rs">src/sms/instance_execution_index/test_kv.rs</a> · Index only</li>
+<li><a href="../../src/sms/instance_execution_index/tests.rs">src/sms/instance_execution_index/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/instance_overview · 0/1</summary><ul>
+<li><a href="../../src/sms/instance_overview/tests.rs">src/sms/instance_overview/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/mailbox · 2/4</summary><ul>
+<li><a href="../../src/sms/mailbox/mod.rs">src/sms/mailbox/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/mailbox/model.rs">src/sms/mailbox/model.rs</a> · Index only</li>
+<li><a href="../../src/sms/mailbox/repository_kv.rs">src/sms/mailbox/repository_kv.rs</a> · <a href="spear-atlas-en.html#mbrepo">KvMailboxRepository</a></li>
+<li><a href="../../src/sms/mailbox/service.rs">src/sms/mailbox/service.rs</a> · <a href="spear-atlas-en.html#mail">MailboxServiceImpl</a></li>
+</ul></details>
+<details><summary>src/sms/maintenance · 0/1</summary><ul>
+<li><a href="../../src/sms/maintenance/tests.rs">src/sms/maintenance/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/object_consumers · 0/2</summary><ul>
+<li><a href="../../src/sms/object_consumers/persistence.rs">src/sms/object_consumers/persistence.rs</a> · Index only</li>
+<li><a href="../../src/sms/object_consumers/tests.rs">src/sms/object_consumers/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/orphan_instance_cleanup · 0/1</summary><ul>
+<li><a href="../../src/sms/orphan_instance_cleanup/tests.rs">src/sms/orphan_instance_cleanup/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/placement · 1/6</summary><ul>
+<li><a href="../../src/sms/placement/mod.rs">src/sms/placement/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/placement/outcome.rs">src/sms/placement/outcome.rs</a> · Index only</li>
+<li><a href="../../src/sms/placement/planner.rs">src/sms/placement/planner.rs</a> · <a href="spear-atlas-en.html#planner">placement::planner</a></li>
+<li><a href="../../src/sms/placement/planner/tests.rs">src/sms/placement/planner/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/placement/policy.rs">src/sms/placement/policy.rs</a> · Index only</li>
+<li><a href="../../src/sms/placement/state.rs">src/sms/placement/state.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/project_fs · 4/31</summary><ul>
+<li><a href="../../src/sms/project_fs/activation_tests.rs">src/sms/project_fs/activation_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/backend_tests.rs">src/sms/project_fs/backend_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/commit.rs">src/sms/project_fs/commit.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/config.rs">src/sms/project_fs/config.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/config_env.rs">src/sms/project_fs/config_env.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/config_env_tests.rs">src/sms/project_fs/config_env_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/content.rs">src/sms/project_fs/content.rs</a> · <a href="spear-atlas-en.html#fscontent">project_fs::ContentStore</a></li>
+<li><a href="../../src/sms/project_fs/directories.rs">src/sms/project_fs/directories.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/durability_tests.rs">src/sms/project_fs/durability_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/handle_tests.rs">src/sms/project_fs/handle_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/handles.rs">src/sms/project_fs/handles.rs</a> · <a href="spear-atlas-en.html#fshandle">HandleRegistry</a></li>
+<li><a href="../../src/sms/project_fs/http_tests.rs">src/sms/project_fs/http_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/io.rs">src/sms/project_fs/io.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/lifecycle.rs">src/sms/project_fs/lifecycle.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/mod.rs">src/sms/project_fs/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/model.rs">src/sms/project_fs/model.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/repository.rs">src/sms/project_fs/repository.rs</a> · <a href="spear-atlas-en.html#fsrepo">ProjectFsRepository</a></li>
+<li><a href="../../src/sms/project_fs/repository/layout.rs">src/sms/project_fs/repository/layout.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/repository/paths.rs">src/sms/project_fs/repository/paths.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/repository/publication.rs">src/sms/project_fs/repository/publication.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/repository/test_kv.rs">src/sms/project_fs/repository/test_kv.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/repository/tests.rs">src/sms/project_fs/repository/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/rpc.rs">src/sms/project_fs/rpc.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/rpc_tests.rs">src/sms/project_fs/rpc_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/runtime_tests.rs">src/sms/project_fs/runtime_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/s3_tests.rs">src/sms/project_fs/s3_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/service.rs">src/sms/project_fs/service.rs</a> · <a href="spear-atlas-en.html#pfs">ProjectFileSystem</a></li>
+<li><a href="../../src/sms/project_fs/service_tests.rs">src/sms/project_fs/service_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/test_support.rs">src/sms/project_fs/test_support.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/tests.rs">src/sms/project_fs/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/project_fs/transport_test_support.rs">src/sms/project_fs/transport_test_support.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/registry · 2/4</summary><ul>
+<li><a href="../../src/sms/registry/mcp.rs">src/sms/registry/mcp.rs</a> · Index only</li>
+<li><a href="../../src/sms/registry/mod.rs">src/sms/registry/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/registry/repository_kv.rs">src/sms/registry/repository_kv.rs</a> · <a href="spear-atlas-en.html#catalogRepo">KvMcpRegistryRepository</a></li>
+<li><a href="../../src/sms/registry/state.rs">src/sms/registry/state.rs</a> · <a href="spear-atlas-en.html#catalogState">McpRegistryState</a> · <a href="spear-atlas-en.html#reportState">BackendRegistryState</a></li>
+</ul></details>
+<details><summary>src/sms/running_execution_reconciler · 0/1</summary><ul>
+<li><a href="../../src/sms/running_execution_reconciler/tests.rs">src/sms/running_execution_reconciler/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/runtime · 0/3</summary><ul>
+<li><a href="../../src/sms/runtime/cache_budget.rs">src/sms/runtime/cache_budget.rs</a> · Index only</li>
+<li><a href="../../src/sms/runtime/cache_budget/tests.rs">src/sms/runtime/cache_budget/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/runtime/tests.rs">src/sms/runtime/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/service · 0/3</summary><ul>
+<li><a href="../../src/sms/service/lifecycle_tests.rs">src/sms/service/lifecycle_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/service/shared_state_tests.rs">src/sms/service/shared_state_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/service/task_application.rs">src/sms/service/task_application.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/services · 3/4</summary><ul>
+<li><a href="../../src/sms/services/node_service.rs">src/sms/services/node_service.rs</a> · <a href="spear-atlas-en.html#nodesvc">NodeService</a></li>
+<li><a href="../../src/sms/services/resource_service.rs">src/sms/services/resource_service.rs</a> · <a href="spear-atlas-en.html#resources">ResourceService</a></li>
+<li><a href="../../src/sms/services/task_assignment_service.rs">src/sms/services/task_assignment_service.rs</a> · <a href="spear-atlas-en.html#assignments">TaskAssignmentService</a></li>
+<li><a href="../../src/sms/services/test_utils.rs">src/sms/services/test_utils.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/task_assignment_rpc · 0/1</summary><ul>
+<li><a href="../../src/sms/task_assignment_rpc/tests.rs">src/sms/task_assignment_rpc/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/task_repository · 0/1</summary><ul>
+<li><a href="../../src/sms/task_repository/tests.rs">src/sms/task_repository/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/tasks · 5/24</summary><ul>
+<li><a href="../../src/sms/tasks/creation.rs">src/sms/tasks/creation.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/domain.rs">src/sms/tasks/domain.rs</a> · <a href="spear-atlas-en.html#domain">TaskDomainContext</a></li>
+<li><a href="../../src/sms/tasks/lifecycle.rs">src/sms/tasks/lifecycle.rs</a> · <a href="spear-atlas-en.html#life">TaskLifecycle</a></li>
+<li><a href="../../src/sms/tasks/lifecycle/finalize.rs">src/sms/tasks/lifecycle/finalize.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/lifecycle/request.rs">src/sms/tasks/lifecycle/request.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/lifecycle/tests.rs">src/sms/tasks/lifecycle/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/lifecycle/tests/fault_kv.rs">src/sms/tasks/lifecycle/tests/fault_kv.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/lifecycle/tests/recovery.rs">src/sms/tasks/lifecycle/tests/recovery.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/lifecycle/updates.rs">src/sms/tasks/lifecycle/updates.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/mod.rs">src/sms/tasks/mod.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/mutation_tracker.rs">src/sms/tasks/mutation_tracker.rs</a> · <a href="spear-atlas-en.html#tracker">TaskMutationTracker</a></li>
+<li><a href="../../src/sms/tasks/placement.rs">src/sms/tasks/placement.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/queries.rs">src/sms/tasks/queries.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/queries/tests.rs">src/sms/tasks/queries/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/query_filter.rs">src/sms/tasks/query_filter.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/registration.rs">src/sms/tasks/registration.rs</a> · <a href="spear-atlas-en.html#register">RegisterTask</a></li>
+<li><a href="../../src/sms/tasks/registration/tests.rs">src/sms/tasks/registration/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/registration/tests/application.rs">src/sms/tasks/registration/tests/application.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/registration/tests/fault_kv.rs">src/sms/tasks/registration/tests/fault_kv.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/registration/tests/persistence.rs">src/sms/tasks/registration/tests/persistence.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/registration/tests/rpc_resources.rs">src/sms/tasks/registration/tests/rpc_resources.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/registry.rs">src/sms/tasks/registry.rs</a> · <a href="spear-atlas-en.html#registry">TaskRegistry</a></li>
+<li><a href="../../src/sms/tasks/test_support.rs">src/sms/tasks/test_support.rs</a> · Index only</li>
+<li><a href="../../src/sms/tasks/transport.rs">src/sms/tasks/transport.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/sms/web_admin · 4/25</summary><ul>
+<li><a href="../../src/sms/web_admin/ai_backend_admin.rs">src/sms/web_admin/ai_backend_admin.rs</a> · <a href="spear-atlas-en.html#aiadmin">AI Backend Admin</a></li>
+<li><a href="../../src/sms/web_admin/ai_backend_admin/mapping.rs">src/sms/web_admin/ai_backend_admin/mapping.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/ai_backend_admin/mapping/probe.rs">src/sms/web_admin/ai_backend_admin/mapping/probe.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/ai_backend_admin/mapping/tests.rs">src/sms/web_admin/ai_backend_admin/mapping/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/ai_backend_admin/preflight.rs">src/sms/web_admin/ai_backend_admin/preflight.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/ai_backend_admin/preflight/tests.rs">src/sms/web_admin/ai_backend_admin/preflight/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/ai_backend_admin/probe_node.rs">src/sms/web_admin/ai_backend_admin/probe_node.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/ai_backend_admin/requests.rs">src/sms/web_admin/ai_backend_admin/requests.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/credential_mcp_admin.rs">src/sms/web_admin/credential_mcp_admin.rs</a> · <a href="spear-atlas-en.html#credAdmin">credential_mcp_admin</a></li>
+<li><a href="../../src/sms/web_admin/dashboard.rs">src/sms/web_admin/dashboard.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/dashboard/tests.rs">src/sms/web_admin/dashboard/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/dashboard/tests/fixture.rs">src/sms/web_admin/dashboard/tests/fixture.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/execution_delete.rs">src/sms/web_admin/execution_delete.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/execution_delete/tests.rs">src/sms/web_admin/execution_delete/tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/global_settings_admin.rs">src/sms/web_admin/global_settings_admin.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/invocation_flow.rs">src/sms/web_admin/invocation_flow.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/node_rpc.rs">src/sms/web_admin/node_rpc.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/presenter.rs">src/sms/web_admin/presenter.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/project_admin.rs">src/sms/web_admin/project_admin.rs</a> · <a href="spear-atlas-en.html#projectAdmin">project_admin</a></li>
+<li><a href="../../src/sms/web_admin/project_fs_admin.rs">src/sms/web_admin/project_fs_admin.rs</a> · <a href="spear-atlas-en.html#fsAdmin">project_fs_admin</a></li>
+<li><a href="../../src/sms/web_admin/project_fs_handles.rs">src/sms/web_admin/project_fs_handles.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/router.rs">src/sms/web_admin/router.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/shared_store_tests.rs">src/sms/web_admin/shared_store_tests.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/task_admin.rs">src/sms/web_admin/task_admin.rs</a> · Index only</li>
+<li><a href="../../src/sms/web_admin/types.rs">src/sms/web_admin/types.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet · 12/25</summary><ul>
+<li><a href="../../src/spearlet/backend_reporter.rs">src/spearlet/backend_reporter.rs</a> · <a href="spear-atlas-en.html#reporter">BackendReporterService</a></li>
+<li><a href="../../src/spearlet/config.rs">src/spearlet/config.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/config_test.rs">src/spearlet/config_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/controller.rs">src/spearlet/controller.rs</a> · <a href="spear-atlas-en.html#controllers">ControllerGroup</a></li>
+<li><a href="../../src/spearlet/function_service.rs">src/spearlet/function_service.rs</a> · <a href="spear-atlas-en.html#function">FunctionServiceImpl</a></li>
+<li><a href="../../src/spearlet/function_service_test.rs">src/spearlet/function_service_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/grpc_server.rs">src/spearlet/grpc_server.rs</a> · <a href="spear-atlas-en.html#localgrpc">GrpcServer · Spearlet</a></li>
+<li><a href="../../src/spearlet/grpc_server_test.rs">src/spearlet/grpc_server_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/http_gateway.rs">src/spearlet/http_gateway.rs</a> · <a href="spear-atlas-en.html#nodehttp">HttpGateway · Spearlet</a></li>
+<li><a href="../../src/spearlet/http_gateway_test.rs">src/spearlet/http_gateway_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/instance_service.rs">src/spearlet/instance_service.rs</a> · <a href="spear-atlas-en.html#instanceapi">InstanceServiceImpl</a></li>
+<li><a href="../../src/spearlet/mod.rs">src/spearlet/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/object_service.rs">src/spearlet/object_service.rs</a> · <a href="spear-atlas-en.html#objectapi">ObjectServiceImpl</a></li>
+<li><a href="../../src/spearlet/object_service_test.rs">src/spearlet/object_service_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/ollama_discovery.rs">src/spearlet/ollama_discovery.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/param_keys.rs">src/spearlet/param_keys.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/registration.rs">src/spearlet/registration.rs</a> · <a href="spear-atlas-en.html#regnode">RegistrationService</a></li>
+<li><a href="../../src/spearlet/registration_test.rs">src/spearlet/registration_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/shared_services.rs">src/spearlet/shared_services.rs</a> · <a href="spear-atlas-en.html#shared">SpearletSharedServices</a></li>
+<li><a href="../../src/spearlet/shared_services_test.rs">src/spearlet/shared_services_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/sms_connector.rs">src/spearlet/sms_connector.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/task_assignments.rs">src/spearlet/task_assignments.rs</a> · <a href="spear-atlas-en.html#assign">TaskAssignmentReconciler</a></li>
+<li><a href="../../src/spearlet/task_files.rs">src/spearlet/task_files.rs</a> · <a href="spear-atlas-en.html#files">TaskFilesClient</a></li>
+<li><a href="../../src/spearlet/task_sync.rs">src/spearlet/task_sync.rs</a> · <a href="spear-atlas-en.html#sync">TaskStateReconciler</a></li>
+<li><a href="../../src/spearlet/task_sync_materialization_tests.rs">src/spearlet/task_sync_materialization_tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet/ai · 6/11</summary><ul>
+<li><a href="../../src/spearlet/ai/backend_assembly.rs">src/spearlet/ai/backend_assembly.rs</a> · <a href="spear-atlas-en.html#assembly">backend_assembly</a></li>
+<li><a href="../../src/spearlet/ai/backend_assignment_controller.rs">src/spearlet/ai/backend_assignment_controller.rs</a> · <a href="spear-atlas-en.html#backend">BackendAssignmentController</a></li>
+<li><a href="../../src/spearlet/ai/credential_resolver.rs">src/spearlet/ai/credential_resolver.rs</a> · <a href="spear-atlas-en.html#resolver">CredentialResolver</a></li>
+<li><a href="../../src/spearlet/ai/credential_sync.rs">src/spearlet/ai/credential_sync.rs</a> · <a href="spear-atlas-en.html#creds">CredentialSyncService</a></li>
+<li><a href="../../src/spearlet/ai/dynamic_backend_registry.rs">src/spearlet/ai/dynamic_backend_registry.rs</a> · <a href="spear-atlas-en.html#dynBackends">DynamicBackendRegistry</a></li>
+<li><a href="../../src/spearlet/ai/dynamic_credential_store.rs">src/spearlet/ai/dynamic_credential_store.rs</a> · <a href="spear-atlas-en.html#credStore">DynamicCredentialStore</a></li>
+<li><a href="../../src/spearlet/ai/mod.rs">src/spearlet/ai/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/ai/realtime_preflight.rs">src/spearlet/ai/realtime_preflight.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/ai/realtime_preflight/connection_tests.rs">src/spearlet/ai/realtime_preflight/connection_tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/ai/remote_preflight.rs">src/spearlet/ai/remote_preflight.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/ai/tls_settings.rs">src/spearlet/ai/tls_settings.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet/controller · 0/1</summary><ul>
+<li><a href="../../src/spearlet/controller/tests.rs">src/spearlet/controller/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet/execution · 30/144</summary><ul>
+<li><a href="../../src/spearlet/execution/ai/audio.rs">src/spearlet/execution/ai/audio.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/asr_openai_http.rs">src/spearlet/execution/ai/backends/asr_openai_http.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/asr_qwen_http.rs">src/spearlet/execution/ai/backends/asr_qwen_http.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/asr_transport.rs">src/spearlet/execution/ai/backends/asr_transport.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/chat_http.rs">src/spearlet/execution/ai/backends/chat_http.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/http_json.rs">src/spearlet/execution/ai/backends/http_json.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/mod.rs">src/spearlet/execution/ai/backends/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/ollama_chat.rs">src/spearlet/execution/ai/backends/ollama_chat.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/qwen_temporary_upload.rs">src/spearlet/execution/ai/backends/qwen_temporary_upload.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/rt_asr_openai_ws.rs">src/spearlet/execution/ai/backends/rt_asr_openai_ws.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/rt_asr_qwen_ws.rs">src/spearlet/execution/ai/backends/rt_asr_qwen_ws.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/backends/stub.rs">src/spearlet/execution/ai/backends/stub.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/debug_capture.rs">src/spearlet/execution/ai/debug_capture.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/engine_holder.rs">src/spearlet/execution/ai/engine_holder.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/ir.rs">src/spearlet/execution/ai/ir.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/media_ref.rs">src/spearlet/execution/ai/media_ref.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/mod.rs">src/spearlet/execution/ai/mod.rs</a> · <a href="spear-atlas-en.html#ai">AiEngine</a></li>
+<li><a href="../../src/spearlet/execution/ai/normalize/chat.rs">src/spearlet/execution/ai/normalize/chat.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/normalize/mod.rs">src/spearlet/execution/ai/normalize/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/realtime/connection.rs">src/spearlet/execution/ai/realtime/connection.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/realtime/mod.rs">src/spearlet/execution/ai/realtime/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/realtime/protocol.rs">src/spearlet/execution/ai/realtime/protocol.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/realtime/transport.rs">src/spearlet/execution/ai/realtime/transport.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/builder.rs">src/spearlet/execution/ai/router/builder.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/candidate_explainer.rs">src/spearlet/execution/ai/router/candidate_explainer.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/capabilities.rs">src/spearlet/execution/ai/router/capabilities.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/debug.rs">src/spearlet/execution/ai/router/debug.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/filter_decision.rs">src/spearlet/execution/ai/router/filter_decision.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/filter_inflight.rs">src/spearlet/execution/ai/router/filter_inflight.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/filter_protocol.rs">src/spearlet/execution/ai/router/filter_protocol.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/filter_worker.rs">src/spearlet/execution/ai/router/filter_worker.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/grpc_filter_stream.rs">src/spearlet/execution/ai/router/grpc_filter_stream.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/mod.rs">src/spearlet/execution/ai/router/mod.rs</a> · <a href="spear-atlas-en.html#airouter">Router</a></li>
+<li><a href="../../src/spearlet/execution/ai/router/policy.rs">src/spearlet/execution/ai/router/policy.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/registry.rs">src/spearlet/execution/ai/router/registry.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/router/selection.rs">src/spearlet/execution/ai/router/selection.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/ai/streaming.rs">src/spearlet/execution/ai/streaming.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/archive.rs">src/spearlet/execution/archive.rs</a> · <a href="spear-atlas-en.html#archwriter">ExecutionArchiveWriter</a></li>
+<li><a href="../../src/spearlet/execution/artifact.rs">src/spearlet/execution/artifact.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/artifact_fetch.rs">src/spearlet/execution/artifact_fetch.rs</a> · <a href="spear-atlas-en.html#fetch">artifact_fetch</a></li>
+<li><a href="../../src/spearlet/execution/communication/channel.rs">src/spearlet/execution/communication/channel.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/communication/connection_manager.rs">src/spearlet/execution/communication/connection_manager.rs</a> · <a href="spear-atlas-en.html#procconn">ConnectionManager</a></li>
+<li><a href="../../src/spearlet/execution/communication/factory.rs">src/spearlet/execution/communication/factory.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/communication/mod.rs">src/spearlet/execution/communication/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/communication/monitoring.rs">src/spearlet/execution/communication/monitoring.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/communication/protocol.rs">src/spearlet/execution/communication/protocol.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/communication/secret_validation_test.rs">src/spearlet/execution/communication/secret_validation_test.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/communication/transport.rs">src/spearlet/execution/communication/transport.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/execution_finalize.rs">src/spearlet/execution/execution_finalize.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/execution_status.rs">src/spearlet/execution/execution_status.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api.rs">src/spearlet/execution/host_api.rs</a> · <a href="spear-atlas-en.html#host">host_api</a></li>
+<li><a href="../../src/spearlet/execution/host_api/asr.rs">src/spearlet/execution/host_api/asr.rs</a> · <a href="spear-atlas-en.html#asr">host_api::asr</a></li>
+<li><a href="../../src/spearlet/execution/host_api/asr_response.rs">src/spearlet/execution/host_api/asr_response.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/cchat.rs">src/spearlet/execution/host_api/cchat.rs</a> · <a href="spear-atlas-en.html#chat">cchat</a></li>
+<li><a href="../../src/spearlet/execution/host_api/cchat_capture.rs">src/spearlet/execution/host_api/cchat_capture.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/cchat_invocation.rs">src/spearlet/execution/host_api/cchat_invocation.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/cchat_invocation/tests.rs">src/spearlet/execution/host_api/cchat_invocation/tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/cchat_mcp.rs">src/spearlet/execution/host_api/cchat_mcp.rs</a> · <a href="spear-atlas-en.html#discover">cchat_mcp</a></li>
+<li><a href="../../src/spearlet/execution/host_api/cchat_mcp/core_policy_tests.rs">src/spearlet/execution/host_api/cchat_mcp/core_policy_tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/cchat_response.rs">src/spearlet/execution/host_api/cchat_response.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/cchat_tool_loop.rs">src/spearlet/execution/host_api/cchat_tool_loop.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/core.rs">src/spearlet/execution/host_api/core.rs</a> · <a href="spear-atlas-en.html#scope">HostExecutionScope</a></li>
+<li><a href="../../src/spearlet/execution/host_api/errno.rs">src/spearlet/execution/host_api/errno.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/fd.rs">src/spearlet/execution/host_api/fd.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/files.rs">src/spearlet/execution/host_api/files.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/iface.rs">src/spearlet/execution/host_api/iface.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/mic/mod.rs">src/spearlet/execution/host_api/mic/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/mic/readiness.rs">src/spearlet/execution/host_api/mic/readiness.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/mic/source_device.rs">src/spearlet/execution/host_api/mic/source_device.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/mic/source_stub.rs">src/spearlet/execution/host_api/mic/source_stub.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/rtasr.rs">src/spearlet/execution/host_api/rtasr.rs</a> · <a href="spear-atlas-en.html#rtasr">host_api::rtasr</a></li>
+<li><a href="../../src/spearlet/execution/host_api/rtasr/readiness.rs">src/spearlet/execution/host_api/rtasr/readiness.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/rtasr/segmentation.rs">src/spearlet/execution/host_api/rtasr/segmentation.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/rtasr/stub.rs">src/spearlet/execution/host_api/rtasr/stub.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/rtasr/websocket.rs">src/spearlet/execution/host_api/rtasr/websocket.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/rtasr/websocket/tests.rs">src/spearlet/execution/host_api/rtasr/websocket/tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/ssf.rs">src/spearlet/execution/host_api/ssf.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/task.rs">src/spearlet/execution/host_api/task.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/termination.rs">src/spearlet/execution/host_api/termination.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/tests.rs">src/spearlet/execution/host_api/tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/host_api/user_stream.rs">src/spearlet/execution/host_api/user_stream.rs</a> · <a href="spear-atlas-en.html#userstream">host_api::user_stream</a></li>
+<li><a href="../../src/spearlet/execution/host_api/util.rs">src/spearlet/execution/host_api/util.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/hostcall/asr.rs">src/spearlet/execution/hostcall/asr.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/hostcall/fd_table.rs">src/spearlet/execution/hostcall/fd_table.rs</a> · <a href="spear-atlas-en.html#fd">FdTable</a></li>
+<li><a href="../../src/spearlet/execution/hostcall/mod.rs">src/spearlet/execution/hostcall/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/hostcall/response.rs">src/spearlet/execution/hostcall/response.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/hostcall/types.rs">src/spearlet/execution/hostcall/types.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/http_adapter.rs">src/spearlet/execution/http_adapter.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/instance.rs">src/spearlet/execution/instance.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager.rs">src/spearlet/execution/manager.rs</a> · <a href="spear-atlas-en.html#manager">TaskExecutionManager</a></li>
+<li><a href="../../src/spearlet/execution/manager/assignment_sync_tests.rs">src/spearlet/execution/manager/assignment_sync_tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/completion.rs">src/spearlet/execution/manager/completion.rs</a> · <a href="spear-atlas-en.html#inbox">PendingCompletions</a></li>
+<li><a href="../../src/spearlet/execution/manager/dispatch.rs">src/spearlet/execution/manager/dispatch.rs</a> · <a href="spear-atlas-en.html#dispatch">manager::dispatch</a></li>
+<li><a href="../../src/spearlet/execution/manager/instance_controller.rs">src/spearlet/execution/manager/instance_controller.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/instance_start.rs">src/spearlet/execution/manager/instance_start.rs</a> · <a href="spear-atlas-en.html#start">manager::instance_start</a></li>
+<li><a href="../../src/spearlet/execution/manager/invocation.rs">src/spearlet/execution/manager/invocation.rs</a> · <a href="spear-atlas-en.html#invocation">Invocation</a></li>
+<li><a href="../../src/spearlet/execution/manager/maintenance.rs">src/spearlet/execution/manager/maintenance.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/observations.rs">src/spearlet/execution/manager/observations.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/outcome.rs">src/spearlet/execution/manager/outcome.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/replicas.rs">src/spearlet/execution/manager/replicas.rs</a> · <a href="spear-atlas-en.html#replicas">ReplicaController</a></li>
+<li><a href="../../src/spearlet/execution/manager/runtime_events.rs">src/spearlet/execution/manager/runtime_events.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/state.rs">src/spearlet/execution/manager/state.rs</a> · <a href="spear-atlas-en.html#state">ExecutionState</a></li>
+<li><a href="../../src/spearlet/execution/manager/task_sync.rs">src/spearlet/execution/manager/task_sync.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/task_sync_tests.rs">src/spearlet/execution/manager/task_sync_tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/tests.rs">src/spearlet/execution/manager/tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/manager/workers.rs">src/spearlet/execution/manager/workers.rs</a> · <a href="spear-atlas-en.html#workers">ExecutionWorkers</a></li>
+<li><a href="../../src/spearlet/execution/mod.rs">src/spearlet/execution/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/pool.rs">src/spearlet/execution/pool.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/kubernetes.rs">src/spearlet/execution/runtime/kubernetes.rs</a> · <a href="spear-atlas-en.html#kube">KubernetesRuntime</a></li>
+<li><a href="../../src/spearlet/execution/runtime/mod.rs">src/spearlet/execution/runtime/mod.rs</a> · <a href="spear-atlas-en.html#runtime">RuntimeManager</a></li>
+<li><a href="../../src/spearlet/execution/runtime/process.rs">src/spearlet/execution/runtime/process.rs</a> · <a href="spear-atlas-en.html#process">ProcessRuntime</a></li>
+<li><a href="../../src/spearlet/execution/runtime/task_scope.rs">src/spearlet/execution/runtime/task_scope.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/task_scope/tests.rs">src/spearlet/execution/runtime/task_scope/tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm.rs">src/spearlet/execution/runtime/wasm.rs</a> · <a href="spear-atlas-en.html#wasm">WasmRuntime</a></li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/mod.rs">src/spearlet/execution/runtime/wasm/backends/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts.rs">src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/chat_tool_loop.rs">src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/chat_tool_loop.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/execution_cancellation.rs">src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/execution_cancellation.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/file_asr.rs">src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/file_asr.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/project_files.rs">src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/project_files.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/realtime_lifetime.rs">src/spearlet/execution/runtime/wasm/backends/tests_hostcall_contracts/realtime_lifetime.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_hostcall_registry.rs">src/spearlet/execution/runtime/wasm/backends/tests_hostcall_registry.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_sample_artifacts.rs">src/spearlet/execution/runtime/wasm/backends/tests_sample_artifacts.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_wasmedge.rs">src/spearlet/execution/runtime/wasm/backends/tests_wasmedge.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/tests_wasmi.rs">src/spearlet/execution/runtime/wasm/backends/tests_wasmi.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/wasmedge.rs">src/spearlet/execution/runtime/wasm/backends/wasmedge.rs</a> · <a href="spear-atlas-en.html#wasmedge">WasmEdge</a></li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/wasmedge/cleanup_tests.rs">src/spearlet/execution/runtime/wasm/backends/wasmedge/cleanup_tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/wasmedge/wasi.rs">src/spearlet/execution/runtime/wasm/backends/wasmedge/wasi.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/wasmedge/wasi_tests.rs">src/spearlet/execution/runtime/wasm/backends/wasmedge/wasi_tests.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs">src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/wasmi.rs">src/spearlet/execution/runtime/wasm/backends/wasmi.rs</a> · <a href="spear-atlas-en.html#wasmi">Wasmi</a></li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/backends/wasmi/lifecycle.rs">src/spearlet/execution/runtime/wasm/backends/wasmi/lifecycle.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/host_abi_surface.rs">src/spearlet/execution/runtime/wasm/host_abi_surface.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/hostcall_registry.rs">src/spearlet/execution/runtime/wasm/hostcall_registry.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/shared_file_abi.rs">src/spearlet/execution/runtime/wasm/shared_file_abi.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/shared_host_abi.rs">src/spearlet/execution/runtime/wasm/shared_host_abi.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/runtime/wasm/wasmedge.rs">src/spearlet/execution/runtime/wasm/wasmedge.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/scheduler.rs">src/spearlet/execution/scheduler.rs</a> · <a href="spear-atlas-en.html#scheduler">InstanceScheduler</a></li>
+<li><a href="../../src/spearlet/execution/sms_reporter.rs">src/spearlet/execution/sms_reporter.rs</a> · <a href="spear-atlas-en.html#smswriter">SmsExecutionArchiveWriter</a></li>
+<li><a href="../../src/spearlet/execution/sms_status_adapter.rs">src/spearlet/execution/sms_status_adapter.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/task.rs">src/spearlet/execution/task.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/task_materializer.rs">src/spearlet/execution/task_materializer.rs</a> · <a href="spear-atlas-en.html#materialize">task_materializer</a></li>
+<li><a href="../../src/spearlet/execution/task_public_status.rs">src/spearlet/execution/task_public_status.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/execution/task_runtime_cleanup.rs">src/spearlet/execution/task_runtime_cleanup.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet/http_gateway · 0/6</summary><ul>
+<li><a href="../../src/spearlet/http_gateway/backend_preflight_handlers.rs">src/spearlet/http_gateway/backend_preflight_handlers.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/http_gateway/execution_handlers.rs">src/spearlet/http_gateway/execution_handlers.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/http_gateway/local_model_handlers.rs">src/spearlet/http_gateway/local_model_handlers.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/http_gateway/monitoring_handlers.rs">src/spearlet/http_gateway/monitoring_handlers.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/http_gateway/object_handlers.rs">src/spearlet/http_gateway/object_handlers.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/http_gateway/task_handlers.rs">src/spearlet/http_gateway/task_handlers.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet/local_models · 2/4</summary><ul>
+<li><a href="../../src/spearlet/local_models/llamacpp.rs">src/spearlet/local_models/llamacpp.rs</a> · <a href="spear-atlas-en.html#llama">LlamaCppSupervisor</a></li>
+<li><a href="../../src/spearlet/local_models/mod.rs">src/spearlet/local_models/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/local_models/runtime.rs">src/spearlet/local_models/runtime.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/local_models/vllm.rs">src/spearlet/local_models/vllm.rs</a> · <a href="spear-atlas-en.html#vllm">VllmSupervisor</a></li>
+</ul></details>
+<details><summary>src/spearlet/mcp · 6/13</summary><ul>
+<li><a href="../../src/spearlet/mcp/budgets.rs">src/spearlet/mcp/budgets.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/mcp/builtin/core.rs">src/spearlet/mcp/builtin/core.rs</a> · <a href="spear-atlas-en.html#core">Core MCP</a></li>
+<li><a href="../../src/spearlet/mcp/builtin/files.rs">src/spearlet/mcp/builtin/files.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/mcp/builtin/mailbox.rs">src/spearlet/mcp/builtin/mailbox.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/mcp/builtin/mod.rs">src/spearlet/mcp/builtin/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/mcp/builtin/provider.rs">src/spearlet/mcp/builtin/provider.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/mcp/client/mod.rs">src/spearlet/mcp/client/mod.rs</a> · <a href="spear-atlas-en.html#mcpclient">RequestScopedClient</a></li>
+<li><a href="../../src/spearlet/mcp/client/stdio.rs">src/spearlet/mcp/client/stdio.rs</a> · <a href="spear-atlas-en.html#stdio">MCP stdio</a></li>
+<li><a href="../../src/spearlet/mcp/client/streamable_http.rs">src/spearlet/mcp/client/streamable_http.rs</a> · <a href="spear-atlas-en.html#mcphttp">MCP streamable HTTP</a></li>
+<li><a href="../../src/spearlet/mcp/mod.rs">src/spearlet/mcp/mod.rs</a> · Index only</li>
+<li><a href="../../src/spearlet/mcp/policy.rs">src/spearlet/mcp/policy.rs</a> · <a href="spear-atlas-en.html#mcppolicy">mcp::policy</a></li>
+<li><a href="../../src/spearlet/mcp/registry_sync.rs">src/spearlet/mcp/registry_sync.rs</a> · <a href="spear-atlas-en.html#mcpwatch">McpRegistrySyncService</a></li>
+<li><a href="../../src/spearlet/mcp/task_subset.rs">src/spearlet/mcp/task_subset.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet/task_assignments · 0/1</summary><ul>
+<li><a href="../../src/spearlet/task_assignments/tests.rs">src/spearlet/task_assignments/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/spearlet/task_sync · 0/1</summary><ul>
+<li><a href="../../src/spearlet/task_sync/tests.rs">src/spearlet/task_sync/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/storage · 2/3</summary><ul>
+<li><a href="../../src/storage/content.rs">src/storage/content.rs</a> · <a href="spear-atlas-en.html#content">ContentStore</a></li>
+<li><a href="../../src/storage/kv.rs">src/storage/kv.rs</a> · <a href="spear-atlas-en.html#kv">KvStore</a></li>
+<li><a href="../../src/storage/mod.rs">src/storage/mod.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/storage/content · 0/1</summary><ul>
+<li><a href="../../src/storage/content/tests.rs">src/storage/content/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/storage/kv · 4/13</summary><ul>
+<li><a href="../../src/storage/kv/allocation_tests.rs">src/storage/kv/allocation_tests.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/atomic.rs">src/storage/kv/atomic.rs</a> · <a href="spear-atlas-en.html#atomic">KvMutation / AtomicWriteError</a></li>
+<li><a href="../../src/storage/kv/config.rs">src/storage/kv/config.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/config_tests.rs">src/storage/kv/config_tests.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/contract_tests.rs">src/storage/kv/contract_tests.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/error.rs">src/storage/kv/error.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/factory.rs">src/storage/kv/factory.rs</a> · <a href="spear-atlas-en.html#kvfactory">DefaultKvStoreFactory</a></li>
+<li><a href="../../src/storage/kv/memory.rs">src/storage/kv/memory.rs</a> · <a href="spear-atlas-en.html#memorykv">MemoryKvStore</a></li>
+<li><a href="../../src/storage/kv/paging.rs">src/storage/kv/paging.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/resource_tests.rs">src/storage/kv/resource_tests.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/rocksdb.rs">src/storage/kv/rocksdb.rs</a> · <a href="spear-atlas-en.html#rockskv">RocksDbKvStore</a></li>
+<li><a href="../../src/storage/kv/serialization.rs">src/storage/kv/serialization.rs</a> · Index only</li>
+<li><a href="../../src/storage/kv/tests.rs">src/storage/kv/tests.rs</a> · Index only</li>
+</ul></details>
+<details><summary>src/utils · 0/2</summary><ul>
+<li><a href="../../src/utils/error_macros.rs">src/utils/error_macros.rs</a> · Index only</li>
+<li><a href="../../src/utils/mod.rs">src/utils/mod.rs</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src · 0/2</summary><ul>
+<li><a href="../../web-admin/src/index.css">web-admin/src/index.css</a> · Index only</li>
+<li><a href="../../web-admin/src/main.tsx">web-admin/src/main.tsx</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src/api · 0/31</summary><ul>
+<li><a href="../../web-admin/src/api/ai-backends.ts">web-admin/src/api/ai-backends.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/captures.ts">web-admin/src/api/captures.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/client.ts">web-admin/src/api/client.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/control.test.ts">web-admin/src/api/control.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/control.ts">web-admin/src/api/control.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/credentials.test.ts">web-admin/src/api/credentials.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/credentials.ts">web-admin/src/api/credentials.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/dashboard.test.ts">web-admin/src/api/dashboard.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/dashboard.ts">web-admin/src/api/dashboard.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/executions.ts">web-admin/src/api/executions.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/gatewayRuntime.test.ts">web-admin/src/api/gatewayRuntime.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/gatewayRuntime.ts">web-admin/src/api/gatewayRuntime.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/instanceExecution.ts">web-admin/src/api/instanceExecution.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/logs.ts">web-admin/src/api/logs.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/mcp.test.ts">web-admin/src/api/mcp.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/mcp.ts">web-admin/src/api/mcp.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/nodes.ts">web-admin/src/api/nodes.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/object-metadata.test.ts">web-admin/src/api/object-metadata.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/object-transfers.test.ts">web-admin/src/api/object-transfers.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/objects.test.ts">web-admin/src/api/objects.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/objects.ts">web-admin/src/api/objects.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/project-fs-transfer.test.ts">web-admin/src/api/project-fs-transfer.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/project-fs-transfer.ts">web-admin/src/api/project-fs-transfer.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/project-fs.ts">web-admin/src/api/project-fs.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/projects.test.ts">web-admin/src/api/projects.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/projects.ts">web-admin/src/api/projects.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/query.ts">web-admin/src/api/query.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/settings.ts">web-admin/src/api/settings.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/stats.ts">web-admin/src/api/stats.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/tasks.ts">web-admin/src/api/tasks.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/api/types.ts">web-admin/src/api/types.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src/app · 1/2</summary><ul>
+<li><a href="../../web-admin/src/app/App.tsx">web-admin/src/app/App.tsx</a> · <a href="spear-atlas-en.html#admin">Web Admin</a></li>
+<li><a href="../../web-admin/src/app/AppShell.tsx">web-admin/src/app/AppShell.tsx</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src/components · 0/2</summary><ul>
+<li><a href="../../web-admin/src/components/ui/badge.tsx">web-admin/src/components/ui/badge.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/components/ui/dialog.tsx">web-admin/src/components/ui/dialog.tsx</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src/contracts · 0/4</summary><ul>
+<li><a href="../../web-admin/src/contracts/controls.test.tsx">web-admin/src/contracts/controls.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/contracts/font-size.test.ts">web-admin/src/contracts/font-size.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/contracts/language.test.ts">web-admin/src/contracts/language.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/contracts/theme-mode.test.ts">web-admin/src/contracts/theme-mode.test.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src/features · 22/118</summary><ul>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendDetailPage.test.ts">web-admin/src/features/ai-backends/AiBackendDetailPage.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendDetailPage.tsx">web-admin/src/features/ai-backends/AiBackendDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_AiBackendDetailPage">AiBackendDetailPage</a></li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendDetailPage.utils.ts">web-admin/src/features/ai-backends/AiBackendDetailPage.utils.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendEditorDialog.test.tsx">web-admin/src/features/ai-backends/AiBackendEditorDialog.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendEditorDialog.tsx">web-admin/src/features/ai-backends/AiBackendEditorDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendEditorForm.test.ts">web-admin/src/features/ai-backends/AiBackendEditorForm.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendEditorForm.ts">web-admin/src/features/ai-backends/AiBackendEditorForm.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendsPage.test.tsx">web-admin/src/features/ai-backends/AiBackendsPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/AiBackendsPage.tsx">web-admin/src/features/ai-backends/AiBackendsPage.tsx</a> · <a href="spear-atlas-en.html#backendPage">AiBackendsPage</a></li>
+<li><a href="../../web-admin/src/features/ai-backends/BackendTemplatePickerDialog.tsx">web-admin/src/features/ai-backends/BackendTemplatePickerDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/LocalBackendCreateDialog.tsx">web-admin/src/features/ai-backends/LocalBackendCreateDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/LocalLlamaCppFields.tsx">web-admin/src/features/ai-backends/LocalLlamaCppFields.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/NodeStatusPanel.tsx">web-admin/src/features/ai-backends/NodeStatusPanel.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/PlacementEditorDialog.tsx">web-admin/src/features/ai-backends/PlacementEditorDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/PlacementPanel.tsx">web-admin/src/features/ai-backends/PlacementPanel.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/PlacementSection.tsx">web-admin/src/features/ai-backends/PlacementSection.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/RemoteBackendCreateDialog.tsx">web-admin/src/features/ai-backends/RemoteBackendCreateDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/RemoteBackendFields.tsx">web-admin/src/features/ai-backends/RemoteBackendFields.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/TemplateBackendCreateDialog.test.tsx">web-admin/src/features/ai-backends/TemplateBackendCreateDialog.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/TemplateBackendCreateDialog.tsx">web-admin/src/features/ai-backends/TemplateBackendCreateDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/backendProfiles.ts">web-admin/src/features/ai-backends/backendProfiles.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/backendTemplates.test.ts">web-admin/src/features/ai-backends/backendTemplates.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/backendTemplates.ts">web-admin/src/features/ai-backends/backendTemplates.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/guidedTemplateSchema.ts">web-admin/src/features/ai-backends/guidedTemplateSchema.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-backends/guidedTemplateStrategies.ts">web-admin/src/features/ai-backends/guidedTemplateStrategies.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-credentials/CredentialEditorDialog.tsx">web-admin/src/features/ai-credentials/CredentialEditorDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-credentials/CredentialsPage.test.tsx">web-admin/src/features/ai-credentials/CredentialsPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/ai-credentials/CredentialsPage.tsx">web-admin/src/features/ai-credentials/CredentialsPage.tsx</a> · <a href="spear-atlas-en.html#credPage">CredentialsPage</a></li>
+<li><a href="../../web-admin/src/features/ai-models/AiModelDetailPage.tsx">web-admin/src/features/ai-models/AiModelDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_AiModelDetailPage">AiModelDetailPage</a></li>
+<li><a href="../../web-admin/src/features/ai-models/AiModelsPage.tsx">web-admin/src/features/ai-models/AiModelsPage.tsx</a> · <a href="spear-atlas-en.html#page_AiModelsPage">AiModelsPage</a></li>
+<li><a href="../../web-admin/src/features/credentials/CredentialRefPicker.tsx">web-admin/src/features/credentials/CredentialRefPicker.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/dashboard/DashboardPage.test.tsx">web-admin/src/features/dashboard/DashboardPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/dashboard/DashboardPage.tsx">web-admin/src/features/dashboard/DashboardPage.tsx</a> · <a href="spear-atlas-en.html#page_DashboardPage">DashboardPage</a></li>
+<li><a href="../../web-admin/src/features/dashboard/HealthChart.tsx">web-admin/src/features/dashboard/HealthChart.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/dashboard/OverviewDetails.tsx">web-admin/src/features/dashboard/OverviewDetails.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/dashboard/dashboardModel.test.ts">web-admin/src/features/dashboard/dashboardModel.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/dashboard/dashboardModel.ts">web-admin/src/features/dashboard/dashboardModel.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionDeleteDialog.tsx">web-admin/src/features/executions/ExecutionDeleteDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionDeleteResult.tsx">web-admin/src/features/executions/ExecutionDeleteResult.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionDetailPage.test.tsx">web-admin/src/features/executions/ExecutionDetailPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionDetailPage.tsx">web-admin/src/features/executions/ExecutionDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_ExecutionDetailPage">ExecutionDetailPage</a></li>
+<li><a href="../../web-admin/src/features/executions/ExecutionHistoryBatch.test.tsx">web-admin/src/features/executions/ExecutionHistoryBatch.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionHistoryPage.test.tsx">web-admin/src/features/executions/ExecutionHistoryPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionHistoryPage.tsx">web-admin/src/features/executions/ExecutionHistoryPage.tsx</a> · <a href="spear-atlas-en.html#page_ExecutionHistoryPage">ExecutionHistoryPage</a></li>
+<li><a href="../../web-admin/src/features/executions/ExecutionLogsDialog.test.tsx">web-admin/src/features/executions/ExecutionLogsDialog.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionLogsDialog.tsx">web-admin/src/features/executions/ExecutionLogsDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/ExecutionTable.tsx">web-admin/src/features/executions/ExecutionTable.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/executions/useExecutionDeletion.ts">web-admin/src/features/executions/useExecutionDeletion.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/instances/InstanceDetailPage.test.tsx">web-admin/src/features/instances/InstanceDetailPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/instances/InstanceDetailPage.tsx">web-admin/src/features/instances/InstanceDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_InstanceDetailPage">InstanceDetailPage</a></li>
+<li><a href="../../web-admin/src/features/mcp/McpEditDialog.test.tsx">web-admin/src/features/mcp/McpEditDialog.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/mcp/McpEditDialog.tsx">web-admin/src/features/mcp/McpEditDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/mcp/McpPage.test.tsx">web-admin/src/features/mcp/McpPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/mcp/McpPage.tsx">web-admin/src/features/mcp/McpPage.tsx</a> · <a href="spear-atlas-en.html#page_McpPage">McpPage</a></li>
+<li><a href="../../web-admin/src/features/mcp/McpServerDetailPage.tsx">web-admin/src/features/mcp/McpServerDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_McpServerDetailPage">McpServerDetailPage</a></li>
+<li><a href="../../web-admin/src/features/mcp/mcpTransport.ts">web-admin/src/features/mcp/mcpTransport.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/nodes/NodeDetailPage.tsx">web-admin/src/features/nodes/NodeDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_NodeDetailPage">NodeDetailPage</a></li>
+<li><a href="../../web-admin/src/features/nodes/NodesPage.tsx">web-admin/src/features/nodes/NodesPage.tsx</a> · <a href="spear-atlas-en.html#page_NodesPage">NodesPage</a></li>
+<li><a href="../../web-admin/src/features/objects/ObjectDetailPage.test.tsx">web-admin/src/features/objects/ObjectDetailPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/objects/ObjectDetailPage.tsx">web-admin/src/features/objects/ObjectDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_ObjectDetailPage">ObjectDetailPage</a></li>
+<li><a href="../../web-admin/src/features/objects/ObjectPickerModal.test.tsx">web-admin/src/features/objects/ObjectPickerModal.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/objects/ObjectPickerModal.tsx">web-admin/src/features/objects/ObjectPickerModal.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/objects/ObjectsPage.test.tsx">web-admin/src/features/objects/ObjectsPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/objects/ObjectsPage.tsx">web-admin/src/features/objects/ObjectsPage.tsx</a> · <a href="spear-atlas-en.html#page_ObjectsPage">ObjectsPage</a></li>
+<li><a href="../../web-admin/src/features/objects/object-format.ts">web-admin/src/features/objects/object-format.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/objects/object-types.ts">web-admin/src/features/objects/object-types.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectEmptyState.tsx">web-admin/src/features/projects/ProjectEmptyState.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectFilesPanel.test.tsx">web-admin/src/features/projects/ProjectFilesPanel.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectFilesPanel.tsx">web-admin/src/features/projects/ProjectFilesPanel.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectFsBrowser.test.tsx">web-admin/src/features/projects/ProjectFsBrowser.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectFsBrowser.tsx">web-admin/src/features/projects/ProjectFsBrowser.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectFsDialog.tsx">web-admin/src/features/projects/ProjectFsDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectSelect.tsx">web-admin/src/features/projects/ProjectSelect.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectStoragePanel.tsx">web-admin/src/features/projects/ProjectStoragePanel.tsx</a> · <a href="spear-atlas-en.html#projectStorage">ProjectStoragePanel</a></li>
+<li><a href="../../web-admin/src/features/projects/ProjectTree.tsx">web-admin/src/features/projects/ProjectTree.tsx</a> · <a href="spear-atlas-en.html#projectTree">ProjectTree</a></li>
+<li><a href="../../web-admin/src/features/projects/ProjectsPage.test.tsx">web-admin/src/features/projects/ProjectsPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/ProjectsPage.tsx">web-admin/src/features/projects/ProjectsPage.tsx</a> · <a href="spear-atlas-en.html#projectPage">ProjectsPage</a></li>
+<li><a href="../../web-admin/src/features/projects/projectTreeModel.test.ts">web-admin/src/features/projects/projectTreeModel.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/projects/projectTreeModel.ts">web-admin/src/features/projects/projectTreeModel.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/settings/SettingsPage.test.tsx">web-admin/src/features/settings/SettingsPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/settings/SettingsPage.tsx">web-admin/src/features/settings/SettingsPage.tsx</a> · <a href="spear-atlas-en.html#page_SettingsPage">SettingsPage</a></li>
+<li><a href="../../web-admin/src/features/shared/ListPagination.tsx">web-admin/src/features/shared/ListPagination.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/ListSummary.test.tsx">web-admin/src/features/shared/ListSummary.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/ListSummary.tsx">web-admin/src/features/shared/ListSummary.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/ListSummaryPages.test.tsx">web-admin/src/features/shared/ListSummaryPages.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/ReasonConfirmDialog.tsx">web-admin/src/features/shared/ReasonConfirmDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/StructuredCodeEditor.test.tsx">web-admin/src/features/shared/StructuredCodeEditor.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/StructuredCodeEditor.tsx">web-admin/src/features/shared/StructuredCodeEditor.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/StructuredDataPreview.test.tsx">web-admin/src/features/shared/StructuredDataPreview.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/StructuredDataPreview.tsx">web-admin/src/features/shared/StructuredDataPreview.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/status-badges.tsx">web-admin/src/features/shared/status-badges.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/structuredDataPreviewHelpers.ts">web-admin/src/features/shared/structuredDataPreviewHelpers.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/useCursorPagination.ts">web-admin/src/features/shared/useCursorPagination.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/useListTotal.test.tsx">web-admin/src/features/shared/useListTotal.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/shared/useListTotal.ts">web-admin/src/features/shared/useListTotal.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/DeleteTaskDialog.tsx">web-admin/src/features/tasks/DeleteTaskDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TaskDetailPage.test.tsx">web-admin/src/features/tasks/TaskDetailPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TaskDetailPage.tsx">web-admin/src/features/tasks/TaskDetailPage.tsx</a> · <a href="spear-atlas-en.html#page_TaskDetailPage">TaskDetailPage</a></li>
+<li><a href="../../web-admin/src/features/tasks/TaskGatewayRuntimePanel.tsx">web-admin/src/features/tasks/TaskGatewayRuntimePanel.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TaskInstancesPage.test.tsx">web-admin/src/features/tasks/TaskInstancesPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TaskInstancesPage.tsx">web-admin/src/features/tasks/TaskInstancesPage.tsx</a> · <a href="spear-atlas-en.html#page_TaskInstancesPage">TaskInstancesPage</a></li>
+<li><a href="../../web-admin/src/features/tasks/TaskInstancesSection.tsx">web-admin/src/features/tasks/TaskInstancesSection.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TaskTable.tsx">web-admin/src/features/tasks/TaskTable.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TaskTemplatePickerDialog.tsx">web-admin/src/features/tasks/TaskTemplatePickerDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TasksPage.test.tsx">web-admin/src/features/tasks/TasksPage.test.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/TasksPage.tsx">web-admin/src/features/tasks/TasksPage.tsx</a> · <a href="spear-atlas-en.html#page_TasksPage">TasksPage</a></li>
+<li><a href="../../web-admin/src/features/tasks/create/CreateTaskDialog.tsx">web-admin/src/features/tasks/create/CreateTaskDialog.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/create/TaskAdvancedFields.tsx">web-admin/src/features/tasks/create/TaskAdvancedFields.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/create/TaskExecutableFields.tsx">web-admin/src/features/tasks/create/TaskExecutableFields.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/create/TaskFormLayout.tsx">web-admin/src/features/tasks/create/TaskFormLayout.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/create/TaskMcpFields.tsx">web-admin/src/features/tasks/create/TaskMcpFields.tsx</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/create/useTaskDraft.ts">web-admin/src/features/tasks/create/useTaskDraft.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/create/useTaskMcpSelection.ts">web-admin/src/features/tasks/create/useTaskMcpSelection.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/taskInstanceSummary.ts">web-admin/src/features/tasks/taskInstanceSummary.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/taskTemplateStrategies.test.ts">web-admin/src/features/tasks/taskTemplateStrategies.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/taskTemplateStrategies.ts">web-admin/src/features/tasks/taskTemplateStrategies.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/taskTemplates.ts">web-admin/src/features/tasks/taskTemplates.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/features/tasks/useTaskInstances.ts">web-admin/src/features/tasks/useTaskInstances.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src/i18n · 0/2</summary><ul>
+<li><a href="../../web-admin/src/i18n/catalogs.test.ts">web-admin/src/i18n/catalogs.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/i18n/index.ts">web-admin/src/i18n/index.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-admin/src/lib · 0/2</summary><ul>
+<li><a href="../../web-admin/src/lib/utils.test.ts">web-admin/src/lib/utils.test.ts</a> · Index only</li>
+<li><a href="../../web-admin/src/lib/utils.ts">web-admin/src/lib/utils.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src · 2/13</summary><ul>
+<li><a href="../../web-console/src/App.test.tsx">web-console/src/App.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/App.tsx">web-console/src/App.tsx</a> · <a href="spear-atlas-en.html#console">Spear Console</a></li>
+<li><a href="../../web-console/src/console-chat.css">web-console/src/console-chat.css</a> · Index only</li>
+<li><a href="../../web-console/src/console-controls.css">web-console/src/console-controls.css</a> · Index only</li>
+<li><a href="../../web-console/src/console-inspector.css">web-console/src/console-inspector.css</a> · Index only</li>
+<li><a href="../../web-console/src/console-layout.css">web-console/src/console-layout.css</a> · Index only</li>
+<li><a href="../../web-console/src/index.css">web-console/src/index.css</a> · Index only</li>
+<li><a href="../../web-console/src/language.test.tsx">web-console/src/language.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/main.css">web-console/src/main.css</a> · Index only</li>
+<li><a href="../../web-console/src/main.tsx">web-console/src/main.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/spearStream.ts">web-console/src/spearStream.ts</a> · <a href="spear-atlas-en.html#wire">SpearStreamClient</a></li>
+<li><a href="../../web-console/src/ssf.test.ts">web-console/src/ssf.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/streamProtocol.ts">web-console/src/streamProtocol.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src/api · 0/1</summary><ul>
+<li><a href="../../web-console/src/api/spearApi.ts">web-console/src/api/spearApi.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src/components · 0/20</summary><ul>
+<li><a href="../../web-console/src/components/ActionPopover.tsx">web-console/src/components/ActionPopover.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ChatBubble.tsx">web-console/src/components/ChatBubble.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ChatHeader.tsx">web-console/src/components/ChatHeader.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ChatSidebar.tsx">web-console/src/components/ChatSidebar.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ChatView.test.tsx">web-console/src/components/ChatView.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ChatView.tsx">web-console/src/components/ChatView.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/Composer.test.tsx">web-console/src/components/Composer.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/Composer.tsx">web-console/src/components/Composer.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ConnectDrawer.test.tsx">web-console/src/components/ConnectDrawer.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ConnectDrawer.tsx">web-console/src/components/ConnectDrawer.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ConsoleButton.tsx">web-console/src/components/ConsoleButton.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ConsoleControls.test.tsx">web-console/src/components/ConsoleControls.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ConsoleIcon.tsx">web-console/src/components/ConsoleIcon.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/ConsolePresentation.test.tsx">web-console/src/components/ConsolePresentation.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/CopyIdentifier.tsx">web-console/src/components/CopyIdentifier.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/InfoDialog.tsx">web-console/src/components/InfoDialog.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/Inspector.test.tsx">web-console/src/components/Inspector.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/Inspector.tsx">web-console/src/components/Inspector.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/RenameDialog.tsx">web-console/src/components/RenameDialog.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/components/SettingsDialog.tsx">web-console/src/components/SettingsDialog.tsx</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src/hooks · 3/8</summary><ul>
+<li><a href="../../web-console/src/hooks/connectionLifecycle.test.tsx">web-console/src/hooks/connectionLifecycle.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/hooks/useConversationStore.ts">web-console/src/hooks/useConversationStore.ts</a> · <a href="spear-atlas-en.html#convos">useConversationStore</a></li>
+<li><a href="../../web-console/src/hooks/useInspectorRuntime.test.tsx">web-console/src/hooks/useInspectorRuntime.test.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/hooks/useInspectorRuntime.ts">web-console/src/hooks/useInspectorRuntime.ts</a> · Index only</li>
+<li><a href="../../web-console/src/hooks/useSpearConnection.test.ts">web-console/src/hooks/useSpearConnection.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/hooks/useSpearConnection.ts">web-console/src/hooks/useSpearConnection.ts</a> · <a href="spear-atlas-en.html#conn">useSpearConnection</a></li>
+<li><a href="../../web-console/src/hooks/useTheme.ts">web-console/src/hooks/useTheme.ts</a> · Index only</li>
+<li><a href="../../web-console/src/hooks/useVoiceController.ts">web-console/src/hooks/useVoiceController.ts</a> · <a href="spear-atlas-en.html#voice">useVoiceController</a></li>
+</ul></details>
+<details><summary>web-console/src/i18n · 0/2</summary><ul>
+<li><a href="../../web-console/src/i18n/catalogs.test.ts">web-console/src/i18n/catalogs.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/i18n/index.ts">web-console/src/i18n/index.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src/models · 0/2</summary><ul>
+<li><a href="../../web-console/src/models/assistantTurn.ts">web-console/src/models/assistantTurn.ts</a> · Index only</li>
+<li><a href="../../web-console/src/models/conversation.ts">web-console/src/models/conversation.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src/ssf · 0/3</summary><ul>
+<li><a href="../../web-console/src/ssf/constants.ts">web-console/src/ssf/constants.ts</a> · Index only</li>
+<li><a href="../../web-console/src/ssf/frame.ts">web-console/src/ssf/frame.ts</a> · Index only</li>
+<li><a href="../../web-console/src/ssf/index.ts">web-console/src/ssf/index.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src/utils · 0/5</summary><ul>
+<li><a href="../../web-console/src/utils/chat.test.ts">web-console/src/utils/chat.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/utils/chat.ts">web-console/src/utils/chat.ts</a> · Index only</li>
+<li><a href="../../web-console/src/utils/connection.test.ts">web-console/src/utils/connection.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/utils/connection.ts">web-console/src/utils/connection.ts</a> · Index only</li>
+<li><a href="../../web-console/src/utils/text.ts">web-console/src/utils/text.ts</a> · Index only</li>
+</ul></details>
+<details><summary>web-console/src/voice · 1/9</summary><ul>
+<li><a href="../../web-console/src/voice/MicSplitControl.tsx">web-console/src/voice/MicSplitControl.tsx</a> · Index only</li>
+<li><a href="../../web-console/src/voice/index.ts">web-console/src/voice/index.ts</a> · Index only</li>
+<li><a href="../../web-console/src/voice/micCapture.test.ts">web-console/src/voice/micCapture.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/voice/micCapture.ts">web-console/src/voice/micCapture.ts</a> · <a href="spear-atlas-en.html#capture">micCapture</a></li>
+<li><a href="../../web-console/src/voice/pcm16.test.ts">web-console/src/voice/pcm16.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/voice/pcm16.ts">web-console/src/voice/pcm16.ts</a> · Index only</li>
+<li><a href="../../web-console/src/voice/types.ts">web-console/src/voice/types.ts</a> · Index only</li>
+<li><a href="../../web-console/src/voice/voiceStreamSender.test.ts">web-console/src/voice/voiceStreamSender.test.ts</a> · Index only</li>
+<li><a href="../../web-console/src/voice/voiceStreamSender.ts">web-console/src/voice/voiceStreamSender.ts</a> · Index only</li>
+</ul></details>
+<script>// Filter inside collapsed groups / 同时过滤折叠分组中的文件。
+document.querySelector('input').oninput=e=>{const q=e.target.value.toLowerCase().trim();for(const g of document.querySelectorAll('details')){let hits=0;for(const row of g.querySelectorAll('li')){row.hidden=!row.textContent.toLowerCase().includes(q);if(!row.hidden)hits++}g.hidden=!hits;g.open=!!q&&!!hits}}</script></html>

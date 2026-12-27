@@ -1,10 +1,18 @@
 //! Endpoint gateway handlers / Endpoint 网关处理器
 //!
 //! This module implements `GET /e/{endpoint}/ws` which upgrades to WebSocket and proxies SSF
-//! frames to one or more upstream executions (via Spearlet execution stream WS).
-//! 本模块实现 `GET /e/{endpoint}/ws`：升级为 WebSocket，并将 SSF 帧代理到一个或多个上游 execution
-//!（通过 Spearlet execution stream WS）。
+//! frames to exactly one execution stream created for the current endpoint session.
+//! 本模块实现 `GET /e/{endpoint}/ws`：升级为 WebSocket，并将 SSF 帧代理到当前 endpoint session
+//! 自己触发创建的唯一 execution stream。
 
+use super::common::ErrorResponse;
+use crate::proto::sms::{ResolveEndpointRequest, Task};
+use crate::sms::gateway::{
+    admission::prepare_gateway_trigger_admission,
+    session::{OpenSession, SessionBinding},
+    GatewayState,
+};
+use crate::sms::session_trigger_store::GatewayTriggerCallKind;
 use axum::{
     extract::{
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
@@ -15,30 +23,17 @@ use axum::{
 };
 use futures::{SinkExt, StreamExt};
 use serde_json::json;
-use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tonic::Request;
 use tracing::{info, warn};
 use uuid::Uuid;
-
-use super::common::ErrorResponse;
-use crate::proto::sms::{
-    ExecutionStatus, GetExecutionRequest, GetNodeRequest, ListInstanceExecutionsRequest,
-    ResolveEndpointRequest, Task,
-};
-use crate::sms::gateway::GatewayState;
-use crate::sms::query_support::{collect_task_instances_bounded, instance_is_active_and_fresh};
-
 const GATEWAY_ENDPOINT_MAX_LEN: usize = 64;
 
 const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ACTIVE_STREAMS_PER_CONN: usize = 1024;
 
 const HANDSHAKE_TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
-const EXECUTION_START_TIMEOUT: Duration = Duration::from_secs(10);
-const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
-
 /// Endpoint gateway WS handler / Endpoint 网关 WS 处理器
 pub async fn endpoint_ws_proxy(
     Path(endpoint): Path<String>,
@@ -99,50 +94,17 @@ pub async fn endpoint_ws_proxy(
         }
     };
 
-    let task_id = task.task_id.clone();
-    let mut candidate_executions = match list_running_executions_for_task(&state, &task_id).await {
-        Ok(v) => v,
-        Err(e) => {
-            return (
-                StatusCode::BAD_GATEWAY,
-                Json(ErrorResponse {
-                    error: "EXECUTION_INDEX_ERROR".to_string(),
-                    message: e,
-                }),
-            )
-                .into_response();
-        }
-    };
-
-    if candidate_executions.is_empty() {
-        match tokio::time::timeout(
-            HANDSHAKE_TOTAL_TIMEOUT,
-            start_execution_for_task(&state, &task),
+    if let Err(error) =
+        prepare_gateway_trigger_admission(&state, &task, GatewayTriggerCallKind::DefaultEntry).await
+    {
+        return (
+            error.http_status(),
+            Json(ErrorResponse {
+                error: error.code().to_string(),
+                message: error.message(),
+            }),
         )
-        .await
-        {
-            Ok(Ok(exec_id)) => candidate_executions.push(exec_id),
-            Ok(Err(e)) => {
-                return (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(ErrorResponse {
-                        error: "NO_EXECUTION_AVAILABLE".to_string(),
-                        message: e,
-                    }),
-                )
-                    .into_response();
-            }
-            Err(_) => {
-                return (
-                    StatusCode::GATEWAY_TIMEOUT,
-                    Json(ErrorResponse {
-                        error: "UPSTREAM_TIMEOUT".to_string(),
-                        message: "start execution timeout".to_string(),
-                    }),
-                )
-                    .into_response();
-            }
-        }
+            .into_response();
     }
 
     let accepted_protocol = pick_subprotocol(&headers);
@@ -153,15 +115,7 @@ pub async fn endpoint_ws_proxy(
     };
 
     ws.on_upgrade(move |socket| async move {
-        endpoint_ws_proxy_loop(
-            state,
-            normalized,
-            task.clone(),
-            task_id,
-            candidate_executions,
-            socket,
-        )
-        .await;
+        endpoint_ws_proxy_loop(state, normalized, task, socket).await;
     })
 }
 
@@ -177,10 +131,16 @@ async fn resolve_task_by_gateway_endpoint(
         .await
         .map_err(|e| format!("task_service error: {e}"))?
         .into_inner();
-    if !resp.found {
+    if !resp.matched {
         return Ok(None);
     }
-    let Some(task) = resp.task else {
+    let Some(resolution) = resp.resolution else {
+        return Err("task_service returned empty resolution".to_string());
+    };
+    if !resolution.routable {
+        return Ok(None);
+    }
+    let Some(task) = resolution.item.and_then(|item| item.task) else {
         return Err("task_service returned empty task".to_string());
     };
     if task.task_id.is_empty() {
@@ -189,318 +149,19 @@ async fn resolve_task_by_gateway_endpoint(
     Ok(Some(task))
 }
 
-async fn list_running_executions_for_task(
-    state: &GatewayState,
-    task_id: &str,
-) -> Result<Vec<String>, String> {
-    let mut idx_client = state.execution_index_client.clone();
-    let mut out = Vec::new();
-
-    for inst in collect_task_instances_bounded(&mut idx_client, task_id, 50)
-        .await
-        .map_err(|e| format!("execution_index error: {e}"))?
-    {
-        if !crate::sms::is_instance_routable(inst.status) {
-            continue;
-        }
-        if !inst.current_execution_id.is_empty() {
-            out.push(inst.current_execution_id);
-            continue;
-        }
-        let executions = idx_client
-            .list_instance_executions(Request::new(ListInstanceExecutionsRequest {
-                instance_id: inst.instance_id,
-                limit: 50,
-                page_token: String::new(),
-            }))
-            .await
-            .map_err(|e| format!("execution_index error: {e}"))?
-            .into_inner();
-        for ex in executions.executions {
-            let st = ExecutionStatus::try_from(ex.status).unwrap_or(ExecutionStatus::Unknown);
-            if st == ExecutionStatus::Running {
-                out.push(ex.execution_id);
-            }
-        }
-    }
-
-    out.sort();
-    out.dedup();
-    Ok(out)
-}
-
-async fn list_task_instance_counts_by_node(
-    state: &GatewayState,
-    task_id: &str,
-) -> Result<HashMap<String, usize>, String> {
-    let mut idx_client = state.execution_index_client.clone();
-    let mut out = HashMap::new();
-    let now_ms = chrono::Utc::now().timestamp_millis();
-
-    for inst in collect_task_instances_bounded(&mut idx_client, task_id, 100)
-        .await
-        .map_err(|e| format!("execution_index error: {e}"))?
-    {
-        if !instance_is_active_and_fresh(&state.config, inst.status, inst.last_seen_ms, now_ms) {
-            continue;
-        }
-        *out.entry(inst.node_uuid).or_insert(0) += 1;
-    }
-
-    Ok(out)
-}
-
-fn ready_node_sort_key(
-    task: &crate::proto::sms::Task,
-    node_uuid: &str,
-    instance_counts: &HashMap<String, usize>,
-) -> (bool, usize, String) {
-    let existing = *instance_counts.get(node_uuid).unwrap_or(&0);
-    let saturated =
-        if task.scheduling_strategy == crate::proto::sms::TaskSchedulingStrategy::Spread as i32 {
-            existing >= task.desired_replicas.max(1) as usize
-        } else {
-            false
-        };
-    (saturated, existing, node_uuid.to_string())
-}
-
-async fn start_execution_for_task(state: &GatewayState, task: &Task) -> Result<String, String> {
-    let task_id = task.task_id.as_str();
-    let request_id = Uuid::new_v4().to_string();
-    let execution_id = Uuid::new_v4().to_string();
-
-    let instance_counts = list_task_instance_counts_by_node(state, task_id).await?;
-    let mut candidate_nodes = list_ready_nodes_for_task(state, task_id).await?;
-    candidate_nodes.sort_by_key(|node| ready_node_sort_key(task, &node.uuid, &instance_counts));
-
-    if candidate_nodes.is_empty() {
-        return Err("task has no ready instances yet".to_string());
-    }
-
-    for node in candidate_nodes {
-        match invoke_on_node(
-            state,
-            &node.ip_address,
-            node.port,
-            task_id,
-            &request_id,
-            &execution_id,
-        )
-        .await
-        {
-            Ok(_) => {
-                wait_execution_visible(state, &execution_id).await?;
-                return Ok(execution_id);
-            }
-            Err(e) => {
-                warn!(
-                    task_id = %task_id,
-                    node_uuid = %node.uuid,
-                    error = %e,
-                    "endpoint gateway invoke on ready node failed, trying next candidate"
-                );
-            }
-        }
-    }
-
-    Err("all ready-instance nodes failed".to_string())
-}
-
-async fn list_ready_nodes_for_task(
-    state: &GatewayState,
-    task_id: &str,
-) -> Result<Vec<crate::proto::sms::Node>, String> {
-    let instance_counts = list_task_instance_counts_by_node(state, task_id).await?;
-    let mut node_client = state.node_client.clone();
-    let mut nodes = Vec::new();
-    for node_uuid in instance_counts.keys() {
-        let resp = node_client
-            .get_node(Request::new(GetNodeRequest {
-                uuid: node_uuid.clone(),
-            }))
-            .await
-            .map_err(|e| format!("node_service error: {e}"))?
-            .into_inner();
-        if resp.found {
-            if let Some(node) = resp.node {
-                nodes.push(node);
-            }
-        }
-    }
-    Ok(nodes)
-}
-
-async fn invoke_on_node(
-    _state: &GatewayState,
-    ip_address: &str,
-    port: i32,
-    task_id: &str,
-    request_id: &str,
-    execution_id: &str,
-) -> Result<(), String> {
-    use crate::proto::spearlet::{
-        invocation_service_client::InvocationServiceClient, ExecutionMode, InvokeRequest, Payload,
-    };
-
-    let url = format!("http://{}:{}", ip_address, port);
-    let channel = tonic::transport::Channel::from_shared(url)
-        .map_err(|e| format!("invalid node url: {e}"))?
-        .connect_lazy();
-    let mut invc = InvocationServiceClient::new(channel);
-
-    let req = InvokeRequest {
-        invocation_id: request_id.to_string(),
-        execution_id: execution_id.to_string(),
-        task_id: task_id.to_string(),
-        function_name: crate::spearlet::execution::DEFAULT_ENTRY_FUNCTION_NAME.to_string(),
-        input: Some(Payload {
-            content_type: "application/octet-stream".to_string(),
-            data: Vec::new(),
-        }),
-        headers: HashMap::new(),
-        environment: HashMap::new(),
-        timeout_ms: 0,
-        session_id: String::new(),
-        mode: ExecutionMode::Async as i32,
-        force_new_instance: false,
-        metadata: HashMap::from([("spear.endpoint_gateway".to_string(), "true".to_string())]),
-    };
-
-    tokio::time::timeout(UPSTREAM_CONNECT_TIMEOUT, invc.invoke(req))
-        .await
-        .map_err(|_| "invoke timeout".to_string())?
-        .map_err(|e| format!("invoke error: {e}"))?;
-
-    Ok(())
-}
-
-async fn wait_execution_visible(state: &GatewayState, execution_id: &str) -> Result<(), String> {
-    let deadline = tokio::time::Instant::now() + EXECUTION_START_TIMEOUT;
-    loop {
-        if tokio::time::Instant::now() > deadline {
-            return Err("execution not visible in time".to_string());
-        }
-        let resp = state
-            .execution_index_client
-            .clone()
-            .get_execution(Request::new(GetExecutionRequest {
-                execution_id: execution_id.to_string(),
-            }))
-            .await
-            .map_err(|e| format!("execution_index error: {e}"))?
-            .into_inner();
-        if resp.found {
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-}
-
-/// Select one healthy upstream execution for the current connection, or start a fresh execution
-/// when every known candidate is stale/unhealthy.
-/// 为当前连接选择一个健康的上游 execution；如果已知候选都不健康，则自动拉起一个新的 execution。
-async fn select_or_start_upstream_execution(
-    state: &GatewayState,
-    task: &Task,
-    upstreams: &mut HashMap<String, UpstreamState>,
-) -> Result<Option<String>, String> {
-    if let Some(exec_id) = select_upstream(upstreams) {
-        return Ok(Some(exec_id));
-    }
-    let exec_id = start_execution_for_task(state, task).await?;
-    upstreams
-        .entry(exec_id.clone())
-        .or_insert_with(|| UpstreamState::new(exec_id.clone()));
-    Ok(Some(exec_id))
-}
-
-/// Ensure the current SSF stream is bound to a live upstream execution stream. The helper first
-/// reuses healthy existing executions, then falls back to starting a fresh execution when needed.
-/// 确保当前 SSF stream 绑定到一个可用的上游 execution stream。该辅助逻辑会先复用健康的
-/// 现有 execution，不足时再回退到新建 execution。
-async fn ensure_execution_stream_binding(
-    state: &GatewayState,
-    task: &Task,
-    conn_id: &str,
-    client_stream_id: u32,
-    client_out_tx: mpsc::UnboundedSender<Message>,
-    client_to_exec: &mut HashMap<u32, String>,
-    exec_to_client_id: &mut HashMap<String, String>,
-    upstreams: &mut HashMap<String, UpstreamState>,
-) -> Result<(String, String), String> {
-    let max_attempts = upstreams.len().saturating_add(1).max(1);
-    let mut last_error = String::new();
-
-    for _ in 0..max_attempts {
-        let exec_id = match client_to_exec.get(&client_stream_id) {
-            Some(exec_id) => exec_id.clone(),
-            None => {
-                let Some(selected) =
-                    select_or_start_upstream_execution(state, task, upstreams).await?
-                else {
-                    return Err("no upstream execution available".to_string());
-                };
-                upstreams
-                    .get_mut(&selected)
-                    .expect("selected upstream must exist")
-                    .on_stream_start();
-                client_to_exec.insert(client_stream_id, selected.clone());
-                selected
-            }
-        };
-
-        if let Some(client_id) = exec_to_client_id.get(&exec_id) {
-            return Ok((exec_id, client_id.clone()));
-        }
-
-        match state
-            .execution_stream_pool
-            .register_client(state, &exec_id, client_out_tx.clone())
-            .await
-        {
-            Ok(client_id) => {
-                exec_to_client_id.insert(exec_id.clone(), client_id.clone());
-                return Ok((exec_id, client_id));
-            }
-            Err(error) => {
-                last_error = error;
-                if let Some(up) = upstreams.get_mut(&exec_id) {
-                    up.mark_unhealthy();
-                    up.on_stream_end();
-                }
-                client_to_exec.remove(&client_stream_id);
-                exec_to_client_id.remove(&exec_id);
-                warn!(
-                    conn_id = %conn_id,
-                    execution_id = %exec_id,
-                    error = %last_error,
-                    "endpoint gateway upstream execution stream is unhealthy, trying recovery"
-                );
-            }
-        }
-    }
-
-    Err(if last_error.is_empty() {
-        "no healthy upstream execution available".to_string()
-    } else {
-        last_error
-    })
-}
-
 async fn endpoint_ws_proxy_loop(
     state: GatewayState,
     gateway_endpoint: String,
     task: Task,
-    task_id: String,
-    initial_candidates: Vec<String>,
     socket: WebSocket,
 ) {
+    let mut session = OpenSession::new(&state.session_trigger_store, &task, &gateway_endpoint);
     let conn_id = Uuid::new_v4().to_string();
     info!(
         conn_id = %conn_id,
         gateway_endpoint = %gateway_endpoint,
-        task_id = %task_id,
+        task_id = %task.task_id,
+        session_id = %session.id(),
         "endpoint gateway ws connected"
     );
 
@@ -515,256 +176,116 @@ async fn endpoint_ws_proxy_loop(
         }
     });
 
-    let mut upstreams: HashMap<String, UpstreamState> = initial_candidates
-        .into_iter()
-        .map(|id| (id.clone(), UpstreamState::new(id)))
-        .collect();
+    let mut upstream =
+        match SessionBinding::connect(&state, &task, session.id(), client_out_tx.clone()).await {
+            Ok(binding) => binding,
+            Err(error) => {
+                warn!(
+                    conn_id = %conn_id,
+                    session_id = %session.id(),
+                    error = %error,
+                    "endpoint gateway failed to establish session upstream"
+                );
+                let _ = client_out_tx.send(Message::Close(Some(CloseFrame {
+                    code: 1013,
+                    reason: "upstream unavailable".into(),
+                })));
+                session.upstream_unavailable();
+                drop(client_out_tx);
+                let _ = client_writer.await;
+                info!(
+                    conn_id = %conn_id,
+                    session_id = %session.id(),
+                    "endpoint gateway ws disconnected"
+                );
+                return;
+            }
+        };
+    while let Some(Ok(msg)) = client_rx.next().await {
+        match msg {
+            Message::Binary(b) => {
+                if b.len() > MAX_FRAME_BYTES {
+                    let _ = client_out_tx.send(Message::Close(Some(CloseFrame {
+                        code: 1009,
+                        reason: "frame too large".into(),
+                    })));
+                    break;
+                }
+                let hdr = match spear_ssf::parse_v1_header(&b) {
+                    Ok(h) => h,
+                    Err(_) => {
+                        let _ = client_out_tx.send(Message::Close(Some(CloseFrame {
+                            code: 1008,
+                            reason: "invalid protocol".into(),
+                        })));
+                        break;
+                    }
+                };
 
-    let mut client_to_exec: HashMap<u32, String> = HashMap::new();
-    let mut exec_to_client_id: HashMap<String, String> = HashMap::new();
-
-    loop {
-        tokio::select! {
-            msg = client_rx.next() => {
-                let Some(Ok(msg)) = msg else { break; };
-                match msg {
-                    Message::Binary(b) => {
-                        if b.len() > MAX_FRAME_BYTES {
-                            let _ = client_out_tx.send(Message::Close(Some(CloseFrame {
-                                code: 1009,
-                                reason: "frame too large".into(),
-                            })));
-                            break;
-                        }
-                        let hdr = match spear_ssf::parse_v1_header(&b) {
-                            Ok(h) => h,
-                            Err(_) => {
-                                let _ = client_out_tx.send(Message::Close(Some(CloseFrame {
-                                    code: 1008,
-                                    reason: "invalid protocol".into(),
-                                })));
-                                break;
-                            }
-                        };
-
-                        let client_stream_id = hdr.stream_id;
-                        if spear_ssf::is_close(&hdr) {
-                            if let Some(exec_id) = client_to_exec.remove(&client_stream_id) {
-                                if let Some(up) = upstreams.get_mut(&exec_id) {
-                                    up.on_stream_end();
-                                }
-                                let client_id = match exec_to_client_id.get(&exec_id) {
-                                    Some(v) => v.clone(),
-                                    None => {
-                                        match state
-                                            .execution_stream_pool
-                                            .register_client(&state, &exec_id, client_out_tx.clone())
-                                            .await
-                                        {
-                                            Ok(v) => {
-                                                exec_to_client_id.insert(exec_id.clone(), v.clone());
-                                                v
-                                            }
-                                            Err(_) => {
-                                                if let Some(up) = upstreams.get_mut(&exec_id) {
-                                                    up.mark_unhealthy();
-                                                }
-                                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
-                                                    client_stream_id,
-                                                    "UPSTREAM_WS_FAILED",
-                                                    "upstream ws failed",
-                                                    true,
-                                                )));
-                                                continue;
-                                            }
-                                        }
-                                    }
-                                };
-                                let _ = state
-                                    .execution_stream_pool
-                                    .forward_client_binary(&state, &exec_id, &client_id, &b)
-                                    .await;
-                            } else {
-                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
-                                    client_stream_id,
-                                    "STREAM_NOT_FOUND",
-                                    "stream not found",
-                                    false,
-                                )));
-                            }
-                            continue;
-                        }
-
-                        if !client_to_exec.contains_key(&client_stream_id) {
-                            if client_to_exec.len() >= MAX_ACTIVE_STREAMS_PER_CONN {
-                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
-                                    client_stream_id,
-                                    "RATE_LIMITED",
-                                    "too many active streams",
-                                    true,
-                                )));
-                                continue;
-                            }
-                        }
-                        let (exec_id, client_id) = match ensure_execution_stream_binding(
-                            &state,
-                            &task,
-                            &conn_id,
-                            client_stream_id,
-                            client_out_tx.clone(),
-                            &mut client_to_exec,
-                            &mut exec_to_client_id,
-                            &mut upstreams,
-                        )
-                        .await
-                        {
-                            Ok(v) => v,
-                            Err(e) => {
-                                let hint = if e.contains("0.0.0.0")
-                                    || e.contains("::")
-                                    || e.contains("unspecified IP")
-                                {
-                                    "check SPEARLET_ADVERTISE_IP/POD_IP and node ip_address"
-                                        .to_string()
-                                } else if e.contains("HTTP 404")
-                                    || e.contains("404 Not Found")
-                                    || e.contains("HTTP error: 404")
-                                {
-                                    "upstream returned 404; check node.http_port points to spearlet HTTP gateway and node.ip_address is reachable"
-                                        .to_string()
-                                } else {
-                                    String::new()
-                                };
-                                warn!(
-                                    conn_id = %conn_id,
-                                    error = %e,
-                                    hint = %hint,
-                                    "register execution stream client failed after recovery attempts"
-                                );
-                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
-                                    client_stream_id,
-                                    "UPSTREAM_WS_FAILED",
-                                    "upstream ws failed",
-                                    true,
-                                )));
-                                continue;
-                            }
-                        };
-                        if let Err(e) = state
-                            .execution_stream_pool
-                            .forward_client_binary(&state, &exec_id, &client_id, &b)
-                            .await
-                        {
-                            if let Some(up) = upstreams.get_mut(&exec_id) {
-                                up.mark_unhealthy();
-                                up.on_stream_end();
-                            }
-                            client_to_exec.remove(&client_stream_id);
-                            exec_to_client_id.remove(&exec_id);
-                            warn!(
-                                conn_id = %conn_id,
-                                execution_id = %exec_id,
-                                error = %e,
-                                "forward to upstream failed, trying recovery"
-                            );
-                            let retry = ensure_execution_stream_binding(
-                                &state,
-                                &task,
-                                &conn_id,
+                let client_stream_id = hdr.stream_id;
+                if spear_ssf::is_close(&hdr) {
+                    if upstream.end_stream(client_stream_id) {
+                        if upstream.forward(&b).await.is_err() {
+                            let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
                                 client_stream_id,
-                                client_out_tx.clone(),
-                                &mut client_to_exec,
-                                &mut exec_to_client_id,
-                                &mut upstreams,
-                            )
-                            .await;
-                            let Ok((retry_exec_id, retry_client_id)) = retry else {
-                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
-                                    client_stream_id,
-                                    "UPSTREAM_WS_FAILED",
-                                    "upstream ws failed",
-                                    true,
-                                )));
-                                continue;
-                            };
-                            if let Err(retry_error) = state
-                                .execution_stream_pool
-                                .forward_client_binary(&state, &retry_exec_id, &retry_client_id, &b)
-                                .await
-                            {
-                                if let Some(up) = upstreams.get_mut(&retry_exec_id) {
-                                    up.mark_unhealthy();
-                                }
-                                warn!(
-                                    conn_id = %conn_id,
-                                    execution_id = %retry_exec_id,
-                                    error = %retry_error,
-                                    "forward to recovered upstream failed"
-                                );
-                                let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
-                                    client_stream_id,
-                                    "UPSTREAM_WS_FAILED",
-                                    "upstream ws failed",
-                                    true,
-                                )));
-                            }
+                                "UPSTREAM_WS_FAILED",
+                                "upstream ws failed",
+                                true,
+                            )));
                         }
+                    } else {
+                        let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
+                            client_stream_id,
+                            "STREAM_NOT_FOUND",
+                            "stream not found",
+                            false,
+                        )));
                     }
-                    Message::Ping(p) => {
-                        let _ = client_out_tx.send(Message::Pong(p));
-                    }
-                    Message::Close(_) => break,
-                    _ => {}
+                    continue;
+                }
+
+                if !upstream.admit_stream(client_stream_id, MAX_ACTIVE_STREAMS_PER_CONN) {
+                    let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
+                        client_stream_id,
+                        "RATE_LIMITED",
+                        "too many active streams",
+                        true,
+                    )));
+                    continue;
+                }
+                if let Err(e) = upstream.forward(&b).await {
+                    upstream.end_stream(client_stream_id);
+                    warn!(
+                        conn_id = %conn_id,
+                        execution_id = %upstream.execution_id(),
+                        error = %e,
+                        "forward to session upstream failed"
+                    );
+                    let _ = client_out_tx.send(Message::Binary(build_ssf_error_frame(
+                        client_stream_id,
+                        "UPSTREAM_WS_FAILED",
+                        "upstream ws failed",
+                        true,
+                    )));
                 }
             }
+            Message::Ping(p) => {
+                let _ = client_out_tx.send(Message::Pong(p));
+            }
+            Message::Close(_) => break,
+            _ => {}
         }
     }
 
-    for (exec_id, client_id) in exec_to_client_id {
-        state
-            .execution_stream_pool
-            .unregister_client(&exec_id, &client_id)
-            .await;
-    }
+    drop(upstream);
+    info!(
+        conn_id = %conn_id,
+        session_id = %session.id(),
+        "endpoint gateway ws disconnected"
+    );
+    drop(session);
     drop(client_out_tx);
     let _ = client_writer.await;
-    info!(conn_id = %conn_id, "endpoint gateway ws disconnected");
-}
-
-struct UpstreamState {
-    execution_id: String,
-    active_streams: usize,
-    healthy: bool,
-}
-
-impl UpstreamState {
-    fn new(execution_id: String) -> Self {
-        Self {
-            execution_id,
-            active_streams: 0,
-            healthy: true,
-        }
-    }
-
-    fn on_stream_start(&mut self) {
-        self.active_streams = self.active_streams.saturating_add(1);
-    }
-
-    fn on_stream_end(&mut self) {
-        self.active_streams = self.active_streams.saturating_sub(1);
-    }
-
-    fn mark_unhealthy(&mut self) {
-        self.healthy = false;
-    }
-}
-
-fn select_upstream(upstreams: &mut HashMap<String, UpstreamState>) -> Option<String> {
-    upstreams
-        .values()
-        .filter(|u| u.healthy)
-        .min_by_key(|u| u.active_streams)
-        .map(|u| u.execution_id.clone())
 }
 
 fn build_ssf_error_frame(
@@ -828,7 +349,6 @@ fn pick_subprotocol(headers: &HeaderMap) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn extract_meta_json(frame: &[u8]) -> serde_json::Value {
         let header_len = u16::from_le_bytes([frame[6], frame[7]]) as usize;
         let meta_len = u32::from_le_bytes([frame[24], frame[25], frame[26], frame[27]]) as usize;
@@ -908,52 +428,68 @@ mod tests {
     }
 
     #[test]
-    fn select_upstream_prefers_least_active_and_skips_unhealthy() {
-        let mut upstreams = HashMap::from([
-            ("a".to_string(), UpstreamState::new("a".to_string())),
-            ("b".to_string(), UpstreamState::new("b".to_string())),
-            ("c".to_string(), UpstreamState::new("c".to_string())),
-        ]);
+    fn session_trigger_admission_error_maps_to_public_http_surface() {
+        use crate::sms::gateway::admission::GatewayTriggerAdmissionError;
+        let no_idle = GatewayTriggerAdmissionError::NoIdleInstance;
+        assert_eq!(no_idle.code(), "NO_IDLE_INSTANCE");
+        assert_eq!(no_idle.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(no_idle.message(), "task has no idle instances available");
 
-        upstreams.get_mut("a").unwrap().active_streams = 10;
-        upstreams.get_mut("b").unwrap().active_streams = 3;
-        upstreams.get_mut("c").unwrap().active_streams = 1;
-        assert_eq!(select_upstream(&mut upstreams).unwrap(), "c");
+        let no_ready = GatewayTriggerAdmissionError::NoReadyNode;
+        assert_eq!(no_ready.code(), "NO_READY_NODE");
+        assert_eq!(no_ready.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            no_ready.message(),
+            "task has no ready nodes for idle instances"
+        );
 
-        upstreams.get_mut("c").unwrap().mark_unhealthy();
-        assert_eq!(select_upstream(&mut upstreams).unwrap(), "b");
+        let idx = GatewayTriggerAdmissionError::ExecutionIndex("execution_index error".to_string());
+        assert_eq!(idx.code(), "EXECUTION_INDEX_ERROR");
+        assert_eq!(idx.http_status(), StatusCode::BAD_GATEWAY);
 
-        upstreams.get_mut("b").unwrap().mark_unhealthy();
-        upstreams.get_mut("a").unwrap().mark_unhealthy();
-        assert!(select_upstream(&mut upstreams).is_none());
+        let node = GatewayTriggerAdmissionError::NodeLookup("node lookup error".to_string());
+        assert_eq!(node.code(), "NODE_LOOKUP_ERROR");
+        assert_eq!(node.http_status(), StatusCode::BAD_GATEWAY);
     }
 
     #[test]
-    fn upstream_stream_id_allocates_monotonically_and_tracks_active() {
-        let mut up = UpstreamState::new("x".to_string());
-        assert_eq!(up.active_streams, 0);
-        up.on_stream_start();
-        up.on_stream_start();
-        assert_eq!(up.active_streams, 2);
-        up.on_stream_end();
-        assert_eq!(up.active_streams, 1);
-    }
-
-    #[test]
-    fn spread_strategy_prefers_nodes_with_fewer_task_instances() {
-        let task = crate::proto::sms::Task {
-            task_id: "task-spread".to_string(),
-            scheduling_strategy: crate::proto::sms::TaskSchedulingStrategy::Spread as i32,
-            desired_replicas: 2,
-            ..Default::default()
+    fn gateway_trigger_submit_error_maps_to_public_http_surface() {
+        use crate::sms::gateway::{
+            admission::GatewayTriggerAdmissionError, trigger::GatewayTriggerSubmitError,
         };
-        let counts = HashMap::from([
-            ("node-a".to_string(), 2usize),
-            ("node-b".to_string(), 0usize),
-        ]);
+        let invoke =
+            GatewayTriggerSubmitError::InvokeFailed("all idle-instance nodes failed".to_string());
+        assert_eq!(invoke.code(), "INVOKE_FAILED");
+        assert_eq!(invoke.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(invoke.message(), "all idle-instance nodes failed");
 
-        let node_a = ready_node_sort_key(&task, "node-a", &counts);
-        let node_b = ready_node_sort_key(&task, "node-b", &counts);
-        assert!(node_b < node_a);
+        let invalid = GatewayTriggerSubmitError::InvalidTriggerShape(
+            "detached trigger must not carry session_id".to_string(),
+        );
+        assert_eq!(invalid.code(), "INVALID_TRIGGER_SHAPE");
+        assert_eq!(invalid.http_status(), StatusCode::BAD_REQUEST);
+
+        let unsupported = GatewayTriggerSubmitError::UnsupportedCallKind(
+            "session trigger currently supports default_entry only".to_string(),
+        );
+        assert_eq!(unsupported.code(), "UNSUPPORTED_TRIGGER_CALL_KIND");
+        assert_eq!(unsupported.http_status(), StatusCode::BAD_REQUEST);
+
+        let boot = GatewayTriggerSubmitError::Admission(
+            GatewayTriggerAdmissionError::NoBootstrappedIdleInstance,
+        );
+        assert_eq!(boot.code(), "NO_BOOTSTRAPPED_IDLE_INSTANCE");
+        assert_eq!(boot.http_status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            boot.message(),
+            "task has no bootstrapped idle instances for remote function calls"
+        );
+
+        let start = GatewayTriggerSubmitError::ExecutionStartFailed(
+            "execution not visible in time".to_string(),
+        );
+        assert_eq!(start.code(), "EXECUTION_START_FAILED");
+        assert_eq!(start.http_status(), StatusCode::BAD_GATEWAY);
+        assert_eq!(start.message(), "execution not visible in time");
     }
 }

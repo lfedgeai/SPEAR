@@ -1,4 +1,4 @@
-@import '../../web-admin/src/shared/theme.css';
+@import '@spear/web-ui/theme.css';
 
 @tailwind base;
 @tailwind components;

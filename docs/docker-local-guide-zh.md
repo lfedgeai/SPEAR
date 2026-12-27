@@ -40,6 +40,40 @@ docker compose -f deploy/docker/compose.local.yaml up -d --build
 
 这个命令会构建并启动默认 HTTP 本地栈。
 
+如果你想让 `spearlet` 改为 Wasmi backend，可以在启动前指定：
+
+```bash
+WASM_BACKEND=wasmi docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+如果还想把 `spearlet` Docker target 一起切到更轻量的 `runtime`，可以再叠加：
+
+```bash
+WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET=runtime docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+如果你更偏向 `make` 入口，本地代码构建和统一镜像构建现在都支持同一个 backend 变量：
+
+```bash
+make build WASM_BACKEND=wasmi
+make image-spear WASM_BACKEND=wasmi
+```
+
+本地 Compose 启动现在也有对应的 `make` 入口：
+
+```bash
+make compose-up
+make compose-up-wasmi
+make compose-up-https-wasmi
+```
+
+其中：
+
+- `make compose-up` 默认跟随当前 `WASM_BACKEND`，默认值现在是 `wasmi`
+- `make compose-up-wasmi` 会同时带上 `WASM_BACKEND=wasmi`，并默认把 `SPEARLET_BUILD_TARGET` 设为更轻的 `runtime`
+- `compose` 栈里的 `sms` 与 `spearlet` 现在都会跟随同一个 `WASM_BACKEND` 编译，避免同一仓库 crate 在 Docker 构建时出现 backend feature 不一致
+- 如果你希望 `wasmi` 也构建带 `node + llama-server` 的更完整镜像，可以显式覆盖，例如 `make compose-up-wasmi SPEARLET_BUILD_TARGET=runtime_with_node_and_llama`
+
 ## 默认访问地址
 
 - Console: <http://127.0.0.1:18080/console>
@@ -49,6 +83,30 @@ docker compose -f deploy/docker/compose.local.yaml up -d --build
 - SPEARlet Health: <http://127.0.0.1:18081/health>
 
 ## 快速验证
+
+### SMS 存储与权限
+
+SMS 使用 UID/GID `10001:10001` 运行，以 `/var/lib/sms` 为工作目录，并在此挂载 `sms-data` 数据卷。SMS 镜像设置该工作目录，Compose 也显式声明，因此已有镜像同样能使用。
+
+Objects 与 ProjectFS 现在默认共用 RustFS 服务，但使用**独立 bucket**：`sms-objects` 与 `sms-project-fs`。ProjectFS 内容键为 `projects/<project_id>/content/<content_id>`。一次性服务 `rustfs-init` 使用 RustFS 镜像自带的 curl，通过 AWS SigV4 创建缺失的 bucket，保留已有 bucket，并在初始化失败或 bucket 同名时阻止 SMS 启动。此配置下 ProjectFS 不创建本地内容目录；元数据和执行日志仍保存在 `sms-data`。
+
+升级到支持环境配置的 ProjectFS 后端时，需要重建 SMS：
+
+```bash
+docker compose -f deploy/docker/compose.local.yaml up -d --build sms
+```
+
+HTTPS 部署需保留启动时使用的 `-f deploy/docker/compose.https.yaml` overlay。首次启动不要使用 `--no-deps`，必须先完成 bucket 初始化。无需删除任何数据卷。
+
+ProjectFS 使用 `SMS_PROJECT_FS_STORAGE_BACKEND=s3`、必填的 `SMS_PROJECT_FS_S3_BUCKET`，以及可选的 `SMS_PROJECT_FS_S3_PREFIX`（默认 `projects`）、`SMS_PROJECT_FS_S3_REGION`（默认 `us-east-1`）、`SMS_PROJECT_FS_S3_ENDPOINT`、`SMS_PROJECT_FS_S3_ALLOW_HTTP`（默认 `false`）。Compose 显式允许内部 HTTP endpoint。凭证通过 `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` 提供，由 Compose 注入同一组 RustFS 凭证，应用代码不会从 Objects 配置复制。部署初始化拒绝同名 bucket；使用同一凭证的独立 bucket 是命名空间隔离，不是凭证级权限隔离。
+
+若在 Compose 中显式使用本地存储，设置 `SMS_PROJECT_FS_STORAGE_BACKEND=local`，根目录为 `/var/lib/sms/project-fs`。在 Compose 外还需设置 `SMS_PROJECT_FS_LOCAL_ROOT`。未配置存储的裸 SMS 保留本地开发默认值。显式 TOML 文件按现有 SMS 优先级覆盖环境配置；挂载配置应包含 `[project_fs.storage]`，并使用容器内绝对配置文件路径。
+
+**已有本地内容不会自动迁移。** 非空部署切换前，应停止写入，迁移并校验不可变内容键，同时保留 KV 元数据；也可以继续使用旧后端。此前 Compose 默认路径为 `/var/lib/sms/data/sms/project-fs`，继续读取时须选择 `local` 并将 `SMS_PROJECT_FS_LOCAL_ROOT` 设置为该准确路径。不要通过删除数据卷或元数据代替迁移。
+
+Helm chart 同样默认启用持久化的托管 RustFS、独立 bucket、ProjectFS 前缀 `projects` 和 ProjectFS bucket 初始化容器，可通过 `sms.config.projectFs` 覆盖。外部 S3 服务需设置 endpoint，并通过 `sms.extraEnv` 提供 AWS 凭证（推荐 Secret 引用），bucket 由基础设施预先创建。全本地 Helm 部署需设置 `rustfs.enabled=false`、`sms.config.objectStorage.backend=local_fs`、`sms.config.projectFs.backend=local`。修改命名空间同样需要遵循迁移注意事项。
+
+### 接口检查
 
 可以直接执行：
 
@@ -83,12 +141,16 @@ docker compose -f deploy/docker/compose.local.yaml logs -f
 
 ```bash
 docker compose -f deploy/docker/compose.local.yaml down
+# or / 或者
+make compose-down
 ```
 
 清理本地数据：
 
 ```bash
 docker compose -f deploy/docker/compose.local.yaml down -v
+# or / 或者
+make compose-down-v
 ```
 
 ## HTTPS 本地访问
@@ -97,6 +159,15 @@ docker compose -f deploy/docker/compose.local.yaml down -v
 
 ```bash
 docker compose \
+  -f deploy/docker/compose.local.yaml \
+  -f deploy/docker/compose.https.yaml \
+  up -d --build
+```
+
+对应的 Wasmi 版本命令为：
+
+```bash
+WASM_BACKEND=wasmi docker compose \
   -f deploy/docker/compose.local.yaml \
   -f deploy/docker/compose.https.yaml \
   up -d --build

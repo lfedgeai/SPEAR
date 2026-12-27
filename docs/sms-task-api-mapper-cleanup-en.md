@@ -1,5 +1,7 @@
 # SMS Task API Mapper Cleanup
 
+> Historical cleanup note. The API cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets the task-facing HTTP and admin entrypoints in the SMS module:

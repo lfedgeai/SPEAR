@@ -1,19 +1,13 @@
-import { useCallback, useMemo } from 'react'
+// Adapt the shared preference to Console settings / 将共享偏好映射到 Console 设置。
 import {
   useSharedThemeMode,
   type ThemeMode,
-} from '../../../web-admin/src/shared/theme-mode'
+} from '@spear/web-ui/theme-mode'
 
 export type Theme = ThemeMode
 
 export function useTheme() {
   const { mode: theme, setMode: setTheme } = useSharedThemeMode('light')
 
-  const toggleTheme = useCallback(() => {
-    setTheme((t) => (t === 'dark' ? 'light' : 'dark'))
-  }, [setTheme])
-
-  const label = useMemo(() => (theme === 'dark' ? 'Dark' : 'Light'), [theme])
-
-  return { theme, setTheme, toggleTheme, label }
+  return { theme, setTheme }
 }

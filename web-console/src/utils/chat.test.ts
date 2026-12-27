@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  EMPTY_ASSISTANT_TURN_TEXT,
   TOOL_CALLS_NOT_EXECUTED_TEXT,
   finalizeAssistantTurnText,
   normalizeAssistantChunkText,
@@ -37,8 +36,8 @@ describe('chat utils', () => {
     expect(normalizeAssistantChunkText('hello world')).toBe('hello world')
   })
 
-  it('fills empty assistant turns with a user-visible fallback', () => {
-    expect(finalizeAssistantTurnText('   ')).toBe(EMPTY_ASSISTANT_TURN_TEXT)
+  it('keeps empty assistant turns empty so callers can drop them', () => {
+    expect(finalizeAssistantTurnText('   ')).toBe('')
     expect(finalizeAssistantTurnText('done')).toBe('done')
   })
 })

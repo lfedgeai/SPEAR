@@ -309,7 +309,7 @@ fn compute_user_stream_ctl_poll_mask(e: &FdEntry) -> PollEvents {
 
 impl DefaultHostApi {
     pub fn user_stream_open(&self, stream_id: i32, direction: i32) -> i32 {
-        let Some(execution_id) = super::core::current_wasm_execution_id() else {
+        let Some(execution_id) = self.resolved_execution_id() else {
             return -SPEAR_ENOTCONN;
         };
         let stream_id_u32 = match u32::try_from(stream_id) {
@@ -491,7 +491,7 @@ impl DefaultHostApi {
     }
 
     pub fn user_stream_ctl_open(&self) -> i32 {
-        let Some(execution_id) = super::core::current_wasm_execution_id() else {
+        let Some(execution_id) = self.resolved_execution_id() else {
             return -SPEAR_ENOTCONN;
         };
         let hub = ExecutionUserStreamHub::get_or_create(&execution_id);

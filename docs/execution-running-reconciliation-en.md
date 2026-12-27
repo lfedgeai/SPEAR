@@ -41,6 +41,8 @@ Fresh and current executions are left untouched.
 
 Task deletion also performs an eager reconciliation pass before the task record is removed. This closes any remaining `running` executions for the task with a terminal state immediately, instead of waiting for the next periodic cleanup pass.
 
+SMS now runs that eager reconciliation before it checks the task's active-instance view, so a synthetic instance row created only from a stale `running` execution cannot wedge the task in `deleting`.
+
 ## Resulting state
 
 When SMS reconciles a stale `running` execution, it:
@@ -48,7 +50,12 @@ When SMS reconciles a stale `running` execution, it:
 - changes status to `failed`
 - sets `completed_at_ms`
 - advances `updated_at_ms`
-- republishes the execution through unified events
+- does not require event publication or consumption
+
+The same [atomic index commit](instance-execution-index-commits-en.md) also updates the instance read model without event publication:
+
+- removes synthetic instance rows that were created only from execution projection
+- clears `current_execution_id` on explicitly reported instances that have already moved past the finished execution
 
 SMS also annotates the execution metadata with:
 
@@ -57,3 +64,9 @@ SMS also annotates the execution metadata with:
 - `stale_running_reconciled_at_ms=<timestamp>`
 
 These fields allow operators and the Web Admin UI to distinguish reconciled failures from runtime-reported failures.
+
+## Deletion Ordering Tests
+
+The service's background cleanup loop and the deletion RPC can both reconcile a running execution. Cleanup while the task is `deleting` records `task_deleting`; eager reconciliation in deletion finalization records `task_deleted`. Both are valid deletion outcomes. Once one pass has finished, a subsequent pass selects only running records and leaves the terminal record, including its reason and timestamps, unchanged.
+
+Deletion RPC integration tests must not assume which path runs first. They require a failed, completed execution, the reconciliation marker, and exactly one of the two deletion reasons, while retaining the original synthetic-instance removal and archive checks. A deterministic reconciler test explicitly runs both orderings, compares the entire terminal record after each pass, and verifies that the second pass processes zero executions. This avoids timing sleeps, disabled cleanup, and scheduler-dependent assertions.

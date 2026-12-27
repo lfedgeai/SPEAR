@@ -13,6 +13,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tonic_build::configure()
         .build_server(true)
         .build_client(true)
+        // Project DTOs are shared by the admin gateway / Project DTO 由管理网关复用
+        .type_attribute("sms.Project", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.ListProjectsResponse", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.ProjectFileBinding", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.ProjectFiles", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.TaskFileInfo", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.ListTaskFilesResponse", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsEntry", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsListResponse", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsSettings", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsOpenResponse", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsWriteResponse", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsOperationResult", "#[derive(serde::Serialize)]")
         .compile_protos(
             &[
                 "proto/sms/ai_backend.proto",
@@ -22,7 +35,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "proto/sms/admin_credentials.proto",
                 "proto/sms/backend_spec.proto",
                 "proto/sms/backend_registry.proto",
-                "proto/sms/events.proto",
                 "proto/sms/execution_artifact.proto",
                 "proto/sms/execution.proto",
                 "proto/sms/execution_log_ingest.proto",
@@ -31,6 +43,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "proto/sms/node.proto",
                 "proto/sms/task_assignment.proto",
                 "proto/sms/task.proto",
+                "proto/sms/project.proto",
+                "proto/sms/project_fs.proto",
                 "proto/sms/placement.proto",
                 "proto/sms/mcp_registry.proto",
             ],

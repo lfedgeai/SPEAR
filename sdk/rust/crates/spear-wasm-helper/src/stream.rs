@@ -121,8 +121,19 @@ impl StreamEndpoint {
         writable: bool,
     ) -> Result<Fd, SpearError> {
         let fd = self.stream.open_from_runtime()?;
-        epoll.add(fd.raw(), self.default_interest_mask(writable))?;
+        epoll.add(fd.raw(), Self::interest_mask(writable))?;
         Ok(fd)
+    }
+
+    pub fn set_runtime_writable_interest(
+        &self,
+        epoll: &EpollDriver,
+        writable: bool,
+    ) -> Result<(), SpearError> {
+        let Some(fd) = self.raw_fd() else {
+            return Ok(());
+        };
+        epoll.modify(fd, Self::interest_mask(writable))
     }
 
     pub fn close_with_epoll(&mut self, epoll: &EpollDriver) -> Result<(), SpearError> {
@@ -136,7 +147,7 @@ impl StreamEndpoint {
         &self.stream
     }
 
-    fn default_interest_mask(&self, writable: bool) -> i32 {
+    fn interest_mask(writable: bool) -> i32 {
         let mut mask =
             constants::SPEAR_EPOLLIN | constants::SPEAR_EPOLLERR | constants::SPEAR_EPOLLHUP;
         if writable {
@@ -175,6 +186,10 @@ impl BufferedTextOutput {
 
     pub fn commit(&mut self) {
         self.pending.push_back(TextAction::Commit);
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     pub fn flush(&mut self, stream: &ManagedStream) -> Result<(), SpearError> {
@@ -243,5 +258,26 @@ mod tests {
         assert_eq!(header.seq, 7);
         assert_eq!(meta, META);
         assert_eq!(data, b"hello");
+    }
+
+    #[test]
+    fn interest_mask_only_enables_epollout_when_requested() {
+        let base_mask =
+            constants::SPEAR_EPOLLIN | constants::SPEAR_EPOLLERR | constants::SPEAR_EPOLLHUP;
+        assert_eq!(StreamEndpoint::interest_mask(false), base_mask);
+        assert_eq!(
+            StreamEndpoint::interest_mask(true),
+            base_mask | constants::SPEAR_EPOLLOUT
+        );
+    }
+
+    #[test]
+    fn buffered_text_output_tracks_pending_actions() {
+        let mut output = BufferedTextOutput::new(META);
+        assert!(!output.has_pending());
+        output.write("hello");
+        assert!(output.has_pending());
+        output.commit();
+        assert!(output.has_pending());
     }
 }

@@ -8,7 +8,7 @@ SPEARlet builds its runtime backend registry from `spearlet.ai.backends`. To mak
 
 ## Behavior
 
-- Discovery runs during SPEARlet startup and appends backends with `kind = "ollama_chat"`.
+- Discovery runs during SPEARlet startup and appends backends with `api_profile = "ollama_chat"`.
 - Imported backends live in the in-memory runtime config and participate in backend reporting and Web Admin.
 - Backend “availability” is config/env based (e.g. OpenAI checks the presence of `api_key_env`); it does not probe Ollama network reachability.
 
@@ -54,7 +54,7 @@ default_transports = ["http"]
 
 Each model becomes one backend entry:
 
-- `kind = "ollama_chat"`
+- `api_profile = "ollama_chat"`
 - `base_url = <ollama base_url>`
 - `hosting = "local"`
 - `model = "<model_name>"` (fixed)

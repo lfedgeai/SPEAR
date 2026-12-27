@@ -33,19 +33,13 @@
    ) -> ExecutionResult<super::ExecutionResponse>
    ```
 
-2. **通过事件确保 Artifact 和 Task**
-   - 在 TaskEvents 订阅者中，先确保本地存在对应的 Artifact 与 Task：
-   ```rust
-   // 在 TaskEventSubscriber::execute_task 中
-   let artifact = mgr.ensure_artifact_from_sms(&sms_task).await?;
-   let _ = mgr.ensure_task_from_sms(&sms_task, &artifact).await?;
-   // 随后提交 ExistingTask 执行
-   let _ = mgr.submit_execution(req).await;
-   ```
+2. **按需准备 Artifact 和 Task**
+   - 分配对账与 invocation 本地缓存缺失通过 `TaskExecutionManager::fetch_and_materialize_local_task_by_id` 拉取 SMS 快照。
+   - 不再存在 Task 事件订阅器；独立的[生命周期对账](task-events-subscriber-zh.md)根据权威状态执行本地清理。
 
 3. **执行路径约束**
    - `execute_request` 仅支持调用已存在任务；不会创建 Artifact 或 Task。
-   - 若目标节点本地缺少该 Task，Spearlet 会在执行前按需从 SMS 拉取并 materialize（见 `TaskExecutionManager::fetch_and_materialize_task_from_sms`）。
+   - 若目标节点本地缺少该 Task，Spearlet 会在执行前按需从 SMS 拉取并 materialize（见 `TaskExecutionManager::fetch_and_materialize_local_task_by_id`）。
 
 ### 阶段 2：Instance 创建和启动
 

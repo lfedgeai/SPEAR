@@ -1,5 +1,7 @@
 # SPEAR Release Validation Phase 6
 
+> Historical phase document. This phase has been completed. The document is retained for rollout context, boundaries, and acceptance evidence only, not as the current implementation or release-operations entry point.
+
 This document describes Phase 6 of the SPEAR release workflow: add post-release validation so a tagged release is not considered complete until the published artifacts can be downloaded, verified, and rendered again.
 
 ## Goal

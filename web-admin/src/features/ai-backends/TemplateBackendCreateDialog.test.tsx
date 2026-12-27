@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import TemplateBackendCreateDialog from '@/features/ai-backends/TemplateBackendCreateDialog'
 import { getAiBackendTemplate } from '@/features/ai-backends/backendTemplates'
-import { AI_BACKEND_PROVIDER_FAMILIES } from '@/features/ai-backends/backendFamilyRegistry'
+import { AI_BACKEND_PROVIDERS } from '@/features/ai-backends/backendProfiles'
 
 const mockListCredentials = vi.fn()
 const mockListNodes = vi.fn()
@@ -109,10 +109,10 @@ describe('TemplateBackendCreateDialog', () => {
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
-          provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+          provider_name: AI_BACKEND_PROVIDERS.OPENAI,
+          api_profile: 'chat_http',
           model: 'gpt-4o-mini',
           remote: {
-            provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
             config: expect.objectContaining({
               base_url: 'https://api.openai.com/v1',
               credential_ref: 'openai-prod',
@@ -128,11 +128,14 @@ describe('TemplateBackendCreateDialog', () => {
     )
   })
 
-  it('inherits OpenAI chat tool-calling defaults for Other OpenAI Compatible', async () => {
+  it('preserves generic gateway identity without assuming tool support', async () => {
     const { onSubmit } = renderDialog('openai-compatible')
 
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'Internal Gateway' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-company-gateway'), {
+      target: { value: 'internal-gateway' },
     })
     fireEvent.change(screen.getByPlaceholderText('e.g. gpt-4.1'), {
       target: { value: 'gateway-chat' },
@@ -148,13 +151,12 @@ describe('TemplateBackendCreateDialog', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const [payload, placement] = onSubmit.mock.calls[0]
     expect(payload).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+      provider_name: 'internal-gateway',
       model: 'gateway-chat',
       remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: expect.objectContaining({
           base_url: 'https://gateway.example.com/v1',
-          features: ['supports_tools'],
+          features: [],
         }),
       },
     })
@@ -186,10 +188,9 @@ describe('TemplateBackendCreateDialog', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const [payload, placement] = onSubmit.mock.calls[0]
     expect(payload).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+      provider_name: 'tokenrhythm',
       model: 'tokenrhythm-chat',
       remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: expect.objectContaining({
           base_url: 'https://tokenrhythm.studio/v1',
           credential_ref: 'openai-prod',
@@ -261,12 +262,47 @@ describe('TemplateBackendCreateDialog', () => {
     expect(screen.queryByDisplayValue('No credential')).toBeNull()
   })
 
-  it('applies ASR-specific defaults without showing realtime-only fields', async () => {
-    renderDialog('openai-asr')
+  it('applies implemented realtime ASR defaults without local-runtime fields', async () => {
+    renderDialog('openai-realtime-asr')
 
     expect(screen.getByDisplayValue('gpt-4o-mini-transcribe')).toBeTruthy()
     expect(screen.getByDisplayValue('https://api.openai.com/v1')).toBeTruthy()
     expect(screen.queryByText(/^Target node/)).toBeNull()
     expect(screen.queryByPlaceholderText('e.g. https://host/path/model.gguf')).toBeNull()
+  })
+
+  it('requires an existing vLLM endpoint before submission', () => {
+    renderDialog('vllm-local')
+    expect(screen.getByPlaceholderText('e.g. https://api.openai.com/v1')).toBeTruthy()
+    expect(screen.getByText(/Base URL is required/)).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Create Backend' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it.each([
+    ['openai-file-asr', 'asr_openai_http', 'gpt-transcribe'],
+    ['qwen-file-asr', 'asr_qwen_http', 'qwen-audio-3.0-asr-flash-filetrans'],
+  ] as const)('submits %s as HTTP speech rather than chat or realtime', async (id, profile, model) => {
+    // File ASR templates must serialize their implemented protocol and capability.
+    // 文件 ASR 模板必须序列化已实现的协议与能力。
+    const { onSubmit } = renderDialog(id)
+    expect(screen.getByDisplayValue(model)).toBeTruthy()
+    fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
+      target: { value: 'File Transcription' },
+    })
+    await waitFor(() => expect(
+      (screen.getByRole('button', { name: 'Create Backend' }) as HTMLButtonElement).disabled,
+    ).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Backend' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({
+      api_profile: profile, model,
+      remote: { config: { operations: ['speech_to_text'], transports: ['http'] } },
+    })
+  })
+
+  it('requires the identity of a generic compatible gateway', () => {
+    renderDialog('openai-compatible')
+    expect(screen.getByPlaceholderText('e.g. my-company-gateway')).toBeTruthy()
+    expect(screen.getByText(/Provider name is required/)).toBeTruthy()
   })
 })

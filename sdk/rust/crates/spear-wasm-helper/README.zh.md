@@ -21,7 +21,7 @@
 - `spear-wasm-sys`：原始 hostcall 绑定
 - `spear-wasm`：安全的低层 Rust wrapper
 - `spear-wasm-helper`：面向 Rust-on-WASM app 的高层可复用 building block
-- `samples/wasm-rust/*`：具体 app 状态机与业务行为
+- `examples/guests/rust/*`：具体 app 状态机与业务行为
 
 ## 模块
 

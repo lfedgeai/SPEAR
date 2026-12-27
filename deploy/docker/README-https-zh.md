@@ -42,6 +42,7 @@
 - 默认对象根前缀：`local`
 - 默认本地 credential master key：`local-dev-master-key`
 - 本地 compose 默认使用 Cargo `dev` profile 构建 `sms` 与 `spearlet`，以控制启用 RustFS 后的本地启动成本
+- 本地 compose 默认使用 `WASM_BACKEND=wasmi` 构建 `spearlet`；如果要切到 `wasmedge`，请在启动前显式导出 `WASM_BACKEND=wasmedge`
 
 SMS 通过以下环境变量连接 RustFS：
 
@@ -70,6 +71,18 @@ SMS 通过以下环境变量连接 RustFS：
 docker compose -f deploy/docker/compose.local.yaml up -d --build
 ```
 
+如果要构建 Wasmi 版本的 `spearlet`：
+
+```bash
+WASM_BACKEND=wasmi docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+如果还希望同时切到更轻量的 Wasmi runtime target，可以再叠加：
+
+```bash
+WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET=runtime docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
 启动后可以通过下面的接口确认 SMS 确实在使用 RustFS：
 
 ```bash
@@ -92,6 +105,15 @@ make e2e-compose
 
 ```bash
 docker compose \
+  -f deploy/docker/compose.local.yaml \
+  -f deploy/docker/compose.https.yaml \
+  up -d --build
+```
+
+如果要用 HTTPS overlay 启动 Wasmi 版本：
+
+```bash
+WASM_BACKEND=wasmi docker compose \
   -f deploy/docker/compose.local.yaml \
   -f deploy/docker/compose.https.yaml \
   up -d --build

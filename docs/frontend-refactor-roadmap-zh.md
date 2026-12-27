@@ -1,5 +1,7 @@
 # 前端改造路线图
 
+**历史计划。** 共享 UI、Task 页面和 Console 连接的拆分已由[模块化路线图 P5](architecture-modularity-roadmap-zh.md)实施并验收；下文保留最初的动机与建议，不作为当前待办。新功能从[职责表](module-owners-zh.md)定位。
+
 ## 目标
 
 让 `spear` 前端代码更符合业界 best practice：

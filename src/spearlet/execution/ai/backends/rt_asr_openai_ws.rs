@@ -1,8 +1,6 @@
 use crate::spearlet::ai::credential_resolver::{CredentialResolution, CredentialResolver};
 use crate::spearlet::execution::ai::backends::BackendAdapter;
-use crate::spearlet::execution::ai::ir::{
-    CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope, Operation,
-};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError, Operation};
 use crate::spearlet::execution::ai::streaming::{
     StreamingPlan, StreamingWebsocketPlan, WebsocketFeatures, WebsocketPlan,
 };
@@ -50,25 +48,7 @@ impl BackendAdapter for OpenAIRealtimeWsBackendAdapter {
         &self.name
     }
 
-    fn invoke(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<CanonicalResponseEnvelope, CanonicalError> {
-        Err(CanonicalError {
-            code: "unsupported_operation".to_string(),
-            message: format!(
-                "rt_asr_openai_ws is streaming-only; invoke() is unsupported for {:?}",
-                req.operation
-            ),
-            retryable: false,
-            operation: Some(req.operation.clone()),
-        })
-    }
-
-    fn streaming_plan(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<StreamingPlan, CanonicalError> {
+    fn streaming_plan(&self, req: &AiRequest) -> Result<StreamingPlan, CanonicalError> {
         if req.operation != crate::spearlet::execution::ai::ir::Operation::SpeechToText {
             return Err(CanonicalError {
                 code: "unsupported_operation".to_string(),
@@ -212,7 +192,7 @@ mod tests {
     fn streaming_plan_allows_missing_api_key_env() {
         let adapter =
             OpenAIRealtimeWsBackendAdapter::new("b1", "https://api.openai.com", None, None);
-        let req = CanonicalRequestEnvelope {
+        let req = AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: crate::spearlet::execution::ai::ir::Operation::SpeechToText,
@@ -222,6 +202,7 @@ mod tests {
             timeout_ms: None,
             payload: Payload::SpeechToText(SpeechToTextPayload {
                 model: None,
+                audio: None,
                 sample_rate: None,
             }),
             extra: Default::default(),
@@ -258,7 +239,7 @@ mod tests {
             Some("openai-realtime".to_string()),
             Some(CredentialResolver::from_config(&SpearletConfig::default())),
         );
-        let req = CanonicalRequestEnvelope {
+        let req = AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: crate::spearlet::execution::ai::ir::Operation::SpeechToText,
@@ -268,6 +249,7 @@ mod tests {
             timeout_ms: None,
             payload: Payload::SpeechToText(SpeechToTextPayload {
                 model: Some("gpt-4o-mini-transcribe".to_string()),
+                audio: None,
                 sample_rate: None,
             }),
             extra: Default::default(),

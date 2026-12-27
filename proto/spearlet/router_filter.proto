@@ -17,8 +17,8 @@ service RouterFilterService {
   rpc Filter(FilterRequest) returns (FilterResponse);
 }
 
-// Operation is aligned with CanonicalRequestEnvelope.operation.
-// Operation 与 CanonicalRequestEnvelope.operation 对齐。
+// Operation is aligned with AiRequest.operation.
+// Operation 与 AiRequest.operation 对齐。
 enum Operation {
   OPERATION_UNSPECIFIED = 0;
   OPERATION_CHAT_COMPLETIONS = 1;
@@ -36,12 +36,12 @@ message FilterRequest {
   // 用于观测/排障关联一次路由决策的关联 ID。
   string correlation_id = 1;
 
-  // CanonicalRequestEnvelope.request_id
-  // CanonicalRequestEnvelope.request_id
+  // AiRequest.request_id
+  // AiRequest.request_id
   string request_id = 2;
 
-  // CanonicalRequestEnvelope.operation
-  // CanonicalRequestEnvelope.operation
+  // AiRequest.operation
+  // AiRequest.operation
   Operation operation = 3;
 
   // Decision time budget in milliseconds.
@@ -120,9 +120,9 @@ message Candidate {
   // BackendInstance.name
   string name = 1;
 
-  // Backend family (chat_http / ollama_chat / ...).
-  // backend family（chat_http / ollama_chat / ...）。
-  string kind = 2;
+  // Implemented API profile (chat_http / ollama_chat / ...), not vendor identity.
+  // 已实现的 API profile（chat_http / ollama_chat / ...），不是厂商身份。
+  string api_profile = 2;
 
   // Optional base_url (may be omitted for privacy).
   // 可选 base_url（出于隐私可能省略）。

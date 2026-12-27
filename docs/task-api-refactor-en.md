@@ -1,5 +1,7 @@
 # Task API Refactoring Documentation
 
+Historical refactoring record: the event subscriber/cursor sections below describe an earlier stage. Current Spearlet lifecycle handling uses [Task state reconciliation](task-events-subscriber-en.md); the subscriber and cursor modules have been removed.
+
 ## Overview
 
 This document describes the comprehensive refactoring of the Task API in the SPEAR-Next project. The refactoring simplified the task management operations from a complex lifecycle model to a straightforward registration-based model.
@@ -55,15 +57,27 @@ Key changes:
 
 ### 3.1 Coordinated Delete Flow
 
-The task delete path is now a two-phase flow:
+The task delete path is now a two-phase flow with an eager best-effort finalize pass:
 
 1. `DeleteTask` marks the task as `deleting` and stops endpoint resolution.
 2. SMS publishes a cancel event to the target node.
-3. Spearlet stops and destroys instances that belong to the task.
-4. Spearlet calls `CompleteTaskDeletion` after runtime cleanup finishes.
-5. SMS finalizes the task record and removes the endpoint index.
+3. `DeleteTask` immediately runs one best-effort `CompleteTaskDeletion` attempt.
+4. If no active instances remain, SMS eagerly finalizes the task record and removes the endpoint index.
+5. If runtime cleanup is still pending, the task stays in `deleting` and later `CompleteTaskDeletion` calls reuse the same finalize path.
 
 Execution history is intentionally retained outside the task record cleanup path.
+
+Runtime status reports have two distinct deletion contracts:
+
+- While an active instance keeps deletion pending, `UpdateTaskStatus` succeeds but
+  preserves `deleting`, its deletion timestamp/reason, and the force flag. The durable
+  snapshot must match the returned task. Finalization still waits for instance removal.
+- After eager deletion has removed the task, a later status report returns
+  `success=false`, `Task not found`, and no task; the task and endpoint stay absent.
+
+The [status tests](../src/sms/task_status_test.rs) construct a real active instance for
+the first case and exercise both registered and inactive reports in each case. A test
+without active instances cannot assume a persistent `deleting` task after `DeleteTask`.
 
 ### 4. Route Configuration
 
@@ -79,6 +93,7 @@ Execution history is intentionally retained outside the task record cleanup path
 - Added `DELETE /admin/api/tasks/{task_id}` in SMS Web Admin.
 - Added task delete actions in the task list and task detail pages.
 - Web Admin now submits `reason` and `force` to the coordinated delete API.
+- Deleting tasks now show `cleaning up` in replica-health UI surfaces instead of the misleading `at target` badge when `active=0` and `ready=0`.
 - Task-centric admin instance views now guard on task existence before reading the instance index, so orphaned instance rows are no longer shown as active replicas after the task metadata has already been removed.
 - SMS now also reconciles orphaned instance records at the control-plane boundary: startup performs a one-shot orphan sweep, and `ReportInstance` rejects/tombstones instance updates whose `task_id` no longer exists in task storage.
 
@@ -122,7 +137,7 @@ Execution history is intentionally retained outside the task record cleanup path
 - Further aligned the control-plane model around “task is workload spec, instance binds to node”: `task.node_uuid` and `RegisterTaskRequest.node_uuid` are now removed from the task protocol surface, tasks gain `desired_replicas` and `scheduling_strategy` (with an initial `SPREAD` implementation), task events are delivered on a global task stream to all spearlets, and task deletion now finalizes only after SMS observes that the task’s active instances have drained instead of relying on single-node ownership.
 - Refactored `TaskExecutionManager` flow methods into named stages such as resolve, begin, park, and finalize helpers.
 - Refactored `handle_async_completion()` into release, record, finalize, and store stages.
-- Moved `TaskExecutionManager` tests out of `manager.rs` into `src/spearlet/execution/manager_tests.rs`.
+- Moved `TaskExecutionManager` tests out of `manager.rs` into `src/spearlet/execution/manager/tests.rs`, using standard child-module resolution.
 - Refactored instance acquisition/creation flow into selection, capacity check, config preparation, create/start, and registration stages.
 - Removed the legacy `TaskEventBus` and `SubscribeTaskEvents` RPC; spearlet task sync now consumes unified events via `EventsService.SubscribeEvents`.
 - Centralized public task/instance/execution status strings and common status predicates into `src/sms/types.rs`.

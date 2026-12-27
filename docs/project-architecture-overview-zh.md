@@ -1,5 +1,9 @@
 # Spear 项目架构概述
 
+**历史概述。** 下文的 Docker runtime、实例池和存储说明反映早期设计。实现请看[当前职责与扩展入口](module-owners-zh.md)；[Docker runtime 退役说明](docker-runtime-removal-zh.md)区分了 Task 执行方式和 Docker 部署方式。
+
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 项目简介
 Spear 是一个用 Rust 构建的分布式无服务器计算平台，旨在跨多个运行时环境（包括 WASM、Docker 和原生进程）提供可扩展的函数执行。
 

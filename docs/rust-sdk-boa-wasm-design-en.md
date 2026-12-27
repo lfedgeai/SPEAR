@@ -40,7 +40,7 @@ Today’s hostcalls mostly include:
 - `mic_*` (microphone frames)
 - `spear_epoll_*`, `spear_fd_ctl` (fd/epoll abstraction)
 
-Implementation: `../src/spearlet/execution/runtime/wasm_hostcalls.rs`
+Implementation: `../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`
 Declarations (C SDK): `../sdk/c/include/spear.h`
 
 ### 3.2 Patterns from the C SDK to internalize
@@ -90,7 +90,7 @@ Add `sdk/rust/` and organize it as multiple crates (workspace style) to keep con
   - `spear/rtasr_event`
   - `spear/stream_gate`
 
-5) Samples (`samples/wasm-js/*`) (JS-first; built as WASI executables via a Boa JS runner)
+5) Samples (`examples/guests/js/*`) (JS-first; built as WASI executables via a Boa JS runner)
 - A small runner binary that:
   - loads user JS (embedded or via WASI allowed dirs)
   - creates Boa `Context`
@@ -98,7 +98,7 @@ Add `sdk/rust/` and organize it as multiple crates (workspace style) to keep con
   - executes the user entry (e.g. `default export` or `main()`)
   - returns an exit code and/or writes output to stdout
 
-SDK note: the SDK itself remains library-only (`sdk/rust`); the `main` entrypoints live under `samples/`.
+SDK note: the SDK itself remains library-only (`sdk/rust`); the `main` entrypoints live under `examples/guests/`.
 
 ### 4.2 User-facing project shapes
 
@@ -250,7 +250,7 @@ This is an optional extension for later.
 
 ### 5.5 MCP (via chat params)
 
-Align with the existing implementation (see `../samples/wasm-c/mcp_fs.c`) but expose a more idiomatic JS surface:
+Align with the existing implementation (see `../examples/guests/c/mcp_fs.c`) but expose a more idiomatic JS surface:
 
 ```js
 await Spear.chat.completions.create({
@@ -353,19 +353,19 @@ To better match JS ecosystem expectations, consider adding these hostcalls later
 - WASM integration tests:
   - extend existing approach (see `tests/wasm_openai_e2e_tests.rs`) with “Boa runtime + chat completion” e2e
 - Samples:
-  - WASM-C: `samples/wasm-c/*`
-  - WASM-JS (Boa JS runner): `samples/wasm-js/chat_completion`, `samples/wasm-js/chat_completion_tool_sum`
+  - WASM-C: `examples/guests/c/*`
+  - WASM-JS (Boa JS runner): `examples/guests/js/chat_completion`, `examples/guests/js/chat_completion_tool_sum`
 
 ## 9. Milestones
 
 M1 (minimum viable)
 - `spear-wasm-sys` + `spear-wasm` wrappers for existing hostcalls
-- A WASM-JS runner sample (`samples/wasm-js/chat_completion`) runs a single JS file (`entry.mjs`) and exposes `Spear.chat.completions.create`
+- A WASM-JS runner sample (`examples/guests/js/chat_completion`) runs a single JS file (`entry.mjs`) and exposes `Spear.chat.completions.create`
 
 M2 (tool calling)
 - precompiled N tool trampolines + JS `Spear.tool()`
 - `AUTO_TOOL_CALL` works with JS handlers
-  - sample: `samples/wasm-js/chat_completion_tool_sum`
+  - sample: `examples/guests/js/chat_completion_tool_sum`
 
 M3 (audio streaming)
 - JS wrappers for `mic`/`rtasr` + `AsyncIterable`

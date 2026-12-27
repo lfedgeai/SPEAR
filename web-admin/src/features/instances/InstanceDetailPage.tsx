@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { locale, i18n, useTranslation } from '../../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
@@ -5,18 +8,19 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { destroyInstance } from '@/api/control'
 import { getInstance, listInstanceExecutions } from '@/api/instanceExecution'
 import type { ExecutionSummary } from '@/api/types'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@spear/web-ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
 import { ExecutionTable } from '@/features/executions/ExecutionTable'
 import { ReasonConfirmDialog } from '@/features/shared/ReasonConfirmDialog'
 import { InstanceStatusBadge } from '@/features/shared/status-badges'
 
 function formatMs(ts: number) {
   if (!ts) return '-'
-  return new Date(ts).toLocaleString()
+  return new Date(ts).toLocaleString(locale())
 }
 
 export default function InstanceDetailPage() {
+  const { t: tr } = useTranslation('instances')
   const { instanceId } = useParams()
   const id = instanceId || ''
   const navigate = useNavigate()
@@ -59,6 +63,14 @@ export default function InstanceDetailPage() {
     }
     return all
   }, [executionsQuery.data])
+  const executionRetention = useMemo(() => {
+    const firstPage = executionsQuery.data?.pages[0]
+    return {
+      retentionLimited: Boolean(firstPage?.retention_limited),
+      evictedBeforeStartedAtMs: firstPage?.evicted_before_started_at_ms || 0,
+      retentionLimit: firstPage?.retention_limit || 0,
+    }
+  }, [executionsQuery.data])
 
   const inferredTaskId = useMemo(() => rows[0]?.task_id || '', [rows])
 
@@ -89,11 +101,9 @@ export default function InstanceDetailPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-lg font-semibold">Instance</div>
+          <div className="text-lg font-semibold">{tr('instance')}</div>
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            <Link to="/tasks" className="hover:underline">
-              Tasks
-            </Link>
+            <Link to="/tasks" className="hover:underline">{tr('tasks')} </Link>
             <span className="mx-2">/</span>
             <span className="font-mono text-xs">{id}</span>
           </div>
@@ -108,11 +118,11 @@ export default function InstanceDetailPage() {
             }}
             disabled={!isInstanceActive || !resolvedNodeUuid || destroyRequested}
           >
-            {destroyRequested ? 'Destroying…' : 'Destroy'}
+            {destroyRequested ? tr('destroying') : tr('destroy')}
           </Button>
           {resolvedTaskId ? (
             <Link to={`/tasks/${encodeURIComponent(resolvedTaskId)}`}>
-              <Button variant="secondary">View task</Button>
+              <Button variant="secondary">{tr('view_task')}</Button>
             </Link>
           ) : null}
           <Button
@@ -121,26 +131,24 @@ export default function InstanceDetailPage() {
               void instanceQuery.refetch()
               void executionsQuery.refetch()
             }}
-          >
-            Refresh
-          </Button>
+          >{tr('refresh')} </Button>
         </div>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Replica state</CardTitle>
+          <CardTitle>{tr('replica_state')}</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Replica status</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('replica_status')}</div>
               <div className="mt-2">
                 <InstanceStatusBadge status={currentStatus} />
               </div>
             </div>
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Task</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('task')}</div>
               <div className="font-mono text-xs">
                 {resolvedTaskId ? (
                   <Link to={`/tasks/${encodeURIComponent(resolvedTaskId)}`} className="hover:underline">
@@ -152,11 +160,11 @@ export default function InstanceDetailPage() {
             </div>
             </div>
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Node</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('node')}</div>
               <div className="font-mono text-xs">{resolvedNodeUuid || '-'}</div>
             </div>
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Current execution</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('current_execution')}</div>
               <div className="font-mono text-xs">
                 {liveInstance?.current_execution_id ? (
                   <Link
@@ -171,50 +179,58 @@ export default function InstanceDetailPage() {
               </div>
             </div>
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Last seen</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('last_seen')}</div>
               <div className="text-sm">{liveInstance ? formatMs(liveInstance.last_seen_ms) : '-'}</div>
             </div>
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Created</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('created')}</div>
               <div className="text-sm">{liveInstance ? formatMs(liveInstance.created_at_ms) : '-'}</div>
             </div>
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Updated</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('updated')}</div>
               <div className="text-sm">{liveInstance ? formatMs(liveInstance.updated_at_ms) : '-'}</div>
             </div>
           </div>
           {isInstanceActive ? (
-            <div className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">
-              This instance is one replica of the task. Destroying it terminates running executions
-              on this replica, and the system may create a replacement if the task still needs
-              replicas.
-            </div>
+            <div className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">{tr('this_instance_is_one_replica_of_the_task_destroying_it_terminates_running_e')} </div>
           ) : null}
           {!isInstanceActive ? (
-            <div className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">
-              This replica is no longer active on the node. Historical executions may still be
-              available below.
-            </div>
+            <div className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">{tr('this_replica_is_no_longer_active_on_the_node_historical_executions_may_stil')} </div>
           ) : null}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Executions on this replica</CardTitle>
+          <CardTitle>{tr('executions_on_this_replica')}</CardTitle>
         </CardHeader>
         <CardContent>
+          {executionRetention.retentionLimited ? (
+            <div className="mb-3 rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--muted))] p-3 text-xs text-[hsl(var(--muted-foreground))]">{tr('this_execution_list_is_a_bounded_hot_view_older_executions_before')}{' '}
+              {formatMs(executionRetention.evictedBeforeStartedAtMs)} {tr('may_already_be_evicted_retention_limit')} {executionRetention.retentionLimit}.
+              {resolvedTaskId ? (
+                <>
+                  {' '}{tr('for_broader_history_open')}{' '}
+                  <Link
+                    to={`/executions?task_id=${encodeURIComponent(resolvedTaskId)}`}
+                    className="text-[hsl(var(--primary))] hover:underline"
+                  >{tr('execution_history')} </Link>
+                  .
+                </>
+              ) : null}
+            </div>
+          ) : null}
           {!executionsQuery.data ? (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">
-              {executionsQuery.isLoading ? 'Loading…' : 'No data'}
+              {executionsQuery.isLoading ? tr('loading') : tr('no_data')}
             </div>
           ) : executionsQuery.data.pages.some((p) => !p.success) ? (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">
               {executionsQuery.data.pages.find((p) => !p.success)?.message ||
-                'Failed to load executions'}
+                tr('failed_to_load_executions')}
             </div>
           ) : rows.length === 0 ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">No executions.</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_executions')}</div>
           ) : (
             <ExecutionTable
               rows={rows}
@@ -232,7 +248,7 @@ export default function InstanceDetailPage() {
                 onClick={() => executionsQuery.fetchNextPage()}
                 disabled={!executionsQuery.hasNextPage || executionsQuery.isFetchingNextPage}
               >
-                {executionsQuery.isFetchingNextPage ? 'Loading…' : 'Load more'}
+                {executionsQuery.isFetchingNextPage ? tr('loading') : tr('load_more')}
               </Button>
             </div>
           ) : null}
@@ -242,17 +258,17 @@ export default function InstanceDetailPage() {
       <ReasonConfirmDialog
         open={destroyOpen}
         onOpenChange={setDestroyOpen}
-        title="Destroy replica"
-        description="This removes one replica instance. Running executions on it will be terminated, and the system may replace it to meet the task replica target."
+        title={tr('destroy_replica')}
+        description={tr('this_removes_one_replica_instance_running_executions_on_it_will_be_terminat')}
         details={[
-          { label: 'Instance', value: id },
-          { label: 'Node', value: resolvedNodeUuid || '-' },
+          { label: i18n.t('instances:message_instance'), value: id },
+          { label: i18n.t('instances:message_node'), value: resolvedNodeUuid || '-' },
         ]}
         reason={destroyReason}
         onReasonChange={setDestroyReason}
         error={destroyError}
-        confirmLabel="Destroy"
-        confirmingLabel="Destroying…"
+        confirmLabel={i18n.t('instances:message_destroy')}
+        confirmingLabel={i18n.t('instances:message_destroying')}
         confirmDisabled={!isInstanceActive || !resolvedNodeUuid}
         confirming={destroyLoading}
         onConfirm={async () => {
@@ -266,7 +282,7 @@ export default function InstanceDetailPage() {
               reason: destroyReason.trim() ? destroyReason.trim() : undefined,
             })
             if (!resp.success) {
-              setDestroyError(resp.message || 'Destroy failed')
+              setDestroyError(resp.message || i18n.t('instances:message_destroy_failed'))
               return
             }
             setDestroyRequested(true)
@@ -275,7 +291,7 @@ export default function InstanceDetailPage() {
             void executionsQuery.refetch()
           } catch (err) {
             setDestroyError(
-              String((err as { message?: string } | null)?.message || err || 'Destroy failed'),
+              String((err as { message?: string } | null)?.message || err || i18n.t('instances:message_destroy_failed')),
             )
           } finally {
             setDestroyLoading(false)

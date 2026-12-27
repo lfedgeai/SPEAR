@@ -78,7 +78,7 @@ impl<'a> RegistryBuilder<'a> {
         b: &crate::spearlet::config::AiBackendConfig,
     ) -> Option<BackendInstance> {
         if !self.seen_names.insert(b.name.clone()) {
-            tracing::warn!(backend = %b.name, kind = %b.kind, "duplicated backend name");
+            tracing::warn!(backend = %b.name, kind = %b.api_profile, "duplicated backend name");
             return None;
         }
 

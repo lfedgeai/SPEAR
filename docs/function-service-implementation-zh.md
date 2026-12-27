@@ -33,7 +33,7 @@
 **请求/响应模式：**
 - 所有请求遵循一致命名：`{Method}Request`
 - 所有响应遵循一致命名：`{Method}Response`
-- 分页支持，包含 `limit`、`start_after` 和 `has_more` 字段
+- 分页接口使用显式 continuation：gRPC `ListExecutions` 使用 `limit`、`page_token`、`next_page_token`；HTTP `GET /tasks/{task_id}/executions` 使用 `limit`、`offset`，并基于真实总量返回 `has_more`
 - 可选字段用于详细信息（`include_details`、`include_logs`）
 
 **关键数据结构：**

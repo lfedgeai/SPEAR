@@ -32,14 +32,12 @@ swagger_enabled = true
 addr = "0.0.0.0:8081"
 
 [spearlet.storage]
-# Storage backend: "memory" or "sled" / 存储后端："memory" 或 "sled"
+# Storage backend: "memory" or "rocksdb" / 存储后端："memory" 或 "rocksdb"
 backend = "memory"
 # Data directory / 数据目录
 data_dir = "./data/spearlet"
 # Max cache size (MB) / 最大缓存大小（MB）
 max_cache_size_mb = 512
-# Enable compression / 启用压缩
-compression_enabled = true
 # Max object size (bytes) / 最大对象大小（字节）
 max_object_size = 67108864
 
@@ -135,7 +133,9 @@ api_key_env = "DASHSCOPE_API_KEY"
 
 [[spearlet.ai.backends]]
 name = "openai-chat"
-kind = "chat_http"
+# Identity and protocol are independent / 身份与协议相互独立
+provider_name = "openai"
+api_profile = "chat_http"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 model = "gpt-4o-mini"
@@ -148,7 +148,9 @@ priority = 0
 
 [[spearlet.ai.backends]]
 name = "qwen-live"
-kind = "rt_asr_qwen_ws"
+provider_name = "qwen"
+api_profile = "rt_asr_qwen_ws"
+model = "qwen3-asr-flash-realtime"
 base_url = "https://maas.qianwenaiapi.com/compatible-mode/v1"
 hosting = "remote"
 credential_ref = "qwen_live"
@@ -160,7 +162,9 @@ priority = 0
 
 [[spearlet.ai.backends]]
 name = "openai-realtime-asr"
-kind = "rt_asr_openai_ws"
+provider_name = "openai"
+api_profile = "rt_asr_openai_ws"
+model = "gpt-4o-mini-transcribe"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 credential_ref = "openai_realtime"

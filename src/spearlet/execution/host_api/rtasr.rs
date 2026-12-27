@@ -1,7 +1,7 @@
 use crate::spearlet::execution::ai::ir::{
-    CanonicalRequestEnvelope, Operation, Payload, RoutingHints, SpeechToTextPayload,
+    AiRequest, Operation, Payload, RoutingHints, SpeechToTextPayload,
 };
-use crate::spearlet::execution::ai::streaming::StreamingPlan;
+use crate::spearlet::execution::ai::streaming::StreamingWebsocketPlan;
 use crate::spearlet::execution::host_api::errno::{
     SPEAR_EAGAIN, SPEAR_EBADF, SPEAR_EINVAL, SPEAR_EIO,
 };
@@ -27,16 +27,17 @@ enum RtAsrTransport {
 }
 
 impl RtAsrTransport {
-    fn parse(params: &HashMap<String, serde_json::Value>) -> Self {
+    fn parse(params: &HashMap<String, serde_json::Value>) -> Result<Self, i32> {
         match params.get(rtasr_keys::TRANSPORT).and_then(|x| x.as_str()) {
-            Some("websocket") => Self::Websocket,
-            _ => Self::Stub,
+            Some("websocket") => Ok(Self::Websocket),
+            Some("stub") | None => Ok(Self::Stub),
+            Some(_) => Err(-SPEAR_EINVAL),
         }
     }
 }
 
 #[derive(Clone)]
-struct RtAsrConnectOverrides {
+struct RtAsrWebsocketConnectOverrides {
     ws_url: Option<String>,
     client_secret: Option<String>,
     model: Option<String>,
@@ -45,7 +46,7 @@ struct RtAsrConnectOverrides {
     sample_rate: Option<u32>,
 }
 
-impl RtAsrConnectOverrides {
+impl RtAsrWebsocketConnectOverrides {
     fn parse(params: &HashMap<String, serde_json::Value>) -> Self {
         let ws_url = params
             .get(rtasr_keys::WS_URL)
@@ -72,22 +73,69 @@ impl RtAsrConnectOverrides {
     }
 }
 
+/// Connection inputs collected from RTASR state before resolving a transport plan.
+/// 在解析 transport plan 之前，从 RTASR 状态中收集到的连接输入。
+struct RtAsrWebsocketConnectSpec {
+    request: AiRequest,
+    overrides: RtAsrWebsocketConnectOverrides,
+    segmentation: crate::spearlet::execution::hostcall::types::RtAsrSegmentationConfig,
+}
+
+impl RtAsrWebsocketConnectSpec {
+    /// Build one explicit websocket connect spec from the current RTASR state.
+    /// 基于当前 RTASR 状态构建一个显式的 websocket 连接规格。
+    fn from_state(st: &RtAsrState) -> Self {
+        let overrides = RtAsrWebsocketConnectOverrides::parse(&st.params);
+        Self {
+            request: build_ws_s2t_request(st, overrides.model.clone(), overrides.sample_rate),
+            overrides,
+            segmentation: st.segmentation.clone(),
+        }
+    }
+
+    /// Resolve one provider websocket plan into the runtime-owned transport plan.
+    /// 将 provider websocket plan 解析为由 runtime 持有的 transport plan。
+    fn resolve_plan(self, mut plan: StreamingWebsocketPlan) -> RtAsrResolvedTransportPlan {
+        if plan.websocket.features.turn_detection {
+            segmentation::apply_turn_detection_to_client_events(
+                &mut plan.websocket.client_events,
+                &self.segmentation,
+            );
+        }
+        RtAsrResolvedTransportPlan::Websocket(RtAsrResolvedWebsocketPlan {
+            plan,
+            ws_url_override: self.overrides.ws_url,
+            client_secret_override: self.overrides.client_secret,
+        })
+    }
+}
+
+/// Runtime-owned websocket transport plan after backend routing is resolved.
+/// backend 路由解析完成后由 runtime 持有的 websocket transport plan。
+pub(super) struct RtAsrResolvedWebsocketPlan {
+    pub(super) plan: StreamingWebsocketPlan,
+    pub(super) ws_url_override: Option<String>,
+    pub(super) client_secret_override: Option<String>,
+}
+
+/// Explicit RTASR transport plan resolved by the host runtime.
+/// 由宿主运行时解析出的显式 RTASR transport plan。
+pub(super) enum RtAsrResolvedTransportPlan {
+    Websocket(RtAsrResolvedWebsocketPlan),
+}
+
 enum RtAsrConnectAction {
     Noop,
     SpawnStub,
-    ResolveWebsocket {
-        req: CanonicalRequestEnvelope,
-        overrides: RtAsrConnectOverrides,
-        segmentation: crate::spearlet::execution::hostcall::types::RtAsrSegmentationConfig,
-    },
+    ResolveWebsocket(RtAsrWebsocketConnectSpec),
 }
 
 fn build_ws_s2t_request(
     st: &RtAsrState,
     model: Option<String>,
     sample_rate: Option<u32>,
-) -> CanonicalRequestEnvelope {
-    CanonicalRequestEnvelope {
+) -> AiRequest {
+    AiRequest {
         version: 1,
         request_id: "rtasr_connect".to_string(),
         operation: Operation::SpeechToText,
@@ -107,7 +155,11 @@ fn build_ws_s2t_request(
             required_transports: vec!["websocket".to_string()],
         },
         timeout_ms: None,
-        payload: Payload::SpeechToText(SpeechToTextPayload { model, sample_rate }),
+        payload: Payload::SpeechToText(SpeechToTextPayload {
+            model,
+            sample_rate,
+            audio: None,
+        }),
         extra: HashMap::new(),
     }
 }
@@ -175,6 +227,7 @@ impl DefaultHostApi {
                         return Err(-SPEAR_EBADF);
                     };
                     st.params.insert(key.to_string(), value);
+                    st.notify_outbound.notify_one();
 
                     if st.state == RtAsrConnState::Init {
                         st.state = RtAsrConnState::Configured;
@@ -227,20 +280,16 @@ impl DefaultHostApi {
                     }
 
                     if !st.tasks_spawned {
-                        let transport = RtAsrTransport::parse(&st.params);
-                        let overrides = RtAsrConnectOverrides::parse(&st.params);
+                        let transport = RtAsrTransport::parse(&st.params)?;
                         match transport {
                             RtAsrTransport::Websocket => {
+                                // Latch startup before scheduling so repeated CONNECT cannot duplicate it.
+                                // 调度前锁定启动状态，防止重复 CONNECT 创建多条连接。
+                                st.tasks_spawned = true;
                                 st.state = RtAsrConnState::Connecting;
-                                action = RtAsrConnectAction::ResolveWebsocket {
-                                    req: build_ws_s2t_request(
-                                        st,
-                                        overrides.model.clone(),
-                                        overrides.sample_rate,
-                                    ),
-                                    overrides,
-                                    segmentation: st.segmentation.clone(),
-                                };
+                                action = RtAsrConnectAction::ResolveWebsocket(
+                                    RtAsrWebsocketConnectSpec::from_state(st),
+                                );
                             }
                             RtAsrTransport::Stub => {
                                 st.tasks_spawned = true;
@@ -262,72 +311,8 @@ impl DefaultHostApi {
                     RtAsrConnectAction::SpawnStub => {
                         self.spawn_rtasr_stub_tasks(fd);
                     }
-                    RtAsrConnectAction::ResolveWebsocket {
-                        req,
-                        overrides,
-                        segmentation,
-                    } => {
-                        let plan = match self.ai_engine_holder.get().invoke_streaming(&req) {
-                            Ok(inv) => match inv.plan {
-                                StreamingPlan::Websocket(mut p) => {
-                                    if p.websocket.features.turn_detection {
-                                        segmentation::apply_turn_detection_to_client_events(
-                                            &mut p.websocket.client_events,
-                                            &segmentation,
-                                        );
-                                    }
-                                    p
-                                }
-                            },
-                            Err(e) => {
-                                let notify = {
-                                    let mut e2 = entry.lock().map_err(|_| -SPEAR_EIO)?;
-                                    if e2.closed {
-                                        return Err(-SPEAR_EBADF);
-                                    }
-                                    let FdInner::RtAsr(st2) = &mut e2.inner else {
-                                        return Err(-SPEAR_EBADF);
-                                    };
-                                    st2.state = RtAsrConnState::Error;
-                                    st2.last_error = Some(format!(
-                                        "rtasr websocket transport requested, but no speech_to_text websocket backend available: {}",
-                                        e
-                                    ));
-                                    let old = e2.poll_mask;
-                                    self.recompute_rtasr_readiness_locked(&mut e2);
-                                    e2.poll_mask.bits() != old.bits()
-                                };
-                                if notify {
-                                    self.fd_table.notify_watchers(fd);
-                                }
-                                return Err(-SPEAR_EINVAL);
-                            }
-                        };
-
-                        let notify = {
-                            let mut e2 = entry.lock().map_err(|_| -SPEAR_EIO)?;
-                            if e2.closed {
-                                return Err(-SPEAR_EBADF);
-                            }
-                            let FdInner::RtAsr(st2) = &mut e2.inner else {
-                                return Err(-SPEAR_EBADF);
-                            };
-                            st2.tasks_spawned = true;
-                            st2.state = RtAsrConnState::Connected;
-                            let old = e2.poll_mask;
-                            self.recompute_rtasr_readiness_locked(&mut e2);
-                            e2.poll_mask.bits() != old.bits()
-                        };
-                        if notify {
-                            self.fd_table.notify_watchers(fd);
-                        }
-
-                        self.spawn_rtasr_websocket_tasks(
-                            fd,
-                            plan,
-                            overrides.ws_url,
-                            overrides.client_secret,
-                        );
+                    RtAsrConnectAction::ResolveWebsocket(spec) => {
+                        self.start_realtime_session(fd, spec);
                     }
                 }
                 Ok(None)
@@ -394,6 +379,7 @@ impl DefaultHostApi {
                     }
                     st.send_queue.push_back(RtAsrSendItem::WsText(txt));
                     st.send_queue_bytes = st.send_queue_bytes.saturating_add(n);
+                    st.notify_outbound.notify_one();
                 }
                 self.recompute_rtasr_readiness_locked(&mut e);
                 let notify = e.poll_mask.bits() != old.bits();
@@ -431,6 +417,7 @@ impl DefaultHostApi {
                 st.pending_flush = true;
                 st.buffered_audio_bytes_since_flush = 0;
                 st.last_flush_at = std::time::Instant::now();
+                st.notify_outbound.notify_one();
 
                 let old = e.poll_mask;
                 self.recompute_rtasr_readiness_locked(&mut e);
@@ -465,6 +452,7 @@ impl DefaultHostApi {
                 st.pending_flush = false;
                 st.buffered_audio_bytes_since_flush = 0;
                 st.last_flush_at = std::time::Instant::now();
+                st.notify_outbound.notify_one();
 
                 let old = e.poll_mask;
                 self.recompute_rtasr_readiness_locked(&mut e);
@@ -495,6 +483,7 @@ impl DefaultHostApi {
                 st.buffered_audio_bytes_since_flush = 0;
                 st.last_flush_at = now;
                 st.last_audio_at = now;
+                st.notify_outbound.notify_one();
 
                 self.recompute_rtasr_readiness_locked(&mut e);
                 let notify = e.poll_mask.bits() != old.bits();
@@ -570,6 +559,7 @@ impl DefaultHostApi {
                 let now = std::time::Instant::now();
                 st.last_audio_at = now;
                 segmentation::maybe_enqueue_autoflush_locked(st, now);
+                st.notify_outbound.notify_one();
                 bytes.len() as i32
             }
         };

@@ -10,7 +10,7 @@ Split the “hostcall → backend request” path into four layers:
 - Contains no backend protocol or routing logic
 
 2) **Normalize layer (adapter core)**
-- Converts host-side state into `CanonicalRequestEnvelope`
+- Converts host-side state into `AiRequest`
 - Performs validation, defaults, semantic alignment
 - Does not perform network calls
 

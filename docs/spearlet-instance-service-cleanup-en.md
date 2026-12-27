@@ -1,5 +1,7 @@
 # Spearlet Instance Service Cleanup
 
+> Historical cleanup note. The cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets instance-level command flow in:

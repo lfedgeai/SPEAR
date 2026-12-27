@@ -100,6 +100,7 @@ async fn test_existing_task_invocation_allowed() {
         .unwrap();
 
     let sms_task = spear_next::proto::sms::Task {
+        project_id: "00000000-0000-4000-8000-000000000001".to_string(),
         task_id: "task-1".to_string(),
         name: "t".to_string(),
         version: "v1".to_string(),
@@ -134,8 +135,11 @@ async fn test_existing_task_invocation_allowed() {
     let task = mgr.get_task_by_id("task-1").unwrap();
     mgr.create_instance_for_task(&task).await.unwrap();
 
+    let _workers =
+        spear_next::spearlet::execution::manager::ExecutionWorkers::start(mgr.clone()).unwrap();
     let resp = mgr
-        .submit_invocation(spear_next::proto::spearlet::InvokeRequest {
+        .invocation()
+        .submit(spear_next::proto::spearlet::InvokeRequest {
             invocation_id: "inv-1".to_string(),
             execution_id: "exec-1".to_string(),
             task_id: "task-1".to_string(),

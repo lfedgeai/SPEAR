@@ -13,6 +13,19 @@ This document explains how to use the current `spear-next` Web Admin, covering n
 ## Top Settings
 
 - Theme: light/dark
+- Language: Browser Default, 简体中文, or English, available in the top bar and Settings. Changes apply immediately without discarding drafts. See [UI language preferences](ui-internationalization-en.md).
+
+## List Summaries
+
+- Resource lists use a compact, read-only summary below the page heading, without separate statistic cards or additional filter controls. Metrics wrap on narrow screens and share the existing theme and language settings.
+- Credentials show total, enabled, and disabled counts from the existing response's unfiltered categories; disabled is neutral, not an error. Projects count the complete existing catalog, including subprojects. Neither adds a summary request.
+- Nodes, Tasks, Objects, MCP, AI Backends, and AI Models request only one item with the existing API to obtain its unfiltered total. Search, pagination, and status filters do not change that total; matching-result counts remain in the list.
+- Scope remains explicit: project tasks exclude subprojects, Objects include only `user_uploaded` (not ProjectFS), and local/remote model pages retain their hosting scope. Switching the backend view switches between backend and model-view totals.
+- [ListSummary](../web-admin/src/features/shared/ListSummary.tsx) handles presentation only. [useListTotal](../web-admin/src/features/shared/useListTotal.ts) caches counts within each resource's query family for 15 seconds and refreshes every 15 seconds while active. Pages own API calls, scope, and refresh; existing resource invalidation and successful mutations refresh the summary.
+- Loading displays `...`; missing, invalid, or failed counts display `-`, never a fabricated zero. A partial MCP catalog containing only built-in capabilities is not treated as a complete total.
+- Dense grid-based catalogs now keep a minimum content width and fall back to horizontal scrolling on narrower viewports, so metadata columns stay readable instead of collapsing into each other. The object catalog also stacks its updated timestamp above the action group to keep the highest-density row stable.
+- Dashboard retains its overview cards. Execution History has no reliable total, and Task Instances is a progressively loaded detail view; neither gets an inferred global count. State breakdowns are shown only where reliable aggregate data already exists.
+- [Presentation tests](../web-admin/src/features/shared/ListSummary.test.tsx), [cache tests](../web-admin/src/features/shared/useListTotal.test.tsx), and [page integration tests](../web-admin/src/features/shared/ListSummaryPages.test.tsx) cover unknown values, language changes, scope isolation, search independence, refresh, and partial catalogs.
 
 ## Nodes
 
@@ -37,11 +50,21 @@ This document explains how to use the current `spear-next` Web Admin, covering n
 - The page is metadata-first and does not render object content inline in the list
 - Delete is disabled when the object is still referenced or pinned.
 
+## Project Selection
+
+- With projects available but none selected, the content panel shows a folder icon, a “Select a project” heading, directory guidance, and a secondary creation button.
+- An empty catalog instead offers “Create your first project” with a primary creation button. An unknown `project_id` shows “Project not found”, even when the catalog is empty.
+- Both creation entrypoints reuse the existing root-project dialog. Opening guidance never selects a project or fetches task/file resources automatically; selecting a directory entry opens only that project's content.
+- Loading and request failures retain their separate loading/retry states. They are never presented as an empty catalog.
+- The guidance uses the existing light/dark theme and bilingual catalogs. Below the two-column breakpoint it directs users to the directory above rather than to the left.
+- [ProjectEmptyState](../web-admin/src/features/projects/ProjectEmptyState.tsx) is a presentation-only component. [ProjectsPage](../web-admin/src/features/projects/ProjectsPage.tsx) owns querying, URL selection, and mutations; no additional state store or generic empty-state framework is introduced.
+- [Page tests](../web-admin/src/features/projects/ProjectsPage.test.tsx) cover state precedence, creation, selection, loading/retry, language switching, and absence of premature resource requests.
+
 ## Task Creation (Tasks -> Create Task)
 
 - The main `Tasks` list now paginates both full and filtered result sets instead of only showing the first slice.
 - `Tasks` search, sorting, and pagination now execute inside the SMS `TaskService` gRPC API, while Web Admin only enriches the returned page with replica health information for the management view.
-- Creation now starts from the task template picker.
+- Pick a template to open a fresh draft. The MCP catalog is requested only when the creation form is mounted. Back returns to the picker and discards the draft; a failed submission keeps the inputs and explicit MCP selections for retry. While the request is pending, Create, Back and Cancel are disabled.
 - The picker currently offers:
   - `Binary`
   - `Script`
@@ -82,6 +105,14 @@ This document explains how to use the current `spear-next` Web Admin, covering n
    - Enable MCP tools and pick per-task servers from the MCP registry
   - “Enabled by Default” servers map to `Task.config["mcp.default_enabled_server_ids"]`
    - “Allowed” servers map to `Task.config["mcp.allowed_server_ids"]` (upper bound)
+
+## Task & Instance Detail
+
+- `Task Detail` now includes a `Gateway sessions` panel and a `Recent triggers` panel, both backed by the Web Admin API surface under `/admin/api/tasks/{task_id}/gateway-*` while still reusing the same SMS gateway runtime handlers.
+- In multi-listener deployments, those panels now read from the same process-level `SessionTriggerStore` used by the SMS HTTP gateway write path, so Console-created endpoint sessions remain visible in Web Admin.
+- Selecting one session opens an inline inspector that shows the aggregated session snapshot plus its related trigger outcomes, so operators can diagnose gateway admission and upstream failures without stitching multiple APIs together manually.
+- Both task-scoped gateway runtime panels surface retention warnings when the bounded in-memory read model has already evicted older session/trigger records.
+- `Instance Detail` now shows a retention banner for `recent executions` when the per-instance hot index has already evicted older history, and links back to `Execution History` for broader task-scoped history browsing.
 
 ## MCP Servers
 
@@ -156,7 +187,10 @@ This document explains how to use the current `spear-next` Web Admin, covering n
   - the remote editor exposes only `openai`, `qwen`, and `ollama` in the provider selector
   - `DeepSeek API`, `TokenRhythm API`, and `Other OpenAI Compatible` stay in the template picker as preset labels and default bundles, not as additional provider families
 - OpenAI-compatible templates are canonicalized onto the remote `openai` provider family before create/update writes
-- OpenAI-compatible chat templates now inherit the canonical `openai` family defaults, so `supports_tools` stays on unless the operator explicitly disables it for a gateway that does not implement tool calling.
+- `OpenAI-compatible` chat templates now inherit the canonical `openai` family defaults, so `supports_tools` stays on unless the operator explicitly disables it for a gateway that does not implement tool calling.
+- `Qwen API` chat now prefills:
+  - `model = qwen4-max`
+  - `base_url = https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`
 - When editing an existing OpenAI/Qwen chat backend that is missing `supports_tools`, the full editor now shows a one-click repair notice because tool-enabled cchat sessions may otherwise be filtered out before model routing.
 - `qwen` is now available in the remote provider selector:
   - chat / multimodal understanding uses `chat_http`
@@ -250,10 +284,42 @@ This document explains how to use the current `spear-next` Web Admin, covering n
 ## Execution History
 
 - `Execution History` now supports cursor pagination on top of the active filters, so filtered archive views can continue paging forward and backward.
+- Checkboxes select terminal records (`completed`, `failed`, `cancelled`, `timeout`) on the current page only. The header checkbox supports mixed selection; running records cannot be selected. Selection is separate from opening execution details.
+- Selecting records replaces the list title with a compact action bar showing the count, current-page scope, clear selection, and delete. Paging, changing page size, applying/clearing filters, or navigating to another filter URL clears selection. There is no cross-page "select all filtered results".
+- Confirmation lists the exact targets and defaults keyboard focus to Cancel. Deletion permanently removes execution archive records, logs, captures, artifacts, and their indexes; it does not delete Tasks, instances, or ProjectFS files. There is no undo. Submission and scope-changing controls are locked while a request is pending.
+- Results remain visible until dismissed or the list scope changes. Successful rows disappear; failed rows retain their original server error and can be confirmed and retried alone. A transport error is reported as an unknown outcome, not proof that nothing was deleted. Cleanup is not atomic: some associated data may already be removed before a failure, and retry continues the same idempotent cleanup. Pagination remains available after deleting every row on a later page.
+- `POST /admin/api/executions/batch-delete` accepts `{"execution_ids":["id-1","id-2"]}` and returns `{ "success": boolean, "results": [...] }`, with one existing single-delete response per identifier in request order. The batch accepts 1–100 unique, non-empty identifiers, without surrounding whitespace, up to 256 bytes each; the request body limit is 64 KiB. The entire request is validated before deletion begins.
+- The [batch handler](../src/sms/web_admin/execution_delete.rs) runs at most four deletions concurrently through the existing single-delete handler and SMS cleanup chain. Each item retains server-side terminal-state validation; already-absent records are idempotent successes. One failure does not cancel other items, and aggregate success means all items succeeded, not transaction atomicity. The single-delete endpoint remains unchanged; no Group entity, protobuf change, or new dependency is introduced.
+- Page-local state lives in [useExecutionDeletion](../web-admin/src/features/executions/useExecutionDeletion.ts); the table opts into selection, while confirmation and persistent results are separate components. Regression coverage: [UI interactions](../web-admin/src/features/executions/ExecutionHistoryBatch.test.tsx), [API serialization](../web-admin/src/api/control.test.ts), and [HTTP/RPC cleanup](../src/sms/web_admin/execution_delete/tests.rs).
 
 ## Known Issues & Fixes
 
 - Object picker supports filtering by object key and paginated browsing.
+- Uploaded objects now invalidate both the catalog query and the task executable picker cache, and reopening the picker forces a refetch so a newly uploaded WASM object appears immediately instead of waiting for the previous five-second cache window to expire.
+- Added regression coverage in `web-admin/src/features/objects/ObjectsPage.test.tsx` to ensure an already-open executable object picker also refreshes to the new WASM list immediately after upload.
+
+## Shared Appearance
+
+The Admin and Console palettes now come from one
+[shared theme](../packages/web-ui/src/theme.css): muted green actions, neutral
+light surfaces and charcoal dark surfaces. Console no longer overrides these
+semantic colors. Typography and theme selection remain shared; page layouts
+remain independent. Change semantic tokens centrally, not in page-local CSS.
+
+Buttons, inputs, selects and textareas reuse the shared primitives. Standard
+controls are 36px high, compact buttons 32px, and coarse-pointer controls 44px,
+with 6px control corners and 14px text. Icon-only buttons follow the same density.
+The Console button wrapper supplies local class hooks only, not a second size system.
+Native form attributes, focus styling, disabled states and refs remain intact.
+Density tokens are separate from palette selectors so light/dark selector
+specificity cannot override coarse-pointer sizing. Browser checks cover both
+applications in light/dark modes at desktop and narrow touch widths.
+
+Console runtime inspection uses
+[request-scoped state](../web-console/src/hooks/useInspectorRuntime.ts).
+Task, endpoint or connection-status changes hide stale results immediately;
+late responses cannot overwrite the new selection. Loading is derived from request
+identity instead of synchronously resetting state in effects. This is not a task cache.
 
 ## Related Docs
 

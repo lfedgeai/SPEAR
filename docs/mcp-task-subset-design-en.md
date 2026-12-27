@@ -13,11 +13,23 @@ We need a task-level MCP subset selection mechanism that stays aligned with the 
 
 ## Current state (based on existing code)
 
+### Builtin Core Boundary
+
+Builtin `core` and external MCP servers share task authorization and session selection. New SMS tasks persist `mcp.enabled=true`, default IDs `["core"]`, and an allowlist equal to the default IDs. Explicit false, empty lists, and supplied allowlists are preserved. Existing tasks are not migrated or implicitly granted core access.
+
+Wasm discovery merges both kinds into `servers`, with `kind`, `is_selected`, and `is_available`. There is no core-specific availability flag. Builtin availability uses trusted context: mailbox requires a nonblank instance ID; ProjectFS requires nonblank Task and execution IDs. An unavailable builtin includes `unavailable_reason`. External availability means a registry entry exists, not a successful network health check. File operations still enforce Project permissions.
+
+The Admin capability list merges shared builtin metadata with external records; core is read-only and remains visible with a warning if the external registry is unavailable. The creation UI defaults MCP on and inherits catalog selections, but preserves explicit deselection and submits false/empty lists. Empty default selections are valid. SMS registry storage remains external-only; builtin IDs cannot be overwritten or deleted.
+
+Disabling MCP suppresses all MCP tools, including core, without disabling guest tools or file hostcalls. Discovery, injection and dispatch respect task permission and session selection; dispatch also rejects unadvertised builtin calls. Debug logs record the session switch, selected IDs and injected count without arguments.
+
+Rust `ChatRequestContext::send_default()` / `send_with_defaults()` and JS/Boa enable automatic calling when guest tools are registered, or when MCP is enabled and a selected MCP capability is available. Explicit low-level `send(0)` remains single-turn. Update SMS, Spearlet, the Admin bundle, and rebuild SDK consumers for the new discovery schema. Upload rebuilt Wasm as a new object; rebuilding locally does not replace existing task artifacts.
+
 ### MCP tool injection entrypoint (data plane)
 
 Spearlet injects MCP tools before sending Chat Completions:
 
-- Injection: [`src/spearlet/execution/host_api/cchat.rs`](../src/spearlet/execution/host_api/cchat.rs)
+- Injection: [`src/spearlet/execution/host_api/cchat_mcp.rs`](../src/spearlet/execution/host_api/cchat_mcp.rs)
   - `cchat_inject_mcp_tools`: reads `snapshot.mcp` (the in-memory `McpSessionParams`), calls `tools/list` for selected servers, and injects tools
 - Policy helpers: [`src/spearlet/mcp/policy.rs`](../src/spearlet/mcp/policy.rs)
   - `present_openai_mcp_tools`: converts server-returned tools into short provider-facing OpenAI tool defs
@@ -62,7 +74,7 @@ This is the basis for platform governance.
 
 ## Design principles (industry best practices)
 
-1. Default deny, explicit opt-in
+1. Minimal creation defaults: new tasks select only core; external servers require explicit opt-in. Existing unconfigured tasks remain disabled.
 2. Layered narrowing: each layer can only reduce permissions, never expand them
 3. Stable external naming for tools to avoid collisions and improve auditability, while keeping provider-facing names within upstream limits
 4. Observability-first: injection/execution should emit structured logs/metrics
@@ -98,7 +110,7 @@ Outputs:
 
 Rules:
 
-1. `platform_allowed_server_ids = registry_servers.keys()`
+1. `platform_allowed_server_ids = builtin_catalog.keys() ∪ registry_servers.keys()`
 2. `task_allowed_server_ids`:
    - if not explicitly provided, default to `task_default_enabled_server_ids` (least privilege)
 3. `requested_server_ids`:
@@ -137,7 +149,7 @@ Treat these as two different sets with a strict relationship:
 Invariants:
 
 - `default_enabled_server_ids ⊆ allowed_server_ids`
-- Recommended: if `mcp.enabled=true`, `default_enabled_server_ids` should be non-empty (otherwise “enabled but no default”)
+- Empty `default_enabled_server_ids` is valid: no MCP capability is selected until the application explicitly selects an allowed one.
 
 Two common patterns:
 
@@ -146,7 +158,7 @@ Two common patterns:
 
 Recommended semantics:
 
-- MCP is disabled unless `mcp.enabled=true`
+- The runtime parser disables MCP unless `mcp.enabled=true`; task creation persists this switch as true by default.
 - If `allowed_server_ids` is not set, treat it as `default_enabled_server_ids` (least privilege)
 - If session params request servers outside `allowed_server_ids`, reject the request (and optionally record a reason)
 

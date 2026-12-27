@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { statusLabel, useTranslation } from '../../i18n'
 /**
  * Node status panel for unified AI backend detail pages.
  * 统一 AI backend 详情页的节点状态面板。
@@ -7,22 +10,24 @@ import { Link } from 'react-router-dom'
 
 import type { AiBackendNodeStatusSnapshot } from '@/api/ai-backends'
 import { Badge } from '@/components/ui/badge'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
 
 function StatusBadge(props: { status: string; available: boolean }) {
-  if (props.available && props.status === 'ready') return <Badge variant="success">ready</Badge>
-  if (props.status === 'error') return <Badge variant="destructive">error</Badge>
-  if (props.status === 'degraded') return <Badge variant="secondary">degraded</Badge>
-  return <Badge variant="secondary">{props.status}</Badge>
+  const { t: tr } = useTranslation('ai-backends')
+  if (props.available && props.status === 'ready') return <Badge variant="success">{tr('ready')}</Badge>
+  if (props.status === 'error') return <Badge variant="destructive">{tr('error')}</Badge>
+  if (props.status === 'degraded') return <Badge variant="secondary">{tr('degraded')}</Badge>
+  return <Badge variant="secondary">{statusLabel(props.status)}</Badge>
 }
 
 export default function NodeStatusPanel(props: {
   statuses: AiBackendNodeStatusSnapshot[]
 }) {
+  const { t: tr } = useTranslation('ai-backends')
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Node Status</CardTitle>
+        <CardTitle>{tr('node_status')}</CardTitle>
       </CardHeader>
       <CardContent>
         {props.statuses.length > 0 ? (
@@ -30,12 +35,12 @@ export default function NodeStatusPanel(props: {
             <table className="w-full text-sm">
               <thead className="bg-[hsl(var(--muted))] text-left text-xs text-[hsl(var(--muted-foreground))]">
                 <tr>
-                  <th className="px-3 py-2">Node</th>
-                  <th className="px-3 py-2">Status</th>
-                  <th className="px-3 py-2">Runtime Backend</th>
-                  <th className="px-3 py-2">Endpoint</th>
-                  <th className="px-3 py-2">Observed Gen</th>
-                  <th className="px-3 py-2">Reason</th>
+                  <th className="px-3 py-2">{tr('node')}</th>
+                  <th className="px-3 py-2">{tr('status')}</th>
+                  <th className="px-3 py-2">{tr('runtime_backend')}</th>
+                  <th className="px-3 py-2">{tr('endpoint')}</th>
+                  <th className="px-3 py-2">{tr('observed_gen')}</th>
+                  <th className="px-3 py-2">{tr('reason')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -66,7 +71,7 @@ export default function NodeStatusPanel(props: {
             </table>
           </div>
         ) : (
-          <div className="text-sm text-[hsl(var(--muted-foreground))]">No node status reported.</div>
+          <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_node_status_reported')}</div>
         )}
       </CardContent>
     </Card>

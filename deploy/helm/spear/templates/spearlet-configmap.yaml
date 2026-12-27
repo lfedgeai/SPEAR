@@ -30,7 +30,6 @@ data:
     backend = {{ .Values.spearlet.config.storage.backend | quote }}
     data_dir = {{ .Values.spearlet.config.storage.dataDir | quote }}
     max_cache_size_mb = {{ .Values.spearlet.config.storage.maxCacheSizeMb | int64 }}
-    compression_enabled = {{ .Values.spearlet.config.storage.compressionEnabled }}
     max_object_size = {{ .Values.spearlet.config.storage.maxObjectSize | int64 }}
 
     [spearlet.logging]

@@ -97,6 +97,11 @@ pub fn new(config: Arc<SpearletConfig>) -> Self {
 }
 ```
 
+当前代码已经把 listener 装配收口到显式的 `SpearletSharedServices` 组合对象中，因此
+`GrpcServer`、健康检查以及其他进程内 surface 会共享同一份服务图，而不是各自重新
+fresh new 一套独立的运行时状态。共享对象服务现在也会显式根据 `SpearletConfig.storage`
+派生 KV 后端，因此 listener 装配边界和存储后端选择终于落在同一个组合根上。
+
 ### 2. 配置清晰度
 
 考虑添加配置验证以确保指定的后端受支持。
@@ -112,7 +117,9 @@ pub fn new(config: Arc<SpearletConfig>) -> Self {
 
 - **配置默认值**：RocksDB
 - **测试环境**：内存（显式配置）
-- **GrpcServer**：内存（实现问题）
+- **GrpcServer / 共享服务图**：跟随 `SpearletConfig.storage`
 - **主应用程序**：遵循配置（生产环境通常是 RocksDB）
 
-"spearlet 默认使用内存后端"这个说法对某些组件（测试、GrpcServer）是部分正确的，但对主应用程序运行时不正确。
+"spearlet 默认使用内存后端"这个说法，现在只在配置本身继续保留默认 memory 时才成立。
+共享 gRPC 服务图已经会跟随 `SpearletConfig.storage`，因此生产/运行时行为不再悄悄偏离
+配置声明的后端选择。

@@ -11,6 +11,8 @@ FROM ${NODE_IMAGE} AS node_runtime
 FROM ${NODE_IMAGE} AS web_builder
 WORKDIR /work
 COPY web-admin/ web-admin/
+COPY packages/web-ui/ packages/web-ui/
+COPY frontend-test/ frontend-test/
 COPY web-console/ web-console/
 COPY assets/ assets/
 RUN cd /work/web-admin \
@@ -51,6 +53,7 @@ WORKDIR /work
 
 ARG USE_CARGO_MIRROR=1
 ARG CARGO_MIRROR_REGISTRY="sparse+https://rsproxy.cn/index/"
+ARG WASM_BACKEND=wasmedge
 
 RUN mkdir -p /usr/local/cargo \
   && if [ "${USE_CARGO_MIRROR}" = "1" ]; then \
@@ -88,7 +91,20 @@ COPY sdk/rust/crates/spear-ssf/ sdk/rust/crates/spear-ssf/
 COPY --from=web_builder /work/assets/admin assets/admin
 COPY --from=web_builder /work/assets/console assets/console
 
-RUN cargo build --release --locked --bin sms --bin spearlet
+RUN set -e; \
+  cargo_feature_args=""; \
+  case "${WASM_BACKEND}" in \
+    wasmedge) cargo_feature_args="" ;; \
+    wasmi) cargo_feature_args="--no-default-features --features wasmi" ;; \
+    *) echo "unsupported WASM_BACKEND: ${WASM_BACKEND}" >&2; exit 1 ;; \
+  esac; \
+  cargo build --release --locked ${cargo_feature_args} --bin sms --bin spearlet; \
+  mkdir -p /work/docker-runtime/usr/local/bin /work/docker-runtime/usr/local/lib; \
+  cp /work/target/release/sms /work/docker-runtime/usr/local/bin/sms; \
+  cp /work/target/release/spearlet /work/docker-runtime/usr/local/bin/spearlet; \
+  if [ "${WASM_BACKEND}" = "wasmedge" ]; then \
+    cp -R /work/target/release/build/wasmedge-sys-*/out/standalone/WasmEdge-*/lib64/. /work/docker-runtime/usr/local/lib/; \
+  fi
 
 FROM debian:${DEBIAN_SUITE}-slim AS runtime
 
@@ -96,9 +112,7 @@ RUN apt-get update -o Acquire::Retries=3 \
   && apt-get install -y --no-install-recommends ca-certificates libssl3 libstdc++6 libgomp1 \
   && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /work/target/release/sms /usr/local/bin/sms
-COPY --from=builder /work/target/release/spearlet /usr/local/bin/spearlet
-COPY --from=builder /work/target/release/build/wasmedge-sys-*/out/standalone/WasmEdge-*/lib64/ /usr/local/lib/
+COPY --from=builder /work/docker-runtime/usr/local/ /usr/local/
 COPY deploy/docker/entrypoints/spear.sh /entrypoint.sh
 
 ENV LD_LIBRARY_PATH=/usr/local/lib

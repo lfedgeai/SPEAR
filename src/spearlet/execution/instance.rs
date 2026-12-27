@@ -192,9 +192,21 @@ impl Default for NetworkConfig {
     }
 }
 
+/// The first accepted retirement cause is retained across native stop failures.
+/// 首次接纳的摘除原因在原生停止失败后保留，供后续重试。
+#[derive(Clone, Debug)]
+pub(super) enum StopCause {
+    Destroy(Option<String>),
+    Failure(String),
+    Idle(Duration),
+}
+
 /// Task instance implementation / Task Instance 实现
 #[derive(Debug)]
 pub struct TaskInstance {
+    /// Admission and retirement serialize per instance. Once closed, even a stale Ready event cannot admit work.
+    /// 执行接纳与摘除按实例串行。关闭后，即使迟到的 Ready 事件也不能重新接纳执行。
+    pub(super) retirement: tokio::sync::Mutex<Option<StopCause>>,
     /// Unique identifier / 唯一标识符
     pub id: InstanceId,
     /// Parent task ID / 父 Task ID
@@ -219,6 +231,9 @@ pub struct TaskInstance {
     pub updated_at: Arc<parking_lot::RwLock<SystemTime>>,
     /// Current execution id (best-effort) / 当前执行ID（尽力维护）
     pub current_execution_id: Arc<parking_lot::RwLock<Option<String>>>,
+    /// Whether this instance has completed one successful default-entry boot.
+    /// 当前实例是否已经成功完成过一次默认入口 boot。
+    pub bootstrapped: Arc<parking_lot::RwLock<bool>>,
     /// Request counter for generating unique request IDs / 请求计数器用于生成唯一请求ID
     request_counter: AtomicU64,
 }
@@ -231,6 +246,7 @@ impl TaskInstance {
 
         Self {
             id,
+            retirement: tokio::sync::Mutex::new(None),
             task_id,
             config,
             status: Arc::new(parking_lot::RwLock::new(InstanceStatus::Creating)),
@@ -242,6 +258,7 @@ impl TaskInstance {
             created_at: now,
             updated_at: Arc::new(parking_lot::RwLock::new(now)),
             current_execution_id: Arc::new(parking_lot::RwLock::new(None)),
+            bootstrapped: Arc::new(parking_lot::RwLock::new(false)),
             request_counter: AtomicU64::new(0),
         }
     }
@@ -262,6 +279,29 @@ impl TaskInstance {
 
     pub fn set_current_execution_id(&self, execution_id: Option<String>) {
         *self.current_execution_id.write() = execution_id;
+        *self.updated_at.write() = SystemTime::now();
+    }
+
+    /// Late cleanup must not erase a subsequent invocation's marker.
+    /// 迟到的清理不得抹去后续调用的执行标记。
+    pub(super) fn clear_execution_if_current(&self, execution_id: &str) {
+        let mut current = self.current_execution_id.write();
+        if current.as_deref() == Some(execution_id) {
+            *current = None;
+            *self.updated_at.write() = SystemTime::now();
+        }
+    }
+
+    /// Whether this instance is already bootstrapped for remote-function calls.
+    /// 当前实例是否已经满足 remote-function 调用所需的 boot 完成前提。
+    pub fn is_bootstrapped(&self) -> bool {
+        *self.bootstrapped.read()
+    }
+
+    /// Mark the instance as having completed one successful default-entry boot.
+    /// 将实例标记为已经成功完成过一次默认入口 boot。
+    pub fn set_bootstrapped(&self, bootstrapped: bool) {
+        *self.bootstrapped.write() = bootstrapped;
         *self.updated_at.write() = SystemTime::now();
     }
 

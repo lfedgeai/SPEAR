@@ -1,4 +1,4 @@
-use crate::spearlet::execution::ai::ir::{CanonicalError, CanonicalRequestEnvelope};
+use crate::spearlet::execution::ai::ir::{AiRequest, BackendResponseMetadata, CanonicalError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -32,10 +32,12 @@ pub struct BackendHttpResponseDebugCapture {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BackendInvocationDebugCapture {
     pub backend_name: String,
+    /// Preserve the configured identity and profile in both success and error captures.
+    /// 成功和错误 capture 均保留配置中的身份与 profile。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
+    pub provider_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adapter_kind: Option<String>,
+    pub api_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +47,21 @@ pub struct BackendInvocationDebugCapture {
     pub response: Option<BackendHttpResponseDebugCapture>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<CanonicalError>,
+}
+
+impl BackendInvocationDebugCapture {
+    /// Use the response identity contract for every stored capture layer.
+    /// 所有持久化 capture 分层复用响应身份契约。
+    pub fn backend_metadata(&self) -> BackendResponseMetadata {
+        BackendResponseMetadata {
+            backend_name: self.backend_name.clone(),
+            provider_name: self.provider_name.clone(),
+            api_profile: self.api_profile.clone(),
+            model: self.model.clone(),
+            endpoint: self.endpoint.clone(),
+            extra: None,
+        }
+    }
 }
 
 /// Request meta key carrying a runtime-generated debug capture scope id.
@@ -75,7 +92,7 @@ pub fn record_backend_invocation_debug_capture(
 
 /// Resolve the effective registry key for one canonical request.
 /// 解析某个 canonical request 对应的实际注册表 key。
-pub fn backend_invocation_capture_scope(req: &CanonicalRequestEnvelope) -> String {
+pub fn backend_invocation_capture_scope(req: &AiRequest) -> String {
     req.meta
         .get(DEBUG_CAPTURE_SCOPE_META_KEY)
         .map(String::as_str)
@@ -87,7 +104,7 @@ pub fn backend_invocation_capture_scope(req: &CanonicalRequestEnvelope) -> Strin
 /// Drain and return backend debug captures for one canonical request.
 /// 取出并清空某个 canonical request 对应的 backend debug captures。
 pub fn drain_backend_invocation_debug_captures(
-    req: &CanonicalRequestEnvelope,
+    req: &AiRequest,
 ) -> Vec<BackendInvocationDebugCapture> {
     let capture_scope = backend_invocation_capture_scope(req);
     if capture_scope.is_empty() {

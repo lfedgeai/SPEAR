@@ -97,6 +97,12 @@ pub fn new(config: Arc<SpearletConfig>) -> Self {
 }
 ```
 
+The current code now routes listener wiring through an explicit `SpearletSharedServices`
+composition object, so `GrpcServer`, health inspection, and other in-process surfaces share one
+service graph instead of each fresh-creating a separate runtime state bundle. The shared object
+service now also derives its KV backend from `SpearletConfig.storage`, so the listener wiring and
+the storage selection finally follow the same explicit composition boundary.
+
 ### 2. Configuration Clarity
 
 Consider adding configuration validation to ensure the specified backend is supported.
@@ -112,7 +118,10 @@ Update configuration documentation to clearly explain:
 
 - **Configuration default**: RocksDB
 - **Test environment**: Memory (explicitly configured)
-- **GrpcServer**: Memory (implementation issue)
+- **GrpcServer / shared service graph**: Follows `SpearletConfig.storage`
 - **Main application**: Follows configuration (typically RocksDB in production)
 
-The statement "spearlet defaults to memory backend" is partially correct for certain components (tests, GrpcServer) but not for the main application runtime.
+The statement "spearlet defaults to memory backend" is now only true when the configuration
+explicitly keeps the default memory backend. The shared gRPC service graph follows
+`SpearletConfig.storage`, so production/runtime behavior no longer silently drifts away from the
+configured backend choice.

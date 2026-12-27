@@ -9,10 +9,25 @@
 当前相关实现：
 
 - Web Admin preflight 入口：[`../src/sms/web_admin/ai_backend_admin.rs`](../src/sms/web_admin/ai_backend_admin.rs)
-- 当前仅支持 local 的 preflight 路由：`POST /admin/api/ai-backends/preflight`
+- 统一 Admin preflight 路由：`POST /admin/api/ai-backends/preflight`
 - 当前节点侧 local preflight 路由：`POST /internal/ai/local-models/preflight`
+- 节点侧 remote 协议预检：`POST /internal/ai/backends/preflight`
+
+vLLM 已有 endpoint 的 assignment 在 reconciliation 阶段、Ready 之前复用
+HTTP 模型访问探测，不使用 llama.cpp 模型来源预检。
+真实 OpenAI/Qwen PCM 夹具测试现已独立验证最终转写；常规 preflight 仍不发送音频。
+详见[验收证据](ai-backend-provider-model-design-zh.md#回归状态)。
 
 ## 问题定义
+
+### Filetrans 探测边界
+
+`asr_qwen_http` 默认检查 `connectivity` 和 `auth`。
+节点使用选定的模型和凭据获取临时上传 policy，成功报告 `upload_authorization`，
+且 `model_accessible=null`。显式 `model_access` 检查会被拒绝：
+获得上传权限不代表模型可以成功转写。不上传音频、不创建计费任务。
+Web Admin 与 assignment reconciliation 共用此边界；实际转写由
+[文件 ASR 契约](api/spear-hostcall/file-asr-zh.md)独立验证。
 
 目前 remote backend 往往可以先创建成功，即使下面这些问题其实已经存在：
 
@@ -58,9 +73,10 @@ preflight 应该通过最小但可靠的请求证明“可用性”。除非没�
 
 系统应该返回稳定的错误码和 phase，而不只是自由文本描述。
 
-### Provider 感知
+### Profile 感知
 
-OpenAI-compatible 和 remote Ollama 这类标准 provider 可以做更强的语义校验；generic HTTP backend 则应使用更弱或可配置的校验。
+协议检查由所选 API profile 决定。自定义 provider name 与使用同一 profile 的
+预设接受相同检查；未知 profile 明确拒绝，不静默降级为更弱的 HTTP 验证。
 
 ### 大规模 Placement 两阶段验证
 
@@ -184,15 +200,35 @@ OpenAI-compatible 和 remote Ollama 这类标准 provider 可以做更强的语�
 2. 如果支持，直接查询目标 model
 3. 如果元数据探测不足，再退化为一个最小、低成本请求
 
-### Qwen Realtime ASR
+### 文件 ASR Profiles
+
+`asr_openai_http` 复用 bearer 鉴权的模型列表探测，
+检查连通性、凭据和模型访问，不上传音频，也不发起付费转写。
+成功结果只具有模型访问语义，不验证音频解码或最终转写。
+`asr_qwen_http` 仅使用原生 Filetrans 上传授权，不调用 `/models` 或
+`/chat/completions`。默认检查 `connectivity` 和 `auth`，
+不支持 `model_access`，`model_accessible` 保持未设置。
+真实文件验收见[文件 ASR 契约](api/spear-hostcall/file-asr-zh.md)。
+
+### Realtime ASR Profiles
 
 检查项：
 
-- base URL 可达
-- Bearer Token 凭证有效
-- 通过兼容模式下的 `models` 接口验证目标 realtime ASR model 是否可见
+- 使用运行时 adapter 的 URL 和鉴权 headers 完成 WebSocket upgrade
+- 提交 adapter 为目标 model 生成的 session 配置
+- 收到 session-update 确认；只有握手或收到服务端错误都不能通过
 
-当前控制面实现会复用 OpenAI HTTP 探测形态来完成 Qwen 的 credential 与 model 检查，但运行时流量仍然走专用的 `rt_asr_qwen_ws` adapter。
+`rt_asr_qwen_ws` 和 `rt_asr_openai_ws` 都复用各自的运行时 streaming plan，
+以及同一个 [`RealtimeSession::connect`](../src/spearlet/execution/ai/realtime/connection.rs)
+实现，包括可选的 HTTP 准备、凭据提取、WebSocket 配置与确认。
+准备结果中的凭据缺失、为空或不是字符串时，在打开 WebSocket 前失败。
+超时/取消会丢弃进行中的连接资源；成功预检在确认后关闭 socket。
+HTTP `/models` 成功不是 realtime ASR 可用的证据。探测不发送音频，也不验证转写质量。
+总超时为 15 秒，frame/message 上限为 64 KiB。
+
+厂商身份开放且保持不变，包括自定义网关。管理端桥接层使用共享 `result`，
+包含 `provider_name`、`api_profile`、`phase`、checks 及可选状态/错误字段，
+不再使用按厂商划分的响应联合类型。
 
 ### Remote Ollama
 

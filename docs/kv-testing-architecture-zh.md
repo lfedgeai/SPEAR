@@ -1,8 +1,10 @@
 # KV存储测试架构
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 概述
 
-本文档描述了spear-next项目中KV存储系统的全面测试架构。测试套件设计用于验证不同存储后端的功能性、性能和可靠性。
+本文档描述 KV 存储测试架构。当前后端矩阵已经收敛为 RocksDB + Memory；文中旧的 Sled 引用仅作为历史说明保留。
 
 ## 测试架构
 
@@ -28,9 +30,9 @@ KV存储测试
 
 ### 测试后端
 
-所有测试都在以下后端上运行：
+当前测试重点覆盖以下后端：
 - **MemoryKvStore**: 内存存储，用于快速测试和开发
-- **SledKvStore**: 持久化存储，用于生产环境验证
+- **RocksDbKvStore**: 持久化存储，用于生产路径验证
 
 ## 集成测试详解
 
@@ -39,7 +41,7 @@ KV存储测试
 #### 测试用例
 
 1. **跨后端兼容性测试** (`test_cross_backend_compatibility`)
-   - 验证Memory和Sled后端的API一致性
+   - 验证 Memory 和 RocksDB 后端的 API 一致性
    - 测试相同操作在不同后端的行为
    - 确保数据格式兼容性
 
@@ -127,7 +129,7 @@ KV存储测试
 ```rust
 pub fn create_test_configs() -> Vec<(&'static str, KvStoreConfig, Option<TempDir>)>
 ```
-- 生成Memory和Sled后端的测试配置
+- 生成 Memory 和 RocksDB 后端的测试配置
 - 自动创建临时目录
 - 配置清理机制
 
@@ -145,13 +147,13 @@ pub fn generate_problematic_values() -> Vec<String>
 ### 运行所有测试
 ```bash
 # 运行集成测试
-cargo test --test kv_storage_integration_tests --features sled
+cargo test --test kv_storage_integration_tests
 
 # 运行边界条件测试
-cargo test --test kv_storage_edge_cases --features sled
+cargo test --test kv_storage_edge_cases
 
 # 运行所有KV相关测试
-cargo test kv --features sled
+cargo test kv
 ```
 
 ### 测试特性

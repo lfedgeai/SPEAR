@@ -2,7 +2,7 @@ export default {
   content: [
     './index.html',
     './src/**/*.{ts,tsx}',
-    '../web-admin/src/shared/**/*.{ts,tsx,css}',
+    '../packages/web-ui/src/**/*.{ts,tsx}',
   ],
   theme: {
     extend: {},

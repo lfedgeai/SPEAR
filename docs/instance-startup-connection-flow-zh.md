@@ -54,6 +54,8 @@ let connection_manager = ConnectionManager::new_with_validator(
 - **Secret 验证**: 增强的基于令牌的身份验证
 - **连接池**: 高效的连接资源管理
 - **事件监控**: 实时连接事件跟踪
+- **辅助状态清理**: 连接进入断开、心跳超时或认证失败路径后，会同步释放对应的 shutdown sender，避免辅助 shutdown map 随历史连接持续增长
+- **监控状态收敛**: 连接断开后，对应 connection metrics 会从内存监控表移除，监控面只保留活跃连接状态而不是无限积累历史 connection_id
 
 ### 3. 进程启动
 

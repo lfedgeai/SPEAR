@@ -1,18 +1,16 @@
 use std::collections::HashMap;
-use std::future::Future;
 use std::time::Duration;
 
 use serde_json::{Map, Value};
 
 use crate::spearlet::ai::tls_settings;
 use crate::spearlet::execution::ai::ir::{
-    BackendResponseMetadata, CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope,
-    Operation, ResultPayload,
+    AiRequest, AiResponse, BackendResponseMetadata, CanonicalError, Operation, ResultPayload,
 };
 use crate::spearlet::param_keys::{chat as chat_keys, mcp as mcp_keys};
 
-/// Result of one blocking JSON-over-HTTP request execution.
-/// 一次阻塞式 JSON-over-HTTP 请求执行结果。
+/// Result of one JSON-over-HTTP request.
+/// 一次 JSON-over-HTTP 请求的结果。
 pub struct HttpJsonResponse {
     pub status: i32,
     pub body: Vec<u8>,
@@ -29,10 +27,7 @@ pub fn join_url(base_url: &str, path: &str) -> String {
 
 /// Ensure the request is a chat-completions operation for chat adapters.
 /// 确保请求对 chat adapter 来说是 chat-completions 操作。
-pub fn ensure_chat_operation(
-    req: &CanonicalRequestEnvelope,
-    message: &str,
-) -> Result<(), CanonicalError> {
+pub fn ensure_chat_operation(req: &AiRequest, message: &str) -> Result<(), CanonicalError> {
     if req.operation != Operation::ChatCompletions {
         return Err(CanonicalError {
             code: "unsupported_operation".to_string(),
@@ -122,20 +117,20 @@ pub fn upstream_status_error(
     }
 }
 
-/// Build the standard canonical payload envelope for one parsed JSON response.
-/// 为已解析的 JSON 响应构建标准 canonical payload envelope。
+/// Attach configured identity and protocol independently of the HTTP adapter implementation.
+/// 附加配置中的身份与协议，不依赖 HTTP adapter 的内部实现。
 pub fn build_backend_response_metadata(
     backend_name: &str,
-    provider: Option<&str>,
-    adapter_kind: Option<&str>,
+    provider_name: Option<&str>,
+    api_profile: Option<&str>,
     model: Option<&str>,
     endpoint: Option<&str>,
     extra: Option<Value>,
 ) -> BackendResponseMetadata {
     BackendResponseMetadata {
         backend_name: backend_name.trim().to_string(),
-        provider: normalized_optional_str(provider),
-        adapter_kind: normalized_optional_str(adapter_kind),
+        provider_name: normalized_optional_str(provider_name),
+        api_profile: normalized_optional_str(api_profile),
         model: normalized_optional_str(model),
         endpoint: normalized_optional_str(endpoint),
         extra,
@@ -154,13 +149,13 @@ pub fn extract_response_model(payload: &Value) -> Option<String> {
 }
 
 pub fn build_json_payload_response(
-    req: &CanonicalRequestEnvelope,
+    req: &AiRequest,
     backend: &str,
     payload: Value,
     raw: Vec<u8>,
     backend_meta: Option<BackendResponseMetadata>,
-) -> CanonicalResponseEnvelope {
-    CanonicalResponseEnvelope {
+) -> AiResponse {
+    AiResponse {
         version: 1,
         request_id: req.request_id.clone(),
         operation: req.operation.clone(),
@@ -178,52 +173,9 @@ fn normalized_optional_str(value: Option<&str>) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-/// Execute one async future from a sync adapter context.
-/// 在同步 adapter 上下文中执行一个异步 future。
-pub fn run_blocking_async<T>(
-    operation: Operation,
-    fut: impl Future<Output = Result<T, CanonicalError>> + Send + 'static,
-) -> Result<T, CanonicalError>
-where
-    T: Send + 'static,
-{
-    match tokio::runtime::Handle::try_current() {
-        Ok(_) => {
-            let op_for_spawn = operation.clone();
-            std::thread::spawn(move || {
-                let rt = tokio::runtime::Runtime::new().map_err(|e| CanonicalError {
-                    code: "runtime_error".to_string(),
-                    message: e.to_string(),
-                    retryable: false,
-                    operation: Some(op_for_spawn.clone()),
-                })?;
-                rt.block_on(fut)
-            })
-            .join()
-            .unwrap_or_else(|_| {
-                Err(CanonicalError {
-                    code: "runtime_error".to_string(),
-                    message: "thread join failed".to_string(),
-                    retryable: false,
-                    operation: Some(operation),
-                })
-            })
-        }
-        Err(_) => {
-            let rt = tokio::runtime::Runtime::new().map_err(|e| CanonicalError {
-                code: "runtime_error".to_string(),
-                message: e.to_string(),
-                retryable: false,
-                operation: Some(operation),
-            })?;
-            rt.block_on(fut)
-        }
-    }
-}
-
 /// Perform one JSON POST request and collect status/body/headers.
 /// 执行一次 JSON POST 请求并收集状态码/响应体/响应头。
-pub fn post_json_blocking(
+pub async fn post_json(
     operation: Operation,
     url: String,
     body: Vec<u8>,
@@ -234,55 +186,53 @@ pub fn post_json_blocking(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    run_blocking_async(operation.clone(), async move {
-        let client = reqwest::Client::builder()
-            .danger_accept_invalid_certs(tls_settings::insecure_skip_verify())
-            .build()
-            .map_err(|e| CanonicalError {
-                code: "network_error".to_string(),
-                message: e.to_string(),
-                retryable: false,
-                operation: Some(operation.clone()),
-            })?;
-        let mut r = client
-            .post(url)
-            .header("content-type", "application/json")
-            .body(body);
-        if let Some(token) = token {
-            r = r.header("authorization", format!("Bearer {}", token));
-        }
-        if let Some(t) = timeout {
-            r = r.timeout(t);
-        }
-        let resp = r.send().await.map_err(|e| CanonicalError {
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(tls_settings::insecure_skip_verify())
+        .build()
+        .map_err(|e| CanonicalError {
             code: "network_error".to_string(),
             message: e.to_string(),
-            retryable: true,
+            retryable: false,
             operation: Some(operation.clone()),
         })?;
-        let status = resp.status();
-        let headers = resp
-            .headers()
-            .iter()
-            .filter_map(|(k, v)| v.to_str().ok().map(|vs| (k.to_string(), vs.to_string())))
-            .collect::<HashMap<_, _>>();
-        let body = resp.bytes().await.map_err(|e| CanonicalError {
-            code: "network_error".to_string(),
-            message: e.to_string(),
-            retryable: true,
-            operation: Some(operation),
-        })?;
-        Ok(HttpJsonResponse {
-            status: status.as_u16() as i32,
-            body: body.to_vec(),
-            headers,
-        })
+    let mut r = client
+        .post(url)
+        .header("content-type", "application/json")
+        .body(body);
+    if let Some(token) = token {
+        r = r.header("authorization", format!("Bearer {}", token));
+    }
+    if let Some(t) = timeout {
+        r = r.timeout(t);
+    }
+    let resp = r.send().await.map_err(|e| CanonicalError {
+        code: "network_error".to_string(),
+        message: e.to_string(),
+        retryable: true,
+        operation: Some(operation.clone()),
+    })?;
+    let status = resp.status();
+    let headers = resp
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| v.to_str().ok().map(|vs| (k.to_string(), vs.to_string())))
+        .collect::<HashMap<_, _>>();
+    let body = resp.bytes().await.map_err(|e| CanonicalError {
+        code: "network_error".to_string(),
+        message: e.to_string(),
+        retryable: true,
+        operation: Some(operation),
+    })?;
+    Ok(HttpJsonResponse {
+        status: status.as_u16() as i32,
+        body: body.to_vec(),
+        headers,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_json_response_body, post_json_blocking};
+    use super::{parse_json_response_body, post_json};
     use std::io::Write;
 
     use axum::{routing::post, Router};
@@ -304,7 +254,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn post_json_blocking_decodes_gzip_json_response() {
+    async fn post_json_decodes_gzip_json_response() {
         async fn gzip_chat_response() -> impl axum::response::IntoResponse {
             let body = gzip_json_bytes(json!({
                 "choices": [
@@ -336,14 +286,15 @@ mod tests {
                 .expect("serve gzip test app");
         });
 
-        let response = post_json_blocking(
+        let response = post_json(
             Operation::ChatCompletions,
             format!("http://{}/v1/chat/completions", addr),
             br#"{"model":"deepseek-v4-pro","messages":[{"role":"user","content":"hi"}]}"#.to_vec(),
             None,
             None,
         )
-        .expect("post json blocking");
+        .await
+        .expect("post json");
 
         let parsed =
             parse_json_response_body(Operation::ChatCompletions, response.status, &response.body)

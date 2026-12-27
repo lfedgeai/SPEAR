@@ -492,7 +492,7 @@ The information architecture should be split into three layers:
 
 ## KV Storage Design
 
-In phase 1, all control-plane resources can initially live inside the admin KV store.
+In phase 1, all control-plane resources can initially live inside the metadata KV store.
 
 ### Primary Records
 
@@ -806,8 +806,8 @@ The current implementation boundary is:
   - Web Admin frontend list/detail pages, server-side pagination/filtering, and placement/status queries
   - Spearlet-side assignment-driven remote backend materialization and node-status reporting
   - Initial `llamacpp` local-assignment integration on the Spearlet side
-  - Explicit local-provider routing on the Spearlet side, including `vllm` placeholder status semantics
-  - `vllm` now supports an `external_endpoint` integration mode, so an existing node-local vLLM service can participate in the unified control plane
+  - Explicit local-runtime routing on the Spearlet side, independent of provider identity
+  - `vllm` supports existing endpoints; connectivity and model access must pass before Ready. Missing endpoints and unsupported modes are rejected, not left Pending.
   - `llamacpp` intermediate lifecycle status reporting on the Spearlet side (`reconciling -> ready/error`)
   - The legacy `remote_backend_sync` and legacy `LocalModelController` runtime implementations have been removed from the node side
   - Node-side AI backend lifecycle is now owned by the assignment controller
@@ -819,7 +819,7 @@ The current implementation boundary is:
   - legacy SMS gRPC services `AdminAiConfigService` and `ModelDeploymentRegistryService` are now removed
   - a breaking cut-over is now accepted: legacy `admin_backends` / `model_deployments` data is not migrated, and upgrades only recognize unified `ai_backends`
   - legacy `admin_backends.rs`, `model_deployments` helpers, and their proto files are removed from active code
-  - `vllm` now has a dedicated skeleton module at `src/spearlet/local_models/vllm.rs`
+  - `vllm` endpoint preparation lives in `src/spearlet/local_models/vllm.rs`; managed process launch remains unimplemented
   - focused unit tests
 - Not completed yet:
   - full convergence of `vllm` and other local-provider assignments into provider drivers
@@ -827,6 +827,20 @@ The current implementation boundary is:
 This means the codebase is now ready to continue into `Phase 1`, but it does not replace the current production control path yet.
 
 ## Testing Strategy
+
+### Runtime Hosting Projection
+
+`AiBackendRecordModel.hosting` is the single domain source of hosting. The protobuf
+conversion passes it explicitly into the runtime `BackendSpec`: remote maps to
+`BackendHosting::Remote`, local maps to `BackendHosting::NodeLocal`. The control-plane
+and runtime protobuf enums must not be converted by casting between their numeric values.
+No duplicate hosting field is added to the stored domain spec, and no unspecified-value
+fallback is introduced in Spearlet.
+
+Isolated Docker acceptance exposed the previous hardcoded `hosting: 0` projection:
+the backend record was remote but assignment reconciliation rejected its runtime spec
+with `backend hosting must be local or remote`. The roundtrip regression now checks
+both hosting mappings and equality of the complete domain record, including metadata.
 
 ### SMS
 
@@ -890,5 +904,5 @@ If these two decisions are accepted, the implementation path becomes very clear.
 - Current `AI Models` read-model aggregation: `src/sms/ai_backends/read_model.rs`
 - Current AI backend gRPC entrypoint: `src/sms/ai_backend_rpc.rs`
 - Current remote and local backend controller: `src/spearlet/ai/backend_assignment_controller.rs`
-- Current local-provider support: `src/spearlet/local_models/provider.rs`
+- Current local-provider support: `src/spearlet/local_models/runtime.rs`
 - Existing backend reporting: `src/spearlet/backend_reporter.rs`

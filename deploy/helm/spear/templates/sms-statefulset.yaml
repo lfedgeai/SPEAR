@@ -21,6 +21,40 @@ spec:
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/sms-configmap.yaml") . | sha256sum }}
     spec:
+      {{- if and .Values.rustfs.enabled (eq .Values.sms.config.projectFs.backend "s3") (eq .Values.sms.config.projectFs.s3.endpoint "") }}
+      # Provision the managed ProjectFS bucket before SMS / SMS 启动前创建托管 ProjectFS bucket。
+      initContainers:
+        - name: project-fs-bucket
+          image: "{{ .Values.rustfs.image.repository }}:{{ .Values.rustfs.image.tag }}"
+          imagePullPolicy: {{ .Values.rustfs.image.pullPolicy }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              # Standard SigV4; no extra client image / 标准 SigV4，无额外客户端镜像。
+              s3() {
+                curl --fail --silent --show-error --connect-timeout 3 --max-time 10 \
+                  --aws-sigv4 "aws:amz:$RUSTFS_REGION:s3" \
+                  --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" "$@"
+              }
+              attempt=0
+              until s3 --head --output /dev/null "$RUSTFS_ENDPOINT/$PROJECT_FS_BUCKET" \
+                || s3 --request PUT "$RUSTFS_ENDPOINT/$PROJECT_FS_BUCKET"; do
+                attempt=$((attempt + 1))
+                [ "$attempt" -lt 30 ] || exit 1
+                sleep 2
+              done
+          env:
+            - name: RUSTFS_ENDPOINT
+              value: {{ printf "http://%s:%d" (include "spear.rustfs.fullname" .) (int .Values.rustfs.service.apiPort) | quote }}
+            - name: PROJECT_FS_BUCKET
+              value: {{ .Values.sms.config.projectFs.s3.bucket | quote }}
+            - name: RUSTFS_REGION
+              value: {{ .Values.sms.config.projectFs.s3.region | quote }}
+            - name: AWS_ACCESS_KEY_ID
+              value: {{ .Values.rustfs.auth.accessKey | quote }}
+            - name: AWS_SECRET_ACCESS_KEY
+              value: {{ .Values.rustfs.auth.secretKey | quote }}
+      {{- end }}
       containers:
         - name: sms
           image: "{{ .Values.sms.image.repository }}:{{ .Values.sms.image.tag }}"
@@ -36,6 +70,13 @@ spec:
             - name: SMS_OBJECT_STORAGE_RUSTFS_ACCESS_KEY
               value: {{ .Values.rustfs.auth.accessKey | quote }}
             - name: SMS_OBJECT_STORAGE_RUSTFS_SECRET_KEY
+              value: {{ .Values.rustfs.auth.secretKey | quote }}
+            {{- end }}
+            {{- if and .Values.rustfs.enabled (eq .Values.sms.config.projectFs.backend "s3") (eq .Values.sms.config.projectFs.s3.endpoint "") }}
+            # S3 credentials stay out of TOML and metadata / S3 凭证不写入 TOML 与元数据。
+            - name: AWS_ACCESS_KEY_ID
+              value: {{ .Values.rustfs.auth.accessKey | quote }}
+            - name: AWS_SECRET_ACCESS_KEY
               value: {{ .Values.rustfs.auth.secretKey | quote }}
             {{- end }}
           {{- with .Values.sms.extraEnv }}
@@ -58,7 +99,7 @@ spec:
               mountPath: /var/lib/spear
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: http
             initialDelaySeconds: 2
             periodSeconds: 5

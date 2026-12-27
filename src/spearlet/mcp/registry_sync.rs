@@ -1,4 +1,3 @@
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -36,84 +35,35 @@ impl McpRegistryCache {
 #[derive(Debug)]
 pub struct McpRegistrySyncService {
     config: Arc<SpearletConfig>,
-    sms_channel: Option<Channel>,
+    sms_channel: Channel,
     cache: Arc<McpRegistryCache>,
     cancel: CancellationToken,
-    started: AtomicBool,
 }
 
 impl McpRegistrySyncService {
-    pub fn new(config: Arc<SpearletConfig>, sms_channel: Option<Channel>) -> Self {
+    pub fn new(config: Arc<SpearletConfig>, sms_channel: Channel) -> Self {
         Self {
             config,
             sms_channel,
-            cache: Arc::new(McpRegistryCache::default()),
+            cache: global_registry_cache(),
             cancel: CancellationToken::new(),
-            started: AtomicBool::new(false),
         }
-    }
-
-    pub fn cache(&self) -> Arc<McpRegistryCache> {
-        let snap = self.cache.snapshot();
-        let server_ids = snap
-            .servers
-            .iter()
-            .map(|s| s.server_id.clone())
-            .collect::<Vec<_>>();
-        debug!(
-            revision = snap.revision,
-            server_count = server_ids.len(),
-            server_ids = ?server_ids,
-            "MCP registry cache snapshot (cache() called)"
-        );
-        self.cache.clone()
-    }
-
-    pub fn shutdown(&self) {
-        self.cancel.cancel();
-    }
-
-    pub fn start(&self) {
-        debug!("MCP registry sync service started");
-        if self.started.swap(true, Ordering::AcqRel) {
-            return;
-        }
-
-        let config = self.config.clone();
-        let sms_channel = self.sms_channel.clone();
-        let cache = self.cache.clone();
-        let cancel = self.cancel.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                sync_loop(config, sms_channel, cache, cancel).await;
-            });
-            return;
-        }
-
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            if let Ok(rt) = rt {
-                rt.block_on(async move {
-                    sync_loop(config, sms_channel, cache, cancel).await;
-                });
-            }
-        });
     }
 }
 
+#[async_trait::async_trait]
 impl Controller for McpRegistrySyncService {
     fn name(&self) -> &'static str {
         "mcp_registry_sync"
     }
 
-    fn start(&self) {
-        McpRegistrySyncService::start(self)
+    async fn serve(&self) -> std::io::Result<()> {
+        tokio::select! { biased; _ = self.cancel.cancelled() => {}, _ = sync_loop(self.config.clone(), self.sms_channel.clone(), self.cache.clone(), self.cancel.clone()) => {} }
+        Ok(())
     }
 
     fn shutdown(&self) {
-        McpRegistrySyncService::shutdown(self)
+        self.cancel.cancel();
     }
 }
 
@@ -151,44 +101,22 @@ async fn refresh_once(
     Ok(resp.revision)
 }
 
-static GLOBAL_MCP_REGISTRY_SYNC: OnceLock<Arc<McpRegistrySyncService>> = OnceLock::new();
-
-pub fn global_mcp_registry_sync(config: Arc<SpearletConfig>) -> Arc<McpRegistrySyncService> {
-    GLOBAL_MCP_REGISTRY_SYNC
-        .get_or_init(|| {
-            let svc = Arc::new(McpRegistrySyncService::new(config, None));
-            svc.start();
-            svc
-        })
-        .clone()
-}
-
-pub fn global_mcp_registry_sync_with_channel(
-    config: Arc<SpearletConfig>,
-    sms_channel: Option<Channel>,
-) -> Arc<McpRegistrySyncService> {
-    GLOBAL_MCP_REGISTRY_SYNC
-        .get_or_init(|| {
-            let svc = Arc::new(McpRegistrySyncService::new(config, sms_channel));
-            svc.start();
-            svc
-        })
-        .clone()
+/// Readers share snapshots, never the synchronization worker.
+/// 读取者共享快照，不持有同步任务。
+pub fn global_registry_cache() -> Arc<McpRegistryCache> {
+    static CACHE: OnceLock<Arc<McpRegistryCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default).clone()
 }
 
 async fn sync_loop(
     config: Arc<SpearletConfig>,
-    sms_channel: Option<Channel>,
+    channel: Channel,
     cache: Arc<McpRegistryCache>,
     cancel: CancellationToken,
 ) {
     let mut backoff_ms = config.sms_connect_retry_ms.max(200);
     let mut watch_cursor_revision: u64;
     let mut poll = interval(Duration::from_secs(60));
-
-    let Some(channel) = sms_channel else {
-        return;
-    };
 
     loop {
         if cancel.is_cancelled() {

@@ -1,0 +1,66 @@
+syntax = "proto3";
+package sms;
+
+// Project identity, not a resource grant / Project 身份，不代表资源授权
+message Project {
+  string project_id = 1;
+  string name = 2;
+  string description = 3;
+  int64 created_at_ms = 4;
+  int64 updated_at_ms = 5;
+  // Immutable parent; empty means root / 不可变父项目；空值表示根项目
+  string parent_project_id = 6;
+}
+
+// Create with a server-assigned identity / 使用服务端分配的身份创建
+message CreateProjectRequest {
+  string name = 1;
+  string description = 2;
+  string parent_project_id = 3;
+}
+// Locate one project / 定位一个项目
+message GetProjectRequest { string project_id = 1; }
+// Bounded listing / 有界列表
+message ListProjectsRequest {
+  int32 limit = 1;
+  int32 offset = 2;
+}
+message ListProjectsResponse {
+  repeated Project projects = 1;
+  int32 total_count = 2;
+  // Server-owned depth limit, root counts as one / 服务端层级上限，根算第一级
+  uint32 max_depth = 3;
+}
+// Replace editable metadata only / 仅替换可编辑的元数据
+message UpdateProjectRequest {
+  string project_id = 1;
+  string name = 2;
+  string description = 3;
+}
+// Only empty leaves can be deleted / 仅无任务的叶项目可删除
+message DeleteProjectRequest { string project_id = 1; }
+message DeleteProjectResponse { bool success = 1; }
+
+// Trusted control-plane management, not tenant IAM / 可信控制面管理，不是租户 IAM
+service ProjectService {
+  rpc CreateProject(CreateProjectRequest) returns (Project);
+  rpc GetProject(GetProjectRequest) returns (Project);
+  rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse);
+  rpc UpdateProject(UpdateProjectRequest) returns (Project);
+  rpc DeleteProject(DeleteProjectRequest) returns (DeleteProjectResponse);
+  // Legacy grants: inspection and explicit revocation only / 旧授权：仅查询与显式撤销
+  rpc ListProjectFiles(GetProjectRequest) returns (ProjectFiles);
+  rpc RemoveProjectFile(RemoveProjectFileRequest) returns (DeleteProjectResponse);
+}
+
+// Persisted legacy record, not an active runtime grant / 持久化旧记录，不再作为运行时授权
+message ProjectFileBinding {
+  string binding_id = 1;
+  string path = 2;
+  string object_key = 3;
+}
+message ProjectFiles { repeated ProjectFileBinding files = 1; }
+message RemoveProjectFileRequest {
+  string project_id = 1;
+  string binding_id = 2;
+}

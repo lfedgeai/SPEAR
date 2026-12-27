@@ -21,10 +21,11 @@ path = "src/apps/spearlet/main.rs"
 # Async runtime / 异步运行时
 tokio = { version = "1.0", features = ["full"] }
 tokio-stream = "0.1"
-tokio-util = "0.7"
+tokio-util = { version = "0.7", features = ["rt"] }
 
 # gRPC framework / gRPC框架
 tonic = "0.12"
+tonic-health = "0.12"
 prost = "0.13"
 prost-types = "0.13"
 
@@ -33,9 +34,15 @@ axum = { version = "0.8", features = ["ws"] }
 tower = "0.5"
 tower-http = { version = "0.5", features = ["cors", "timeout"] }
 hyper = { version = "1", features = ["client", "http1"] }
-reqwest = { version = "0.11", default-features = false, features = ["json", "stream", "gzip", "rustls-tls"] }
+reqwest = { version = "0.11", default-features = false, features = ["json", "multipart", "stream", "gzip", "rustls-tls"] }
 aws-config = { version = "1", features = ["behavior-version-latest"], optional = true }
 aws-sdk-s3 = { version = "1", optional = true }
+# Shared content access; metadata remains in KV / 共享内容访问；元数据仍保存在 KV
+opendal = { version = "0.55", features = ["services-fs", "services-s3"] }
+# OpenDAL's HTTP version for configured connect timeouts / OpenDAL HTTP 版本，用于配置连接超时
+reqwest_opendal = { package = "reqwest", version = "0.12", default-features = false, features = ["rustls-tls"] }
+http = "1"
+bytes = "1"
 
 # Configuration management / 配置管理
 figment = { version = "0.10", features = ["toml", "env"] }
@@ -74,7 +81,6 @@ base64 = "0.21"
 aes-gcm = "0.10"
 
 # Database / 数据库
-sled = { version = "0.34", optional = true }
 rocksdb = { version = "0.22", optional = true }
 
 # Async trait support / 异步trait支持
@@ -88,7 +94,6 @@ arc-swap = "1"
 dashmap = "5.5"
 
 # High-performance concurrent map / 高性能并发映射
-evmap = { version = "10.0", optional = true }
 
 # System calls / 系统调用
 libc = "0.2"
@@ -102,6 +107,11 @@ rand = "0.8"
 futures = "0.3"
 wasmedge-sdk = { version = "0.14", optional = true, features = ["standalone"] }
 wasmedge-sys = { version = "0.19", optional = true }
+wasmi = { version = "2.0", optional = true }
+wasmi_wasi = { version = "2.0.5", optional = true }
+# Wasmi only needs the sync-side WASI helpers here; keep `wasmtime` out of the graph.
+# Wasmi 在这里仅需要同步侧的 WASI helper；避免把 `wasmtime` 默认拉入依赖图。
+wasi-common = { version = "36.0.24", optional = true, default-features = false, features = ["sync"] }
 
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 url = "2"
@@ -110,6 +120,11 @@ sse-stream = "0.2"
 cpal = { version = "0.15", optional = true }
 
 [dev-dependencies]
+# Parse Rust dependency paths in architecture tests only. / 仅在架构测试中解析 Rust 依赖路径。
+syn = { version = "2", features = ["full", "visit"] }
+# Independent S3 acceptance client, never a production content backend.
+# 独立的 S3 验收客户端，不再作为生产内容后端。
+object_store = { version = "0.12", features = ["aws"] }
 # Testing utilities / 测试工具
 tempfile = "3.0"
 tokio-test = "0.4"
@@ -117,9 +132,11 @@ axum-test = "17.0"
 tower = "0.5"
 tokio-stream = { version = "0.1", features = ["net"] }
 serde_urlencoded = "0.7"
+wasmparser = "0.239"
 # Docker-based integration testing / 基于Docker的集成测试
 testcontainers = "0.15"
 serial_test = "2.0"
+wat = "1"
 
 # Benchmarking / 基准测试
 criterion = { version = "0.5", features = ["html_reports", "async_tokio"] }
@@ -138,10 +155,9 @@ name = "kv_storage_benchmarks"
 harness = false
 
 [features]
-default = ["wasmedge"]
-sled = ["dep:sled"]
+default = ["wasmi", "rocksdb"]
 rocksdb = ["dep:rocksdb"]
-evmap = ["dep:evmap"]
 wasmedge = ["dep:wasmedge-sdk", "dep:wasmedge-sys"]
+wasmi = ["dep:wasmi", "dep:wasmi_wasi", "dep:wasi-common"]
 mic-device = ["dep:cpal"]
 sms-rustfs = ["dep:aws-config", "dep:aws-sdk-s3"]

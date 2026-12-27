@@ -1,5 +1,7 @@
 # SPEAR Release Delivery Phase 2
 
+> Historical phase document. This phase has been completed. The document is retained for rollout context, boundaries, and acceptance evidence only, not as the current implementation or release-operations entry point.
+
 This document describes Phase 2 of the SPEAR release workflow: continue from the existing `v0.2.2` release line and use the upcoming `v0.2.3` release as the current example while building the minimum GitHub Release delivery loop.
 
 ## Goal

@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { i18n, useTranslation } from '../../i18n'
 /**
  * Placement panel for unified AI backend detail pages.
  * 统一 AI backend 详情页的 placement 面板。
@@ -15,14 +18,15 @@ import {
   type WriteAiBackendPlacementInput,
 } from '@/api/ai-backends'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@spear/web-ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
 
 import PlacementEditorDialog from './PlacementEditorDialog'
 
 function PlacementStateBadge(props: { state: string }) {
-  if (props.state === 'enabled') return <Badge variant="success">enabled</Badge>
-  if (props.state === 'disabled') return <Badge variant="secondary">disabled</Badge>
+  const { t: tr } = useTranslation('ai-backends')
+  if (props.state === 'enabled') return <Badge variant="success">{tr('enabled')}</Badge>
+  if (props.state === 'disabled') return <Badge variant="secondary">{tr('disabled')}</Badge>
   return <Badge variant="secondary">{props.state}</Badge>
 }
 
@@ -31,6 +35,7 @@ export default function PlacementPanel(props: {
   placements: AiBackendPlacement[]
   onRefetch: () => Promise<unknown>
 }) {
+  const { t: tr } = useTranslation('ai-backends')
   const queryClient = useQueryClient()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingPlacement, setEditingPlacement] = useState<AiBackendPlacement | null>(null)
@@ -39,12 +44,12 @@ export default function PlacementPanel(props: {
     mutationFn: async (input: WriteAiBackendPlacementInput) => {
       const response = await upsertAiBackendPlacement(input)
       if (!response.success) {
-        throw new Error(response.message || 'Failed to save placement')
+        throw new Error(response.message || i18n.t('ai-backends:message_failed_to_save_placement'))
       }
       return response
     },
     onSuccess: async () => {
-      toast.success('Placement saved')
+      toast.success(i18n.t('ai-backends:message_placement_saved'))
       await props.onRefetch()
       await queryClient.invalidateQueries({ queryKey: ['ai-backends'] })
     },
@@ -54,12 +59,12 @@ export default function PlacementPanel(props: {
     mutationFn: async (placementId: string) => {
       const response = await deleteAiBackendPlacement(placementId)
       if (!response.success) {
-        throw new Error(response.message || 'Failed to delete placement')
+        throw new Error(response.message || i18n.t('ai-backends:message_failed_to_delete_placement'))
       }
       return response
     },
     onSuccess: async () => {
-      toast.success('Placement deleted')
+      toast.success(i18n.t('ai-backends:message_placement_deleted'))
       await props.onRefetch()
       await queryClient.invalidateQueries({ queryKey: ['ai-backends'] })
     },
@@ -68,16 +73,14 @@ export default function PlacementPanel(props: {
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle>Placements</CardTitle>
+        <CardTitle>{tr('placements')}</CardTitle>
         <Button
           size="sm"
           onClick={() => {
             setEditingPlacement(null)
             setDialogOpen(true)
           }}
-        >
-          Add Placement
-        </Button>
+        >{tr('add_placement_128')} </Button>
       </CardHeader>
       <CardContent>
         {props.placements.length > 0 ? (
@@ -85,12 +88,12 @@ export default function PlacementPanel(props: {
             <table className="w-full text-sm">
               <thead className="bg-[hsl(var(--muted))] text-left text-xs text-[hsl(var(--muted-foreground))]">
                 <tr>
-                  <th className="px-3 py-2">Node</th>
-                  <th className="px-3 py-2">State</th>
-                  <th className="px-3 py-2">Weight</th>
-                  <th className="px-3 py-2">Priority</th>
-                  <th className="px-3 py-2">Placement ID</th>
-                  <th className="px-3 py-2">Actions</th>
+                  <th className="px-3 py-2">{tr('node')}</th>
+                  <th className="px-3 py-2">{tr('state')}</th>
+                  <th className="px-3 py-2">{tr('weight')}</th>
+                  <th className="px-3 py-2">{tr('priority')}</th>
+                  <th className="px-3 py-2">{tr('placement_id')}</th>
+                  <th className="px-3 py-2">{tr('actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -122,21 +125,17 @@ export default function PlacementPanel(props: {
                             setEditingPlacement(placement)
                             setDialogOpen(true)
                           }}
-                        >
-                          Edit
-                        </Button>
+                        >{tr('edit')} </Button>
                         <Button
                           variant="destructive"
                           size="sm"
                           onClick={async () => {
-                            if (!window.confirm(`Delete placement ${placement.placement_id}?`)) {
+                            if (!window.confirm(i18n.t('ai-backends:format_delete_placement_v0', { v0: placement.placement_id }))) {
                               return
                             }
                             await deleteMutation.mutateAsync(placement.placement_id)
                           }}
-                        >
-                          Delete
-                        </Button>
+                        >{tr('delete')} </Button>
                       </div>
                     </td>
                   </tr>
@@ -145,7 +144,7 @@ export default function PlacementPanel(props: {
             </table>
           </div>
         ) : (
-          <div className="text-sm text-[hsl(var(--muted-foreground))]">No placements.</div>
+          <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_placements')}</div>
         )}
       </CardContent>
 

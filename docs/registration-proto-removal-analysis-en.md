@@ -1,5 +1,7 @@
 # Registration.proto Removal Feasibility Analysis
 
+> Historical migration/analysis document. This text records an earlier architecture review and may differ from the current implementation. Do not treat it as the current control-plane design entry point.
+
 ## Executive Summary
 
 This document analyzes the feasibility of removing `registration.proto` and migrating Spearlet registration functionality to use the SMS Node API instead of the dedicated SpearletRegistrationService.

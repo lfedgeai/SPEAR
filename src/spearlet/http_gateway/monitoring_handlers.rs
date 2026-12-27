@@ -186,14 +186,14 @@ mod tests {
         BackendInfo {
             spec: Some(BackendSpec {
                 name: name.to_string(),
-                kind: "openai-compatible".to_string(),
+                api_profile: "openai-compatible".to_string(),
                 operations: vec!["chat".to_string()],
                 features: vec![],
                 transports: vec!["http".to_string()],
                 weight: 1,
                 priority: 0,
                 base_url: "https://example.com".to_string(),
-                provider: "openai".to_string(),
+                provider_name: "openai".to_string(),
                 model: "gpt-4.1".to_string(),
                 hosting: crate::proto::sms::BackendHosting::Remote as i32,
                 credential_ref: String::new(),

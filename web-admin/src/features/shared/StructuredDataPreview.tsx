@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 import { lazy, Suspense } from 'react'
 
 const StructuredCodeEditor = lazy(() => import('@/features/shared/StructuredCodeEditor'))
@@ -15,11 +18,12 @@ type StructuredDataPreviewProps = {
 }
 
 export default function StructuredDataPreview(props: StructuredDataPreviewProps) {
+  const { t: tr } = useTranslation('shared')
   const formatted = formatStructuredDataPreview(props.value, props.format)
   if (!formatted) {
     return (
       <div className="text-sm text-[hsl(var(--muted-foreground))]">
-        {props.emptyText || 'No data'}
+        {props.emptyText || tr('no_data')}
       </div>
     )
   }

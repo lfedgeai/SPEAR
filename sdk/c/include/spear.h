@@ -68,6 +68,39 @@ enum {
 SPEAR_IMPORT("time_now_ms")
 int64_t sp_time_now_ms(void);
 
+/* Independent ProjectFS rooted at /. Modes are not POSIX bit flags; transfers <= 65536 bytes.
+ * 独立 ProjectFS 的根为 /。模式不是 POSIX 位标志；单次传输不超过 65536 字节。
+ * Only explicit close saves writes. Retry failed close on the same FD; abort/teardown never saves.
+ * 仅显式 close 保存写入。close 失败须重试同一 FD；abort/执行清理绝不保存。
+ * list/stat return JSON using a uint32_t capacity/required-length pointer; no NUL terminator.
+ * list/stat 通过 uint32_t 容量/所需长度指针返回 JSON，不含 NUL 终止符。 */
+enum { SPEAR_FS_READ = 0, SPEAR_FS_CREATE = 1, SPEAR_FS_REPLACE = 2, SPEAR_FS_APPEND = 3 };
+SPEAR_IMPORT("fs_list")
+int32_t sp_fs_list(int32_t path_ptr, int32_t path_len, int32_t after_ptr, int32_t after_len, int32_t limit, int32_t out_ptr, int32_t out_len_ptr);
+SPEAR_IMPORT("fs_stat")
+int32_t sp_fs_stat(int32_t path_ptr, int32_t path_len, int32_t out_ptr, int32_t out_len_ptr);
+SPEAR_IMPORT("fs_open")
+int32_t sp_fs_open(int32_t path_ptr, int32_t path_len, int32_t flags);
+SPEAR_IMPORT("fs_read")
+int32_t sp_fs_read(int32_t fd, int32_t out_ptr, int32_t length);
+SPEAR_IMPORT("fs_pread")
+int32_t sp_fs_pread(int32_t fd, int32_t out_ptr, int32_t length, int64_t offset);
+/* whence: 0=start, 1=current, 2=end / whence：0=起始，1=当前位置，2=末尾 */
+SPEAR_IMPORT("fs_seek")
+int64_t sp_fs_seek(int32_t fd, int64_t offset, int32_t whence);
+SPEAR_IMPORT("fs_close")
+int32_t sp_fs_close(int32_t fd);
+SPEAR_IMPORT("fs_abort")
+int32_t sp_fs_abort(int32_t fd);
+SPEAR_IMPORT("fs_write")
+int32_t sp_fs_write(int32_t fd, int32_t ptr, int32_t length);
+SPEAR_IMPORT("fs_mkdir")
+int32_t sp_fs_mkdir(int32_t path_ptr, int32_t path_len);
+SPEAR_IMPORT("fs_remove")
+int32_t sp_fs_remove(int32_t path_ptr, int32_t path_len);
+SPEAR_IMPORT("fs_move")
+int32_t sp_fs_move(int32_t path_ptr, int32_t path_len, int32_t dest_ptr, int32_t dest_len);
+
 SPEAR_IMPORT("cchat_create")
 int32_t sp_cchat_create(void);
 
@@ -81,6 +114,10 @@ int32_t sp_cchat_write_fn(int32_t fd, int32_t fn_offset, int32_t fn_ptr, int32_t
 SPEAR_IMPORT("cchat_ctl")
 int32_t sp_cchat_ctl(int32_t fd, int32_t cmd, int32_t arg_ptr, int32_t arg_len_ptr);
 
+/* Ordinary send returns a pending response FD; AUTO_TOOL_CALL still waits for guest callbacks.
+ * 普通 send 返回 pending 响应 FD；AUTO_TOOL_CALL 仍等待 guest 回调。
+ * Wait via epoll or blocking recv; closing the response cancels its work.
+ * 通过 epoll 或阻塞 recv 等待；关闭响应会取消对应工作。 */
 SPEAR_IMPORT("cchat_send")
 int32_t sp_cchat_send(int32_t fd, int32_t flags);
 
@@ -89,6 +126,22 @@ int32_t sp_cchat_recv(int32_t response_fd, int32_t out_ptr, int32_t out_len_ptr)
 
 SPEAR_IMPORT("cchat_close")
 int32_t sp_cchat_close(int32_t fd);
+
+/* Buffered file ASR: send returns a pollable response FD; recv never resubmits.
+ * 缓冲式文件 ASR：send 返回可 poll 的响应 FD，recv 不重复提交。 */
+enum { SPEAR_ASR_CTL_SET_OPTIONS = 1 };
+SPEAR_IMPORT("asr_create")
+int32_t sp_asr_create(void);
+SPEAR_IMPORT("asr_write")
+int32_t sp_asr_write(int32_t fd, int32_t audio_ptr, int32_t audio_len);
+SPEAR_IMPORT("asr_ctl")
+int32_t sp_asr_ctl(int32_t fd, int32_t cmd, int32_t options_ptr, int32_t options_len_ptr);
+SPEAR_IMPORT("asr_send")
+int32_t sp_asr_send(int32_t fd, int32_t flags);
+SPEAR_IMPORT("asr_recv")
+int32_t sp_asr_recv(int32_t fd, int32_t out_ptr, int32_t out_len_ptr);
+SPEAR_IMPORT("asr_close")
+int32_t sp_asr_close(int32_t fd);
 
 SPEAR_IMPORT("rtasr_create")
 int32_t sp_rtasr_create(void);

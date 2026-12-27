@@ -2,7 +2,14 @@
 
 ## Overview
 
-The SPEAR Node Service supports flexible configuration through command-line arguments, configuration files, and environment variables. This guide covers all available configuration options and their usage.
+SMS loads configuration from command-line arguments, a TOML config file, and selected environment variables. The current database model is centered on `database.db_type` and `database.path`, with matching CLI flags `--db-type` and `--db-path`.
+
+The supported database backends are:
+
+- `rocksdb`: persistent metadata storage
+- `memory`: volatile storage for tests or ephemeral development
+
+Legacy `--storage-backend`, `--storage-path`, `KV_STORE_*`, and `sled` examples are historical and should not be used for current SMS deployments.
 
 ## Command Line Arguments
 
@@ -12,217 +19,182 @@ The SPEAR Node Service supports flexible configuration through command-line argu
 cargo run --bin sms -- [OPTIONS]
 ```
 
-### Available Options
+### Common Options
 
 | Option | Type | Description | Default |
 |--------|------|-------------|---------|
-| `--config <FILE>` | String | Path to configuration file | None |
-| `--grpc-addr <ADDR>` | String | gRPC server address | 0.0.0.0:50051 |
-| `--http-addr <ADDR>` | String | HTTP gateway address | 0.0.0.0:8080 |
-| `--heartbeat-timeout <SECONDS>` | u64 | Node heartbeat timeout | 120 |
-| `--cleanup-interval <SECONDS>` | u64 | Node cleanup interval | 300 |
-| `--enable-swagger` | Flag | Enable Swagger UI | false |
-| `--disable-swagger` | Flag | Disable Swagger UI | false |
-| `--enable-console` | Flag | Enable SPEAR Console (/console) | false |
-| `--disable-console` | Flag | Disable SPEAR Console (/console) | false |
-| `--enable-web-admin` | Flag | Enable Web Admin | false |
-| `--disable-web-admin` | Flag | Disable Web Admin | false |
-| `--log-level <LEVEL>` | String | Log level (trace, debug, info, warn, error) | info |
-| `--storage-backend <BACKEND>` | String | KV storage backend (memory, sled, rocksdb) | memory |
-| `--storage-path <PATH>` | String | Storage path for file-based backends | None |
+| `--config <FILE>` | String | Config file path | None |
+| `--grpc-addr <ADDR>` | String | gRPC bind address | `0.0.0.0:50051` |
+| `--http-addr <ADDR>` | String | HTTP gateway bind address | `0.0.0.0:8080` |
+| `--web-admin-addr <ADDR>` | String | Web Admin bind address | `127.0.0.1:8081` |
+| `--db-type <TYPE>` | String | Database type: `rocksdb` or `memory` | `rocksdb` |
+| `--db-path <PATH>` | String | Database path for persistent backends | `./data/sms` |
+| `--log-level <LEVEL>` | String | Log level | `info` |
+| `--heartbeat-timeout <SECONDS>` | u64 | Heartbeat timeout | `90` |
+| `--cleanup-interval <SECONDS>` | u64 | Cleanup interval | `30` |
+| `--assignment-reconcile-interval <SECONDS>` | u64 | Task assignment reconcile interval | `60` |
+| `--max-upload-bytes <BYTES>` | u64 | Embedded object-store upload cap | `67108864` |
+| `--mcp-dir <PATH>` | String | MCP config directory | `./config/sms/mcp.d` |
+| `--execution-logs-dir <PATH>` | String | Execution-log directory override | empty / disabled by default |
+| `--enable-swagger` / `--disable-swagger` | Flag | Toggle Swagger UI | disabled by default |
+| `--enable-console` / `--disable-console` | Flag | Toggle SPEAR Console | enabled by default |
+| `--enable-web-admin` / `--disable-web-admin` | Flag | Toggle Web Admin | disabled by default |
 
-### Storage Backend Configuration
+### Database Examples
 
-#### Memory Backend (Default)
+#### Default persistent startup
+
 ```bash
-cargo run --bin sms -- --storage-backend memory
+cargo run --bin sms
 ```
 
-#### Sled Backend
+#### Explicit RocksDB path
+
 ```bash
-# Enable sled feature and specify backend
-cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./data/sled.db
+cargo run --bin sms -- --db-type rocksdb --db-path ./data/sms.db
 ```
 
-#### RocksDB Backend
+#### Ephemeral memory mode
+
 ```bash
-# Enable rocksdb feature and specify backend
-cargo run --features rocksdb --bin sms -- --storage-backend rocksdb --storage-path ./data/rocksdb
+cargo run --bin sms -- --db-type memory
 ```
 
 ## Configuration Files
 
 ### File Format
 
-Configuration files use TOML format. You can specify a configuration file using the `--config` option.
+SMS configuration files use TOML. Pass a file with `--config`.
 
-### Example Configuration Files
+### Current TOML Shape
 
-#### Basic Configuration (config.toml)
 ```toml
-[sms]
-grpc_addr = "0.0.0.0:50051"
-http_addr = "0.0.0.0:8080"
-cleanup_interval = 300
-heartbeat_timeout = 120
-enable_swagger = true
-enable_console = true
-enable_web_admin = false
+[grpc]
+addr = "0.0.0.0:50051"
 
-[sms.kv_store]
-backend = "memory"
+[http]
+addr = "0.0.0.0:8080"
+
+[web_admin]
+addr = "127.0.0.1:8081"
+enable_tls = false
+
+[database]
+db_type = "rocksdb"
+path = "./data/sms.db"
+max_cache_size_mb = 64
 ```
 
-#### Sled Backend Configuration (config-sled.toml)
-```toml
-[sms]
-grpc_addr = "0.0.0.0:50051"
-http_addr = "0.0.0.0:8080"
-cleanup_interval = 300
-heartbeat_timeout = 120
-enable_swagger = true
+### Notes
 
-[sms.kv_store]
-backend = "sled"
-
-[sms.kv_store.params]
-path = "./data/node-service.db"
-cache_capacity = "10000"
-compression = "true"
-flush_every_ms = "5000"
-```
-
-#### RocksDB Backend Configuration (config-rocksdb.toml)
-```toml
-[sms]
-grpc_addr = "0.0.0.0:50051"
-http_addr = "0.0.0.0:8080"
-cleanup_interval = 300
-heartbeat_timeout = 120
-enable_swagger = true
-
-[sms.kv_store]
-backend = "rocksdb"
-
-[sms.kv_store.params]
-path = "./data/rocksdb-node-service"
-cache_size = "67108864"  # 64MB
-write_buffer_size = "16777216"  # 16MB
-max_write_buffer_number = "3"
-compression = "snappy"
-```
-
-### Loading Configuration Files
-```bash
-cargo run --bin sms -- --config config.toml
-cargo run --features sled --bin sms -- --config config-sled.toml
-cargo run --features rocksdb --bin sms -- --config config-rocksdb.toml
-```
+- `database.db_type` accepts `rocksdb` and `memory`
+- `database.path` is used by persistent backends
+- `max_cache_size_mb` is the combined metadata/index read-cache budget in MiB, not an RSS cap
+- `index_kv` may optionally override the authoritative instance/execution index store
 
 ## Environment Variables
 
-### KV Store Configuration via Environment
+### Current Database Variables
 
 ```bash
-# Set backend type
-export KV_STORE_BACKEND=sled
-
-# Set storage path
-export KV_STORE_PATH=./data/env-sled.db
-
-# Set additional parameters
-export KV_STORE_CACHE_SIZE=5000
-export KV_STORE_COMPRESSION=true
-
-# Run the application
-cargo run --features sled --bin sms
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
+cargo run --bin sms
 ```
 
-### Supported Environment Variables
+### Supported Variables
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `KV_STORE_BACKEND` | Storage backend type | `memory`, `sled`, `rocksdb` |
-| `KV_STORE_PATH` | Storage path | `./data/storage.db` |
-| `KV_STORE_*` | Additional parameters | `KV_STORE_CACHE_SIZE=1000` |
+| `SMS_DB_TYPE` | Database type | `rocksdb`, `memory` |
+| `SMS_DB_PATH` | Database path | `./data/sms.db` |
+| `SMS_MCP_DIR` | MCP config directory | `./config/sms/mcp.d` |
+| `SMS_INDEX_KV_BACKEND` | Optional index KV backend override | `rocksdb` |
+| `SMS_INDEX_KV_PATH` | Optional index KV path override | `./data/sms-index` |
+| `SMS_ENABLE_SWAGGER` | Enable Swagger UI | `true` |
+| `SMS_ENABLE_CONSOLE` | Enable SPEAR Console | `true` |
 
 ## Configuration Priority
 
-Configuration values are applied in the following order (highest to lowest priority):
+Configuration is applied in this order, highest to lowest:
 
-1. **Command line arguments** - Override all other sources
-2. **Configuration file** - Specified via `--config` option
-3. **Environment variables** - System environment settings
-4. **Default values** - Built-in defaults
+1. Command-line arguments
+2. Config file passed with `--config`
+3. Supported environment variables
+4. Built-in defaults
 
 ## Examples
 
-### Development Setup
+### Development
+
 ```bash
-# Quick start with memory backend
+# Default persistent development setup
 cargo run --bin sms
 
-# Development with file persistence
-cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./dev-data.db
+# Disposable in-memory startup
+cargo run --bin sms -- --db-type memory
 ```
 
-### Production Setup
-```bash
-# Using configuration file
-cargo run --features sled --bin sms -- --config production-config.toml
+### Production-style startup
 
-# With custom addresses
-cargo run --features sled --bin sms -- \
+```bash
+# Use a production config file
+cargo run --bin sms -- --config production-config.toml
+
+# Override bind addresses on top of the file
+cargo run --bin sms -- \
   --config production-config.toml \
   --grpc-addr 0.0.0.0:9090 \
-  --http-addr 0.0.0.0:8090
+  --http-addr 0.0.0.0:8090 \
+  --web-admin-addr 0.0.0.0:8081
 ```
 
-### Testing Different Backends
+### Testing Current Backends
+
 ```bash
 # Test memory backend
-cargo run --bin sms -- --storage-backend memory
+cargo run --bin sms -- --db-type memory
 
-# Test sled backend
-cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./test-sled.db
-
-# Test rocksdb backend (if dependencies are available)
-cargo run --features rocksdb --bin sms -- --storage-backend rocksdb --storage-path ./test-rocksdb
+# Test RocksDB backend with an isolated path
+cargo run --bin sms -- --db-type rocksdb --db-path ./test-data/sms.db
 ```
 
 ## Troubleshooting
 
 ### Common Issues
 
-1. **Feature not enabled**: Ensure you enable the required feature for your storage backend
+1. **Wrong variable family**: use `SMS_DB_TYPE` / `SMS_DB_PATH`, not `KV_STORE_*`
    ```bash
-   # Wrong: cargo run --bin sms -- --storage-backend sled
-   # Correct: cargo run --features sled --bin sms -- --storage-backend sled
+   # Wrong
+   export KV_STORE_BACKEND=rocksdb
+
+   # Correct
+   export SMS_DB_TYPE=rocksdb
    ```
 
-2. **Missing storage path**: File-based backends require a storage path
+2. **Missing database path for persistent data**: set `--db-path` or `database.path`
    ```bash
-   cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./data.db
+   cargo run --bin sms -- --db-type rocksdb --db-path ./data/sms.db
    ```
 
-3. **Configuration file not found**: Ensure the configuration file exists
+3. **Configuration file not found**: ensure the config file exists
    ```bash
-   # Check if file exists
    ls -la config.toml
    ```
 
 ### Validation
 
-The application validates configuration at startup and will report errors for:
-- Unsupported storage backends
-- Invalid file paths
-- Malformed configuration files
-- Missing required parameters
+SMS validates configuration at startup and reports errors for:
+
+- unsupported database backends
+- malformed config files
+- invalid persistent database paths
+- invalid index KV override combinations
 
 ## Best Practices
 
-1. **Use configuration files for production** - More maintainable than command line arguments
-2. **Enable appropriate features** - Only compile with needed storage backends
-3. **Set appropriate timeouts** - Adjust heartbeat and cleanup intervals based on your environment
-4. **Use environment variables for secrets** - Don't put sensitive data in configuration files
-5. **Test configuration changes** - Validate configuration before deploying to production
+1. Use config files for production rollouts
+2. Keep `rocksdb` as the default persistent metadata backend unless you explicitly need ephemeral memory mode
+3. Treat `max_cache_size_mb` as a read-cache budget, not a full process memory limit
+4. Use isolated `--db-path` values for local experiments and tests
+5. Validate config changes before deployment

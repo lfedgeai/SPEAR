@@ -2,6 +2,8 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub(crate) struct ListQuery {
+    /// Exact task project filter / task 项目精确过滤
+    pub(crate) project_id: Option<String>,
     pub(crate) status: Option<String>,
     pub(crate) limit: Option<usize>,
     pub(crate) offset: Option<usize>,
@@ -43,7 +45,7 @@ pub(crate) struct AiBackendsQuery {
     pub(crate) q: Option<String>,
     pub(crate) hosting: Option<String>,
     pub(crate) desired_state: Option<String>,
-    pub(crate) provider: Option<String>,
+    pub(crate) provider_name: Option<String>,
     pub(crate) model: Option<String>,
 }
 
@@ -54,7 +56,7 @@ pub(crate) struct AiModelViewsQuery {
     pub(crate) q: Option<String>,
     pub(crate) hosting: Option<String>,
     pub(crate) status: Option<String>,
-    pub(crate) provider: Option<String>,
+    pub(crate) provider_name: Option<String>,
     pub(crate) model: Option<String>,
 }
 

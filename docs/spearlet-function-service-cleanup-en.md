@@ -1,5 +1,7 @@
 # Spearlet Function Service Cleanup
 
+> Historical cleanup note. The cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets execution and invocation flow readability in:

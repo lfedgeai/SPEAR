@@ -1,8 +1,12 @@
 # KV Store Factory Pattern Documentation
 
+Current error contract: [KV error boundary](kv-error-boundary-en.md).
+
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
 ## Overview
 
-The KV Store Factory Pattern provides a flexible and configurable way to create different types of key-value stores at runtime. This pattern allows you to switch between different storage backends (memory, sled, etc.) based on configuration, environment variables, or runtime conditions.
+This document is primarily historical. The current runtime backend set is `memory` plus `rocksdb`. Older references to `sled`, legacy environment factories, or dynamically switching among removed backends are migration context only.
 
 ## Key Components
 
@@ -16,9 +20,8 @@ use spear_next::storage::KvStoreConfig;
 // Create memory store configuration
 let memory_config = KvStoreConfig::memory();
 
-// Create sled store configuration (requires "sled" feature)
-#[cfg(feature = "sled")]
-let sled_config = KvStoreConfig::sled("/path/to/database");
+// Create RocksDB store configuration
+let rocksdb_config = KvStoreConfig::rocksdb("/path/to/database");
 
 // Add custom parameters
 let config_with_params = KvStoreConfig::memory()
@@ -53,17 +56,13 @@ Convenient functions for common use cases:
 
 ```rust
 use spear_next::storage::{
-    create_kv_store_from_config, 
-    create_kv_store_from_env,
+    create_kv_store_from_config,
     get_kv_store_factory
 };
 
 // Create from configuration
 let config = KvStoreConfig::memory();
 let store = create_kv_store_from_config(&config).await?;
-
-// Create from environment variables
-let store = create_kv_store_from_env().await?;
 
 // Get global factory instance
 let factory = get_kv_store_factory();
@@ -81,37 +80,19 @@ let memory_config = KvStoreConfig::memory()
     .with_param("cache_size", "5000")
     .with_param("debug", "true");
 
-// Sled store (requires "sled" feature)
-#[cfg(feature = "sled")]
-let sled_config = KvStoreConfig::sled("/var/lib/app/data")
-    .with_param("cache_capacity", "100000")
-    .with_param("flush_every_ms", "5000");
+// RocksDB store
+let rocksdb_config = KvStoreConfig::rocksdb("/var/lib/app/data")
+    .with_param("max_open_files", "1000")
+    .with_param("write_buffer_size", "67108864");
 ```
 
 ### 2. Environment Variable Configuration
 
-Set environment variables to configure the KV store:
+The old generic `KV_STORE_*` environment-based factory flow is historical. For current SMS runtime configuration, prefer the service-level database variables:
 
 ```bash
-# Backend selection
-export KV_STORE_BACKEND=memory
-
-# Generic parameters (converted to lowercase)
-export KV_STORE_CACHE_SIZE=5000
-export KV_STORE_TIMEOUT=60
-export KV_STORE_DEBUG=true
-
-# For sled backend
-export KV_STORE_BACKEND=sled
-export KV_STORE_PATH=/path/to/database
-```
-
-Then create the store:
-
-```rust
-use spear_next::storage::create_kv_store_from_env;
-
-let store = create_kv_store_from_env().await?;
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
 ```
 
 ### 3. Configuration File (JSON/TOML)
@@ -142,9 +123,8 @@ async fn create_store_for_mode(mode: &str) -> Result<Box<dyn KvStore>, Box<dyn s
     let config = match mode {
         "test" => KvStoreConfig::memory(),
         "dev" => KvStoreConfig::memory().with_param("debug", "true"),
-        #[cfg(feature = "sled")]
-        "prod" => KvStoreConfig::sled("/var/lib/app/data")
-            .with_param("cache_capacity", "100000"),
+        "prod" => KvStoreConfig::rocksdb("/var/lib/app/data")
+            .with_param("max_open_files", "1000"),
         _ => return Err("Unsupported mode".into()),
     };
     
@@ -161,10 +141,7 @@ async fn create_store_based_on_conditions() -> Result<Box<dyn KvStore>, Box<dyn 
     let config = if std::env::var("TESTING").is_ok() {
         KvStoreConfig::memory()
     } else if let Ok(db_path) = std::env::var("DATABASE_PATH") {
-        #[cfg(feature = "sled")]
-        { KvStoreConfig::sled(db_path) }
-        #[cfg(not(feature = "sled"))]
-        { KvStoreConfig::memory() }
+        KvStoreConfig::rocksdb(db_path)
     } else {
         KvStoreConfig::memory()
     };
@@ -176,17 +153,15 @@ async fn create_store_based_on_conditions() -> Result<Box<dyn KvStore>, Box<dyn 
 ### 3. Custom Factory Implementation
 
 ```rust
-use spear_next::storage::{KvStoreFactory, KvStoreConfig, KvStore};
-use async_trait::async_trait;
+use spear_next::storage::{DefaultKvStoreFactory, KvError, KvStoreConfig, KvStore};
 
 #[derive(Debug)]
 struct LoggingKvStoreFactory {
     inner: DefaultKvStoreFactory,
 }
 
-#[async_trait]
-impl KvStoreFactory for LoggingKvStoreFactory {
-    async fn create(&self, config: &KvStoreConfig) -> Result<Box<dyn KvStore>, SmsError> {
+impl LoggingKvStoreFactory {
+    async fn create(&self, config: &KvStoreConfig) -> Result<Box<dyn KvStore>, KvError> {
         println!("Creating KV store with backend: {}", config.backend);
         self.inner.create(config).await
     }
@@ -195,7 +170,7 @@ impl KvStoreFactory for LoggingKvStoreFactory {
         self.inner.supported_backends()
     }
     
-    fn validate_config(&self, config: &KvStoreConfig) -> Result<(), SmsError> {
+    fn validate_config(&self, config: &KvStoreConfig) -> Result<(), KvError> {
         println!("Validating config for backend: {}", config.backend);
         self.inner.validate_config(config)
     }
@@ -237,13 +212,10 @@ async fn safe_create_store(config: &KvStoreConfig) -> Result<Box<dyn KvStore>, B
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `KV_STORE_BACKEND` | Backend type (memory, sled) | `memory` |
-| `KV_STORE_CACHE_SIZE` | Cache size parameter | `5000` |
-| `KV_STORE_TIMEOUT` | Timeout parameter | `60` |
-| `KV_STORE_PATH` | Database path (for sled) | `/var/lib/app/data` |
-| `KV_STORE_DEBUG` | Debug mode | `true` |
-| `SPEAR_KV_BACKEND` | Legacy backend variable | `memory` |
-| `SPEAR_KV_SLED_PATH` | Legacy sled path variable | `/path/to/db` |
+| `SMS_DB_TYPE` | Current SMS database backend | `rocksdb` |
+| `SMS_DB_PATH` | Current SMS database path | `./data/sms.db` |
+| `SMS_INDEX_KV_BACKEND` | Optional index KV backend override | `rocksdb` |
+| `SMS_INDEX_KV_PATH` | Optional index KV path override | `./data/sms-index` |
 
 ## Best Practices
 
@@ -260,12 +232,12 @@ The factory pattern includes comprehensive tests:
 
 ```bash
 # Run all factory-related tests
-cargo test test_kv_store_config test_factory_validation test_global_factory test_config_from_env --lib --features sled
+cargo test test_kv_store_config test_factory_validation test_global_factory --lib
 
 # Run specific test
-cargo test test_new_kv_store_factory --lib --features sled
+cargo test test_new_kv_store_factory --lib
 ```
 
 ## Examples
 
-See `examples/kv-factory-examples.rs` for complete working examples demonstrating all factory pattern features.
+The obsolete factory examples were consolidated into [kv-config.rs](../examples/kv-config.rs), which demonstrates explicit configuration and shared-instance injection without global factories.

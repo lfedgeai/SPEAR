@@ -1,5 +1,7 @@
 # Type Conversion Fixes Documentation
 
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
 ## Overview
 
 This document records the type conversion issues fixed in the spear-next project, mainly involving the conversion from `ArtifactSpec` to `TaskSpec`.

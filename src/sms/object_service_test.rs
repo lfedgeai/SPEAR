@@ -22,7 +22,10 @@ async fn make_router_with_limit(limit: usize) -> Router {
         .join(format!("spear-sms-objects-{}", Uuid::new_v4()))
         .to_string_lossy()
         .to_string();
+    let consumers = crate::sms::object_consumers::test_object_consumer_repository();
     let state = GatewayState {
+        project_client: crate::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+        project_fs_client: crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
         config: Arc::new(crate::sms::config::SmsConfig::default()),
         node_client: NodeServiceClient::new(channel.clone()),
         task_client: TaskServiceClient::new(channel.clone()),
@@ -42,11 +45,12 @@ async fn make_router_with_limit(limit: usize) -> Router {
         ai_backend_control_plane_client:
             crate::proto::sms::ai_backend_control_plane_service_client::AiBackendControlPlaneServiceClient::new(channel.clone()),
         admin_credential_client: AdminCredentialServiceClient::new(channel.clone()),
-        stream_sessions: crate::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: crate::sms::gateway::ExecutionStreamPool::new(),
+        session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStore::default(),
+        execution_stream_registry: crate::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: limit,
-        blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone(), consumers.clone()).await.expect("initialize test Objects store"),
+        object_consumer_repository: consumers,
     };
     create_gateway_router(state)
 }

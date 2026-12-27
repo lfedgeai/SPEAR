@@ -8,6 +8,7 @@ pub mod credential_resolver;
 pub mod credential_sync;
 pub mod dynamic_backend_registry;
 pub mod dynamic_credential_store;
+mod realtime_preflight;
 pub mod remote_preflight;
 pub mod tls_settings;
 

@@ -4,8 +4,7 @@ use clap::Parser;
 use serde::{Deserialize, Serialize};
 
 use crate::ai_backend_types::{
-    AllowedHosting, CanonicalBackendHosting, CanonicalBackendKind, CanonicalBackendOrigin,
-    CanonicalBackendProvider,
+    AllowedHosting, ApiProfile, BackendHosting, BackendOrigin, ProviderName,
 };
 
 use crate::config::base::{LogConfig, ServerConfig};
@@ -72,7 +71,7 @@ pub struct CliArgs {
     #[arg(
         long,
         value_name = "BACKEND",
-        help = "Storage backend type (memory, sled, rocksdb) / 存储后端类型"
+        help = "Storage backend type (memory, rocksdb) / 存储后端类型"
     )]
     pub storage_backend: Option<String>,
 
@@ -224,11 +223,6 @@ impl AppConfig {
         if let Ok(v) = std::env::var("SPEARLET_STORAGE_MAX_CACHE_MB") {
             if let Ok(n) = v.parse::<u64>() {
                 config.spearlet.storage.max_cache_size_mb = n;
-            }
-        }
-        if let Ok(v) = std::env::var("SPEARLET_STORAGE_COMPRESSION_ENABLED") {
-            if let Ok(b) = v.parse::<bool>() {
-                config.spearlet.storage.compression_enabled = b;
             }
         }
         if let Ok(v) = std::env::var("SPEARLET_STORAGE_MAX_OBJECT_SIZE") {
@@ -519,6 +513,11 @@ fn validate_spearlet_config(
 pub struct SpearletConfig {
     /// Node name / 节点名称
     pub node_name: String,
+    /// Worker threads for the process-wide fallback host runtime used when no external Tokio
+    /// runtime exists. Zero falls back to the built-in default.
+    /// 当不存在外部 Tokio runtime 时，进程级 fallback host runtime 使用的 worker 线程数。
+    /// 配置为 0 时回退到内置默认值。
+    pub host_runtime_worker_threads: usize,
     pub max_blocking_threads: usize,
     /// gRPC server configuration / gRPC服务器配置
     pub grpc: ServerConfig,
@@ -619,12 +618,12 @@ mod tests {
     use std::sync::OnceLock;
 
     use super::{
-        validate_spearlet_config, AiBackendConfig, AiBackendProviderView, AiBackendTypedView,
-        AiConfig, LocalBackendProviderView, RemoteBackendProviderView, SpearletConfig,
+        validate_spearlet_config, AiBackendConfig, AiBackendTypedView, AiConfig, SpearletConfig,
     };
     use crate::ai_backend_types::{
-        BACKEND_FAMILY_CHAT_HTTP, BACKEND_FAMILY_LLAMACPP, BACKEND_FAMILY_OLLAMA_CHAT,
-        BACKEND_PROVIDER_LLAMACPP, BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI,
+        API_PROFILE_LLAMACPP_LOCAL_HTTP, API_PROFILE_OLLAMA_CHAT_HTTP,
+        API_PROFILE_OPENAI_CHAT_HTTP, BACKEND_PROVIDER_LLAMACPP, BACKEND_PROVIDER_OLLAMA,
+        BACKEND_PROVIDER_OPENAI,
     };
 
     static ENV_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
@@ -683,15 +682,15 @@ mod tests {
     }
 
     #[test]
-    fn ai_backend_config_typed_view_requires_canonical_local_values() {
+    fn ai_backend_config_typed_view_requires_explicit_local_identity() {
         let config = AiBackendConfig {
             name: "local-llama".to_string(),
-            kind: BACKEND_FAMILY_LLAMACPP.to_string(),
+            api_profile: API_PROFILE_LLAMACPP_LOCAL_HTTP.to_string(),
             base_url: String::new(),
             hosting: Some("local".to_string()),
             model: Some("qwen".to_string()),
             credential_ref: None,
-            provider: Some(BACKEND_PROVIDER_LLAMACPP.to_string()),
+            provider_name: Some(BACKEND_PROVIDER_LLAMACPP.to_string()),
             origin: Some("local_controller".to_string()),
             deployment_id: None,
             weight: 100,
@@ -706,8 +705,14 @@ mod tests {
             AiBackendTypedView::Local(local) => local,
             AiBackendTypedView::Remote(_) => panic!("local config should produce local typed view"),
         };
-        assert_eq!(local.common.kind.as_str(), BACKEND_FAMILY_LLAMACPP);
-        assert_eq!(local.common.provider.as_str(), BACKEND_PROVIDER_LLAMACPP);
+        assert_eq!(
+            local.common.api_profile.as_str(),
+            API_PROFILE_LLAMACPP_LOCAL_HTTP
+        );
+        assert_eq!(
+            local.common.provider_name.as_str(),
+            BACKEND_PROVIDER_LLAMACPP
+        );
         assert_eq!(local.common.origin.as_str(), "local_controller");
     }
 
@@ -716,12 +721,12 @@ mod tests {
         let mut config = SpearletConfig::default();
         config.ai.backends.push(AiBackendConfig {
             name: "ollama-local".to_string(),
-            kind: BACKEND_FAMILY_OLLAMA_CHAT.to_string(),
+            api_profile: API_PROFILE_OLLAMA_CHAT_HTTP.to_string(),
             base_url: "http://127.0.0.1:11434".to_string(),
             hosting: Some("local".to_string()),
             model: Some("llama3.1:8b".to_string()),
             credential_ref: None,
-            provider: Some(BACKEND_PROVIDER_OLLAMA.to_string()),
+            provider_name: Some(BACKEND_PROVIDER_OLLAMA.to_string()),
             origin: Some("local_controller".to_string()),
             deployment_id: None,
             weight: 100,
@@ -738,12 +743,12 @@ mod tests {
     fn ai_backend_config_typed_view_builds_remote_variant() {
         let config = AiBackendConfig {
             name: "remote-openai".to_string(),
-            kind: BACKEND_FAMILY_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: Some("gpt-4o-mini".to_string()),
             credential_ref: Some("openai-key".to_string()),
-            provider: Some(BACKEND_PROVIDER_OPENAI.to_string()),
+            provider_name: Some(BACKEND_PROVIDER_OPENAI.to_string()),
             origin: Some("sms".to_string()),
             deployment_id: Some("deploy-1".to_string()),
             weight: 100,
@@ -759,8 +764,14 @@ mod tests {
         } else {
             unreachable!("remote config should produce remote typed view")
         };
-        assert_eq!(remote.common.kind.as_str(), BACKEND_FAMILY_CHAT_HTTP);
-        assert_eq!(remote.common.provider.as_str(), BACKEND_PROVIDER_OPENAI);
+        assert_eq!(
+            remote.common.api_profile.as_str(),
+            API_PROFILE_OPENAI_CHAT_HTTP
+        );
+        assert_eq!(
+            remote.common.provider_name.as_str(),
+            BACKEND_PROVIDER_OPENAI
+        );
         assert_eq!(remote.base_url, "https://api.openai.com/v1");
         assert_eq!(remote.credential_ref.as_deref(), Some("openai-key"));
     }
@@ -769,12 +780,12 @@ mod tests {
     fn ai_backend_config_typed_view_rejects_remote_backend_without_base_url() {
         let config = AiBackendConfig {
             name: "remote-openai".to_string(),
-            kind: BACKEND_FAMILY_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: String::new(),
             hosting: Some("remote".to_string()),
             model: Some("gpt-4o-mini".to_string()),
             credential_ref: None,
-            provider: Some(BACKEND_PROVIDER_OPENAI.to_string()),
+            provider_name: Some(BACKEND_PROVIDER_OPENAI.to_string()),
             origin: Some("sms".to_string()),
             deployment_id: None,
             weight: 100,
@@ -794,12 +805,12 @@ mod tests {
     fn ai_backend_config_typed_view_allows_local_llamacpp_without_base_url() {
         let config = AiBackendConfig {
             name: "local-llama".to_string(),
-            kind: BACKEND_FAMILY_LLAMACPP.to_string(),
+            api_profile: API_PROFILE_LLAMACPP_LOCAL_HTTP.to_string(),
             base_url: String::new(),
             hosting: Some("local".to_string()),
             model: Some("qwen".to_string()),
             credential_ref: None,
-            provider: Some(BACKEND_PROVIDER_LLAMACPP.to_string()),
+            provider_name: Some(BACKEND_PROVIDER_LLAMACPP.to_string()),
             origin: Some("local_controller".to_string()),
             deployment_id: None,
             weight: 100,
@@ -824,12 +835,12 @@ mod tests {
     fn ai_backend_config_typed_view_exposes_provider_specific_local_view() {
         let config = AiBackendConfig {
             name: "ollama-local".to_string(),
-            kind: BACKEND_FAMILY_OLLAMA_CHAT.to_string(),
+            api_profile: API_PROFILE_OLLAMA_CHAT_HTTP.to_string(),
             base_url: "http://127.0.0.1:11434".to_string(),
             hosting: Some("local".to_string()),
             model: Some("llama3.1:8b".to_string()),
             credential_ref: None,
-            provider: Some(BACKEND_PROVIDER_OLLAMA.to_string()),
+            provider_name: Some(BACKEND_PROVIDER_OLLAMA.to_string()),
             origin: Some("local_controller".to_string()),
             deployment_id: None,
             weight: 100,
@@ -840,9 +851,9 @@ mod tests {
         };
 
         let typed = config.typed_view().expect("typed view should be built");
-        match typed.provider_view() {
-            AiBackendProviderView::Local(LocalBackendProviderView::Ollama(local)) => {
-                assert_eq!(local.common.provider.as_str(), BACKEND_PROVIDER_OLLAMA);
+        match typed {
+            AiBackendTypedView::Local(local) => {
+                assert_eq!(local.common.provider_name.as_str(), BACKEND_PROVIDER_OLLAMA);
             }
             other => panic!("expected local ollama provider view, got {other:?}"),
         }
@@ -852,12 +863,12 @@ mod tests {
     fn ai_backend_config_typed_view_exposes_provider_specific_remote_view() {
         let config = AiBackendConfig {
             name: "remote-openai".to_string(),
-            kind: BACKEND_FAMILY_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: Some("gpt-4o-mini".to_string()),
             credential_ref: Some("openai-key".to_string()),
-            provider: Some(BACKEND_PROVIDER_OPENAI.to_string()),
+            provider_name: Some(BACKEND_PROVIDER_OPENAI.to_string()),
             origin: Some("sms".to_string()),
             deployment_id: Some("deploy-1".to_string()),
             weight: 100,
@@ -868,24 +879,27 @@ mod tests {
         };
 
         let typed = config.typed_view().expect("typed view should be built");
-        match typed.provider_view() {
-            AiBackendProviderView::Remote(RemoteBackendProviderView::OpenAi(remote)) => {
-                assert_eq!(remote.common.provider.as_str(), BACKEND_PROVIDER_OPENAI);
+        match typed {
+            AiBackendTypedView::Remote(remote) => {
+                assert_eq!(
+                    remote.common.provider_name.as_str(),
+                    BACKEND_PROVIDER_OPENAI
+                );
             }
             other => panic!("expected remote openai provider view, got {other:?}"),
         }
     }
 
     #[test]
-    fn ai_backend_config_typed_view_rejects_provider_kind_mismatch() {
+    fn ai_backend_config_typed_view_accepts_custom_provider_for_existing_protocol() {
         let config = AiBackendConfig {
             name: "bad-remote".to_string(),
-            kind: BACKEND_FAMILY_OLLAMA_CHAT.to_string(),
+            api_profile: API_PROFILE_OLLAMA_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: Some("llama3.1:8b".to_string()),
             credential_ref: None,
-            provider: Some(BACKEND_PROVIDER_OPENAI.to_string()),
+            provider_name: Some("my-company-gateway".to_string()),
             origin: Some("sms".to_string()),
             deployment_id: None,
             weight: 100,
@@ -895,10 +909,10 @@ mod tests {
             transports: vec!["http".to_string()],
         };
 
-        let err = config
-            .typed_view()
-            .expect_err("provider/kind mismatch should be rejected");
-        assert!(err.contains("is not supported for kind"));
+        let AiBackendTypedView::Remote(remote) = config.typed_view().unwrap() else {
+            panic!("expected remote view");
+        };
+        assert_eq!(remote.common.provider_name.as_str(), "my-company-gateway");
     }
 }
 
@@ -1025,12 +1039,16 @@ impl Default for AiCredentialConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct AiBackendConfig {
     pub name: String,
-    pub kind: String,
+    /// Implemented protocol profile, not a vendor discriminator.
+    /// 已实现的协议 profile，不是厂商判别字段。
+    pub api_profile: String,
     pub base_url: String,
     pub hosting: Option<String>,
     pub model: Option<String>,
     pub credential_ref: Option<String>,
-    pub provider: Option<String>,
+    /// Explicit open identity; typed validation rejects missing names.
+    /// 显式的开放身份，强类型校验拒绝缺失的名称。
+    pub provider_name: Option<String>,
     pub origin: Option<String>,
     pub deployment_id: Option<String>,
     pub weight: u32,
@@ -1045,9 +1063,9 @@ pub struct AiBackendConfig {
 #[derive(Debug, Clone)]
 pub struct AiBackendCommonView {
     pub name: String,
-    pub kind: CanonicalBackendKind,
-    pub provider: CanonicalBackendProvider,
-    pub origin: CanonicalBackendOrigin,
+    pub api_profile: ApiProfile,
+    pub provider_name: ProviderName,
+    pub origin: BackendOrigin,
     pub deployment_id: Option<String>,
     pub weight: u32,
     pub priority: i32,
@@ -1086,46 +1104,6 @@ pub enum AiBackendTypedView {
     Remote(RemoteBackendConfigView),
 }
 
-/// Provider-specific typed view layered on top of local/remote variants.
-/// 构建在 local/remote 变体之上的 provider-specific 强类型视图。
-#[derive(Debug, Clone, Copy)]
-pub enum AiBackendProviderView<'a> {
-    /// Local provider-specific variant / local provider-specific 变体
-    Local(LocalBackendProviderView<'a>),
-    /// Remote provider-specific variant / remote provider-specific 变体
-    Remote(RemoteBackendProviderView<'a>),
-}
-
-/// Provider-specific local backend config view.
-/// provider-specific 的 local backend 配置视图。
-#[derive(Debug, Clone, Copy)]
-pub enum LocalBackendProviderView<'a> {
-    /// Local Ollama-compatible endpoint / 本地 Ollama-compatible endpoint
-    Ollama(&'a LocalBackendConfigView),
-    /// Node-local llama.cpp managed runtime / 节点本地 llama.cpp 托管运行时
-    LlamaCpp(&'a LocalBackendConfigView),
-    /// Local vLLM family / 本地 vLLM 家族
-    Vllm(&'a LocalBackendConfigView),
-    /// Internal testing provider / 内部测试 provider
-    Internal(&'a LocalBackendConfigView),
-    /// Unsupported or still-weakly-typed local provider / 未支持或仍为弱类型的 local provider
-    Unknown(&'a LocalBackendConfigView),
-}
-
-/// Provider-specific remote backend config view.
-/// provider-specific 的 remote backend 配置视图。
-#[derive(Debug, Clone, Copy)]
-pub enum RemoteBackendProviderView<'a> {
-    /// OpenAI or OpenAI-compatible remote provider / OpenAI 或 OpenAI-compatible 远端 provider
-    OpenAi(&'a RemoteBackendConfigView),
-    /// Remote Ollama-compatible endpoint / 远端 Ollama-compatible endpoint
-    Ollama(&'a RemoteBackendConfigView),
-    /// Internal testing provider / 内部测试 provider
-    Internal(&'a RemoteBackendConfigView),
-    /// Unsupported or still-weakly-typed remote provider / 未支持或仍为弱类型的 remote provider
-    Unknown(&'a RemoteBackendConfigView),
-}
-
 impl AiBackendTypedView {
     /// Validate variant-specific minimal config requirements.
     /// 校验变体级别的最小配置要求。
@@ -1136,85 +1114,32 @@ impl AiBackendTypedView {
         }
         Ok(self)
     }
-
-    /// Project the local/remote typed view into a provider-specific subview.
-    /// 将 local/remote 强类型视图投影为 provider-specific 子视图。
-    pub fn provider_view(&self) -> AiBackendProviderView<'_> {
-        match self {
-            Self::Local(local) => AiBackendProviderView::Local(local.provider_view()),
-            Self::Remote(remote) => AiBackendProviderView::Remote(remote.provider_view()),
-        }
-    }
-}
-
-impl<'a> LocalBackendProviderView<'a> {
-    /// Return the underlying local config view regardless of provider family.
-    /// 无论 provider 家族如何，都返回底层 local 配置视图。
-    pub fn config(self) -> &'a LocalBackendConfigView {
-        match self {
-            Self::Ollama(config)
-            | Self::LlamaCpp(config)
-            | Self::Vllm(config)
-            | Self::Internal(config)
-            | Self::Unknown(config) => config,
-        }
-    }
-}
-
-impl<'a> RemoteBackendProviderView<'a> {
-    /// Return the underlying remote config view regardless of provider family.
-    /// 无论 provider 家族如何，都返回底层 remote 配置视图。
-    pub fn config(self) -> &'a RemoteBackendConfigView {
-        match self {
-            Self::OpenAi(config)
-            | Self::Ollama(config)
-            | Self::Internal(config)
-            | Self::Unknown(config) => config,
-        }
-    }
 }
 
 impl LocalBackendConfigView {
     /// Validate local backend minimal constraints.
     /// 校验 local backend 的最小约束。
     fn validate(&self) -> Result<(), String> {
-        match self.common.kind.allowed_hosting() {
+        match self.common.api_profile.allowed_hosting() {
             AllowedHosting::RemoteOnly => {
                 return Err(format!(
-                    "backend kind {} does not support local hosting",
-                    self.common.kind.as_str()
+                    "api_profile {} does not support local hosting",
+                    self.common.api_profile.as_str()
                 ));
             }
             AllowedHosting::LocalOnly | AllowedHosting::Any => {}
         }
-        match self.provider_view() {
-            LocalBackendProviderView::Ollama(local) | LocalBackendProviderView::Vllm(local) => {
-                if local.base_url.trim().is_empty() {
-                    return Err(format!(
-                        "local backend kind {} requires base_url",
-                        local.common.kind.as_str()
-                    ));
-                }
-            }
-            LocalBackendProviderView::LlamaCpp(_)
-            | LocalBackendProviderView::Internal(_)
-            | LocalBackendProviderView::Unknown(_) => {}
+        if matches!(
+            self.common.api_profile,
+            ApiProfile::OllamaChat | ApiProfile::Vllm | ApiProfile::VllmOpenAiCompatible
+        ) && self.base_url.trim().is_empty()
+        {
+            return Err(format!(
+                "local api_profile {} requires base_url",
+                self.common.api_profile.as_str()
+            ));
         }
         Ok(())
-    }
-
-    /// Project the local variant into a provider-specific subview.
-    /// 将 local 变体投影为 provider-specific 子视图。
-    pub fn provider_view(&self) -> LocalBackendProviderView<'_> {
-        match self.common.provider {
-            CanonicalBackendProvider::Ollama => LocalBackendProviderView::Ollama(self),
-            CanonicalBackendProvider::LlamaCpp => LocalBackendProviderView::LlamaCpp(self),
-            CanonicalBackendProvider::Vllm => LocalBackendProviderView::Vllm(self),
-            CanonicalBackendProvider::Internal => LocalBackendProviderView::Internal(self),
-            CanonicalBackendProvider::OpenAi
-            | CanonicalBackendProvider::Qwen
-            | CanonicalBackendProvider::Unknown(_) => LocalBackendProviderView::Unknown(self),
-        }
     }
 }
 
@@ -1222,36 +1147,22 @@ impl RemoteBackendConfigView {
     /// Validate remote backend minimal constraints.
     /// 校验 remote backend 的最小约束。
     fn validate(&self) -> Result<(), String> {
-        match self.common.kind.allowed_hosting() {
+        match self.common.api_profile.allowed_hosting() {
             AllowedHosting::LocalOnly => {
                 return Err(format!(
-                    "backend kind {} does not support remote hosting",
-                    self.common.kind.as_str()
+                    "api_profile {} does not support remote hosting",
+                    self.common.api_profile.as_str()
                 ));
             }
             AllowedHosting::RemoteOnly | AllowedHosting::Any => {}
         }
         if self.base_url.trim().is_empty() {
             return Err(format!(
-                "remote backend kind {} requires base_url",
-                self.common.kind.as_str()
+                "remote api_profile {} requires base_url",
+                self.common.api_profile.as_str()
             ));
         }
         Ok(())
-    }
-
-    /// Project the remote variant into a provider-specific subview.
-    /// 将 remote 变体投影为 provider-specific 子视图。
-    pub fn provider_view(&self) -> RemoteBackendProviderView<'_> {
-        match self.common.provider {
-            CanonicalBackendProvider::OpenAi => RemoteBackendProviderView::OpenAi(self),
-            CanonicalBackendProvider::Ollama => RemoteBackendProviderView::Ollama(self),
-            CanonicalBackendProvider::Internal => RemoteBackendProviderView::Internal(self),
-            CanonicalBackendProvider::LlamaCpp
-            | CanonicalBackendProvider::Vllm
-            | CanonicalBackendProvider::Qwen
-            | CanonicalBackendProvider::Unknown(_) => RemoteBackendProviderView::Unknown(self),
-        }
     }
 }
 
@@ -1259,12 +1170,12 @@ impl Default for AiBackendConfig {
     fn default() -> Self {
         Self {
             name: String::new(),
-            kind: String::new(),
+            api_profile: String::new(),
             base_url: String::new(),
             hosting: None,
             model: None,
             credential_ref: None,
-            provider: None,
+            provider_name: None,
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -1277,23 +1188,26 @@ impl Default for AiBackendConfig {
 }
 
 impl AiBackendConfig {
-    /// Build a typed view from the weak config bag without changing external config shape.
-    /// 在不改变外部配置结构的前提下，从弱类型配置包构建强类型视图。
+    /// Validate canonical configuration fields before constructing a typed view.
+    /// 校验规范配置字段后构建强类型视图。
     pub fn typed_view(&self) -> Result<AiBackendTypedView, String> {
         if self.name.trim().is_empty() {
             return Err("ai backend name is required".to_string());
         }
         let hosting = match self.hosting.as_deref() {
-            Some(value) if !value.trim().is_empty() => CanonicalBackendHosting::parse(value),
+            Some(value) if !value.trim().is_empty() => BackendHosting::parse(value)?,
             _ => return Err("ai backend hosting is required".to_string()),
         };
-        let kind = CanonicalBackendKind::parse(&self.kind);
-        let provider = canonical_provider_for_kind(&kind, self.provider.as_deref())?;
+        let api_profile = ApiProfile::parse(&self.api_profile);
+        if matches!(api_profile, ApiProfile::Unknown(_)) {
+            return Err(format!("unsupported api_profile '{}'", self.api_profile));
+        }
+        let provider_name = ProviderName::parse(self.provider_name.as_deref().unwrap_or(""))?;
         let common = AiBackendCommonView {
             name: self.name.trim().to_string(),
-            kind,
-            provider,
-            origin: CanonicalBackendOrigin::parse_optional(self.origin.as_deref()),
+            api_profile,
+            provider_name,
+            origin: BackendOrigin::parse_optional(self.origin.as_deref())?,
             deployment_id: self.deployment_id.as_deref().and_then(trimmed_option),
             weight: self.weight,
             priority: self.priority,
@@ -1306,25 +1220,20 @@ impl AiBackendConfig {
         let base_url = self.base_url.trim().to_string();
 
         match hosting {
-            CanonicalBackendHosting::Local => AiBackendTypedView::Local(LocalBackendConfigView {
+            BackendHosting::Local => AiBackendTypedView::Local(LocalBackendConfigView {
                 common,
                 model,
                 credential_ref,
                 base_url,
             })
             .validate(),
-            CanonicalBackendHosting::Remote => {
-                AiBackendTypedView::Remote(RemoteBackendConfigView {
-                    common,
-                    model,
-                    credential_ref,
-                    base_url,
-                })
-                .validate()
-            }
-            CanonicalBackendHosting::Unknown(_) => {
-                Err("invalid ai backend hosting (expected local|remote)".to_string())
-            }
+            BackendHosting::Remote => AiBackendTypedView::Remote(RemoteBackendConfigView {
+                common,
+                model,
+                credential_ref,
+                base_url,
+            })
+            .validate(),
         }
     }
 }
@@ -1336,36 +1245,6 @@ fn trimmed_option(value: &str) -> Option<String> {
     } else {
         Some(trimmed.to_string())
     }
-}
-
-fn canonical_provider_for_kind(
-    kind: &CanonicalBackendKind,
-    raw_provider: Option<&str>,
-) -> Result<CanonicalBackendProvider, String> {
-    let provider = match raw_provider.and_then(trimmed_option) {
-        Some(provider) => provider,
-        None => {
-            return match kind.default_provider() {
-                Some(provider) => Ok(provider),
-                None => Err(format!(
-                    "ai backend provider is required for backend kind {}",
-                    kind.as_str()
-                )),
-            };
-        }
-    };
-    let parsed = CanonicalBackendProvider::parse(&provider);
-    if matches!(parsed, CanonicalBackendProvider::Unknown(_)) {
-        return Err(format!("invalid ai backend provider {provider}"));
-    }
-    if kind.supports_provider(&parsed) {
-        return Ok(parsed);
-    }
-    Err(format!(
-        "backend provider {} is not supported for kind {}",
-        parsed.as_str(),
-        kind.as_str()
-    ))
 }
 
 // gRPC server configuration / gRPC服务器配置
@@ -1385,6 +1264,7 @@ pub struct HttpConfig {
 
 /// Storage configuration / 存储配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StorageConfig {
     /// Storage backend type / 存储后端类型
     pub backend: String,
@@ -1392,8 +1272,6 @@ pub struct StorageConfig {
     pub data_dir: String,
     /// Maximum cache size in MB / 最大缓存大小(MB)
     pub max_cache_size_mb: u64,
-    /// Enable compression / 启用压缩
-    pub compression_enabled: bool,
     /// Maximum object size in bytes / 最大对象大小(字节)
     pub max_object_size: u64,
 }
@@ -1413,6 +1291,7 @@ impl Default for SpearletConfig {
     fn default() -> Self {
         Self {
             node_name: "spearlet-node".to_string(),
+            host_runtime_worker_threads: 2,
             max_blocking_threads: 512,
             grpc: ServerConfig {
                 addr: "0.0.0.0:50052".parse().unwrap(),
@@ -1456,7 +1335,6 @@ impl Default for StorageConfig {
             backend: "memory".to_string(), // Changed from rocksdb to memory / 从rocksdb改为memory
             data_dir: "./data/spearlet".to_string(),
             max_cache_size_mb: 512,
-            compression_enabled: true,
             max_object_size: 64 * 1024 * 1024, // 64MB default / 默认64MB
         }
     }

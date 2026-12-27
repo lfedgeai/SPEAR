@@ -2,97 +2,75 @@
 
 ## 概述 / Overview
 
-本文档说明如何在 Spear-Next 项目中使用 RocksDB 作为 KV 存储后端。RocksDB 是一个高性能的嵌入式键值数据库，特别适合高负载的生产环境。
+RocksDB 是 SMS 当前使用的持久化 KV 后端。Memory 仍可用于临时环境和测试，但在需要持久化部署时，RocksDB 是默认的元数据后端。
 
-## 启用 RocksDB 功能 / Enabling RocksDB Feature
+本文档描述当前 RocksDB 的配置和使用方式。旧的 `KV_BACKEND`、`KV_PATH`、环境变量工厂 helper，以及“默认不启用 RocksDB feature” 这类说明都已不再符合当前实现。
 
-### 1. 编译时启用 / Enable at Compile Time
+## 当前构建模型 / Current Build Model
+
+RocksDB 已属于当前构建与运行模型的一部分。当前项目不再把 RocksDB 作为普通 SMS 使用场景下需要额外说明的 `default = []` 可选后端。
+
+常见命令为：
 
 ```bash
-# 编译时启用 rocksdb feature
-cargo build --features rocksdb
+# 构建 / Build
+cargo build
 
-# 运行测试（包括 RocksDB 测试）
-cargo test --features rocksdb
+# 运行测试 / Run tests
+cargo test
 
-# 发布构建
-cargo build --release --features rocksdb
+# 发布构建 / Release build
+cargo build --release
 ```
 
-### 2. Cargo.toml 配置 / Cargo.toml Configuration
+若本地环境需要单独排查 RocksDB 相关构建问题，可参考下方平台说明。
+
+## 当前配置模型 / Current Configuration Model
+
+### SMS 配置文件 / SMS Configuration File
+
+RocksDB 通过 SMS 的数据库配置启用：
 
 ```toml
-[dependencies]
-rocksdb = { version = "0.22", optional = true }
-
-[features]
-default = []
-rocksdb = ["dep:rocksdb"]
+[database]
+db_type = "rocksdb"
+path = "./data/sms.db"
+max_cache_size_mb = 64
 ```
 
-## 使用方法 / Usage
+### CLI 覆盖 / CLI Overrides
 
-### 1. 基本配置 / Basic Configuration
+```bash
+sms --db-type rocksdb --db-path ./data/sms.db
+```
+
+### 环境变量覆盖 / Environment Variable Overrides
+
+```bash
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
+sms
+```
+
+## 编程方式使用 / Programmatic Usage
+
+当前程序化路径仍通过 `KvStoreConfig` 与 `create_kv_store_from_config`：
 
 ```rust
 use spear_next::storage::kv::{KvStoreConfig, create_kv_store_from_config};
 
-#[cfg(feature = "rocksdb")]
 async fn setup_rocksdb_storage() -> Result<(), Box<dyn std::error::Error>> {
-    // 创建 RocksDB 配置 / Create RocksDB configuration
     let config = KvStoreConfig::rocksdb("/path/to/rocksdb/data");
-    
-    // 创建存储实例 / Create storage instance
     let kv_store = create_kv_store_from_config(&config).await?;
-    
-    // 使用存储 / Use storage
+
     kv_store.put(&"key".to_string(), &b"value".to_vec()).await?;
     let value = kv_store.get(&"key".to_string()).await?;
-    
+
     Ok(())
 }
 ```
 
-### 2. 环境变量配置 / Environment Variable Configuration
-
-```bash
-# 设置环境变量 / Set environment variables
-export KV_BACKEND=rocksdb
-export KV_PATH=/var/lib/spear/rocksdb
-
-# 从环境变量创建配置 / Create config from environment
-```
-
-```rust
-use spear_next::storage::kv::{KvStoreConfig, create_kv_store_from_env};
-
-async fn setup_from_env() -> Result<(), Box<dyn std::error::Error>> {
-    let kv_store = create_kv_store_from_env().await?;
-    // 使用存储 / Use storage
-    Ok(())
-}
-```
-
-### 3. 与 NodeRegistry 集成 / Integration with NodeRegistry
-
-```rust
-use spear_next::common::{NodeRegistry, NodeResourceRegistry};
-use spear_next::storage::kv::KvStoreConfig;
-use std::sync::Arc;
-
-#[cfg(feature = "rocksdb")]
-async fn setup_with_rocksdb() -> Result<(), Box<dyn std::error::Error>> {
-    // 创建共享的 KV 存储 / Create shared KV storage
-    let config = KvStoreConfig::rocksdb("/path/to/rocksdb");
-    let kv_store = Arc::new(create_kv_store_from_config(&config).await?);
-    
-    // 创建 NodeRegistry 和 NodeResourceRegistry / Create registries
-    let node_registry = NodeRegistry::new_with_kv_store(kv_store.clone());
-    let resource_registry = NodeResourceRegistry::new_with_kv_store(kv_store.clone());
-    
-    Ok(())
-}
-```
+基于 `create_kv_store_from_env()` 的旧 helper 路径应视为历史说明，而不是当前推荐配置入口。
 
 ## 性能特性 / Performance Characteristics
 
@@ -207,13 +185,13 @@ println!("Total keys: {}", count);
 ### 1. 单元测试 / Unit Tests
 ```bash
 # 运行 RocksDB 相关测试 / Run RocksDB-related tests
-cargo test --features rocksdb test_rocksdb
+cargo test test_rocksdb
 ```
 
 ### 2. 集成测试 / Integration Tests
 ```bash
 # 运行完整的集成测试 / Run full integration tests
-cargo test --features rocksdb
+cargo test
 ```
 
 ### 3. 性能测试 / Performance Tests

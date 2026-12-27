@@ -84,4 +84,4 @@ for (;;) {
 - 文本输出格式包装
 - app 专属状态机
 
-这些内容更适合继续留在 sample 本地 helper 中，例如 `samples/wasm-js/_shared/`。
+这些内容更适合继续留在 sample 本地 helper 中，例如 `examples/guests/js/lib/`。

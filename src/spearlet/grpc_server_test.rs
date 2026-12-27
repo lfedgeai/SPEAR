@@ -8,6 +8,7 @@ use tokio::time::timeout;
 use crate::config::base::ServerConfig;
 use crate::spearlet::config::{SpearletConfig, StorageConfig};
 use crate::spearlet::grpc_server::{GrpcServer, HealthService, HealthStatus};
+use crate::spearlet::shared_services::SpearletSharedServices;
 
 /// Create test configuration / 创建测试配置
 fn create_test_config() -> SpearletConfig {
@@ -20,7 +21,6 @@ fn create_test_config() -> SpearletConfig {
             backend: "memory".to_string(),
             data_dir: "/tmp/test".to_string(),
             max_cache_size_mb: 100,
-            compression_enabled: false,
             max_object_size: 1024 * 1024, // 1MB
         },
         ..Default::default()
@@ -140,6 +140,34 @@ async fn test_multiple_grpc_servers() {
 
     assert_eq!(service1.get_stats().await.object_count, 1);
     assert_eq!(service2.get_stats().await.object_count, 0);
+}
+
+#[tokio::test]
+async fn test_grpc_servers_from_shared_services_share_object_store() {
+    let shared = SpearletSharedServices::new(Arc::new(create_test_config()), None)
+        .await
+        .expect("create shared services");
+    let server1 = GrpcServer::from_shared(shared.clone());
+    let server2 = GrpcServer::from_shared(shared);
+
+    let service1 = server1.get_object_service();
+    let service2 = server2.get_object_service();
+
+    use crate::proto::spearlet::{object_service_server::ObjectService, PutObjectRequest};
+    use tonic::Request;
+
+    service1
+        .put_object(Request::new(PutObjectRequest {
+            key: "shared-server-key".to_string(),
+            value: b"value".to_vec(),
+            metadata: std::collections::HashMap::new(),
+            overwrite: false,
+        }))
+        .await
+        .expect("put shared object");
+
+    assert_eq!(service1.get_stats().await.object_count, 1);
+    assert_eq!(service2.get_stats().await.object_count, 1);
 }
 
 #[tokio::test]

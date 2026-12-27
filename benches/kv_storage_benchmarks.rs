@@ -13,7 +13,7 @@ use tokio::runtime::Runtime;
 use uuid::Uuid;
 
 use spear_next::storage::kv::RangeOptions;
-use spear_next::storage::{DefaultKvStoreFactory, KvStore, KvStoreConfig, KvStoreFactory};
+use spear_next::storage::{DefaultKvStoreFactory, KvStore, KvStoreConfig};
 
 /// Benchmark configuration
 /// 基准测试配置
@@ -33,17 +33,8 @@ impl BenchmarkConfig {
             _temp_dir: None,
         }];
 
-        #[cfg(feature = "sled")]
-        {
-            let temp_dir = TempDir::new().unwrap();
-            let sled_config = KvStoreConfig::sled(temp_dir.path().to_str().unwrap());
-            configs.push(BenchmarkConfig {
-                name: "sled",
-                config: sled_config,
-                _temp_dir: Some(temp_dir),
-            });
-        }
-
+        #[cfg(feature = "rocksdb")]
+        let mut configs = configs;
         #[cfg(feature = "rocksdb")]
         {
             let temp_dir = TempDir::new().unwrap();

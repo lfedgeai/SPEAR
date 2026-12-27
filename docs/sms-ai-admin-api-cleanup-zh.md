@@ -1,5 +1,7 @@
 # SMS AI Admin API 清理说明
 
+> 历史清理记录。本文描述的 API 清理已完成，本文仅作为变更历史保留。
+
 ## 范围
 
 本次清理针对 SMS Web Admin 中 AI backend 相关管理接口：

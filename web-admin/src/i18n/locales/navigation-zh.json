@@ -1,0 +1,23 @@
+{
+  "spear_operations": "SPEAR 管理台",
+  "operations_console": "运维控制台",
+  "tips": "提示",
+  "set_token_in_settings_if_enabled": "如已启用认证，请在设置中填写令牌。",
+  "spear_operations_console": "SPEAR 运维控制台",
+  "enterprise_console": "企业管理台",
+  "light": "浅色",
+  "dark": "深色",
+  "nav": {
+    "Dashboard": "总览",
+    "Nodes": "节点",
+    "Projects": "项目",
+    "Tasks": "任务",
+    "Execution History": "执行历史",
+    "Objects": "对象",
+    "AI Backends": "AI 后端",
+    "Backends": "后端",
+    "Credentials": "凭证",
+    "MCP": "MCP",
+    "Settings": "设置"
+  }
+}

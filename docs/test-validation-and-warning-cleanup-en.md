@@ -1,5 +1,7 @@
 # Test Validation and Warning Cleanup
 
+> Historical cleanup note. The validation and warning cleanup described here has already landed; this document is retained as change history only.
+
 ## Overview
 This document describes the comprehensive test validation and warning cleanup performed on the Spear project, ensuring all tests pass and eliminating compilation warnings.
 

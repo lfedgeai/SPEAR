@@ -1,8 +1,15 @@
 # KV抽象层
 
+当前错误契约: [KV 错误边界](kv-error-boundary-zh.md).
+
+> 下文为历史 API 参考。当前仅保留 RocksDB 与 Memory；
+> Sled、evmap、`KvStoreType` 以及全局/环境工厂已移除。
+> 创建方式、配置、数据保护与构建命令请以
+> [当前收敛指南](storage-backend-cleanup-zh.md)为准。
+
 ## 概述
 
-KV（键值）抽象层为spear-next项目中的不同存储后端提供了统一的接口。这种抽象允许系统在保持一致API语义的同时，无缝切换不同的存储实现。
+KV（键值）抽象层为当前项目中的存储后端提供统一接口。当前活跃的后端集合已经收敛为 RocksDB + Memory。文中若出现 Sled、evmap、旧工厂或已移除的环境变量创建路径，均仅作为迁移历史保留。
 
 ## 架构
 
@@ -10,7 +17,7 @@ KV（键值）抽象层为spear-next项目中的不同存储后端提供了统�
 
 1. **KvStore Trait**: 定义所有存储操作的主要抽象接口
 2. **MemoryKvStore**: 用于测试和开发的内存实现
-3. **SledKvStore**: 使用Sled数据库的持久化存储实现
+3. **RocksDbKvStore**: 当前部署使用的持久化存储实现
 4. **Serialization模块**: 数据序列化和键生成的辅助函数
 
 ### 主要特性
@@ -23,29 +30,52 @@ KV（键值）抽象层为spear-next项目中的不同存储后端提供了统�
 
 ## API参考
 
+### 有界分页与原子提交
+
+`scan_prefix_page(prefix, after_key, limit, reverse)` 接受前缀内的排他游标，
+每页最多 1024 项。零限制返回空页，非法游标和超过上限的请求被拒绝。
+UTF-8 键按字典序排列，支持 NUL 字符；多页之间不提供快照保证。
+Memory 和 RocksDB 定位到范围后，在复制结果前限制数量。文中提到的
+Sled 或 evmap 属于已移除后端的历史说明，不代表当前实现。
+
+`apply_atomic(&[KvMutation])` 将有序 put/delete 一起提交。构造后端批次前，
+限制最多 1024 个操作，键和值合计最多 16 MiB。RocksDB 使用开启同步 WAL
+的原生 WriteBatch，Memory 仍是易失的。
+不支持的后端明确拒绝，不回退为逐条写入。
+`Rejected` 表示尚未开始写入；`Unknown` 不得当作回滚。
+取消等待不会终止底层阻塞写入，因此 Repository 协调器接入此 API 时，
+必须持有领域锁直到写入真正完成。
+
+工厂接入 `max_cache_size_mb`（正整数，默认**每个数据库** 64 MiB）。
+RocksDB 另允许两个 16 MiB 写缓冲。这些配置并非进程 RSS、
+compaction 内存、操作系统缓存、单个存储值或并发请求的上限。
+SMS 使用 [admin/event 共享预算](sms-cache-budget-zh.md)覆盖此单实例默认值，总额默认 64 MiB。
+Repository 查询迁移仍是独立工作；仅有这层基础设施
+不会让现有全量扫描自动变为有界。详见[存储提案](metadata-storage-cache-design-zh.md)。
+
 ### KvStore Trait
 
 ```rust
 #[async_trait]
 pub trait KvStore: Send + Sync + Debug {
     // 基本CRUD操作
-    async fn get(&self, key: &KvKey) -> Result<Option<KvValue>, SmsError>;
-    async fn put(&self, key: &KvKey, value: &KvValue) -> Result<(), SmsError>;
-    async fn delete(&self, key: &KvKey) -> Result<bool, SmsError>;
-    async fn exists(&self, key: &KvKey) -> Result<bool, SmsError>;
+    async fn get(&self, key: &KvKey) -> Result<Option<KvValue>, KvError>;
+    async fn put(&self, key: &KvKey, value: &KvValue) -> Result<(), KvError>;
+    async fn delete(&self, key: &KvKey) -> Result<bool, KvError>;
+    async fn exists(&self, key: &KvKey) -> Result<bool, KvError>;
     
     // 查询操作
-    async fn keys_with_prefix(&self, prefix: &str) -> Result<Vec<KvKey>, SmsError>;
-    async fn range(&self, options: &RangeOptions) -> Result<Vec<KvPair>, SmsError>;
-    async fn all(&self) -> Result<Vec<KvPair>, SmsError>;
+    async fn keys_with_prefix(&self, prefix: &str) -> Result<Vec<KvKey>, KvError>;
+    async fn range(&self, options: &RangeOptions) -> Result<Vec<KvPair>, KvError>;
+    async fn all(&self) -> Result<Vec<KvPair>, KvError>;
     
     // 实用操作
-    async fn count(&self) -> Result<usize, SmsError>;
-    async fn clear(&self) -> Result<(), SmsError>;
+    async fn count(&self) -> Result<usize, KvError>;
+    async fn clear(&self) -> Result<(), KvError>;
     
     // 批量操作
-    async fn batch_put(&self, pairs: &[KvPair]) -> Result<(), SmsError>;
-    async fn batch_delete(&self, keys: &[KvKey]) -> Result<usize, SmsError>;
+    async fn batch_put(&self, pairs: &[KvPair]) -> Result<(), KvError>;
+    async fn batch_delete(&self, keys: &[KvKey]) -> Result<usize, KvError>;
 }
 ```
 
@@ -151,22 +181,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### 使用Sled后端
+### 使用 RocksDB 后端
 
 ```rust
-use spear_next::storage::{SledKvStore, KvStore, create_kv_store, KvStoreType};
+use spear_next::storage::{KvStore, create_kv_store_from_config, KvStoreConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // 直接创建Sled存储
-    let store = SledKvStore::new("/tmp/test_db")?;
+    let config = KvStoreConfig::rocksdb("/tmp/test_db");
+    let store = create_kv_store_from_config(&config).await?;
     
-    // 或使用工厂函数
-    let store = create_kv_store(KvStoreType::Sled { 
-        path: "/tmp/test_db".to_string() 
-    })?;
-    
-    // 使用与MemoryKvStore相同的API
+    // 使用与 MemoryKvStore 相同的 API
     store.put(&"persistent_key".to_string(), &b"persistent_value".to_vec()).await?;
     
     Ok(())
@@ -204,26 +229,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **缺点**: 重启时数据丢失，受可用RAM限制
 - **使用场景**: 测试、开发、临时缓存
 
-### SledKvStore
-- **优点**: 持久化存储，良好性能，ACID事务
-- **缺点**: 磁盘I/O开销，需要文件系统访问
+### RocksDbKvStore
+- **优点**: 持久化存储，支持原子批量写入，符合生产路径持久化需求
+- **缺点**: 磁盘 I/O 开销，需要文件系统访问
 - **使用场景**: 生产环境，数据持久化需求
 
 ## 错误处理
 
-所有KV操作返回`Result<T, SmsError>`，其中`SmsError`提供详细的错误信息：
+所有KV操作返回`Result<T, KvError>`，其中`KvError`提供详细的错误信息：
 
 ```rust
-use spear_next::common::error::SmsError;
+use spear_next::storage::KvError;
 
 match store.get(&key).await {
     Ok(Some(value)) => println!("找到值: {:?}", value),
     Ok(None) => println!("未找到键"),
-    Err(SmsError::SerializationError { message }) => {
-        eprintln!("序列化错误: {}", message);
+    Err(KvError::Codec { context, source }) => {
+        eprintln!("序列化错误: {context}: {source}");
     },
-    Err(SmsError::StorageError { message }) => {
-        eprintln!("存储错误: {}", message);
+    Err(KvError::Backend { context, source }) => {
+        eprintln!("存储错误: {context}: {source}");
     },
     Err(e) => eprintln!("其他错误: {:?}", e),
 }
@@ -238,26 +263,23 @@ KV抽象层包含全面的测试套件，涵盖基本功能、集成测试、性
 # 运行所有KV基础测试
 cargo test common::kv
 
-# 运行带有Sled功能的测试
-cargo test storage::kv::tests --features sled
-
 # 运行NodeRegistry集成测试
-cargo test common::node --features sled
+cargo test common::node
 ```
 
 ### 集成测试
 ```bash
 # 运行KV存储集成测试（包含跨后端兼容性、性能比较、并发操作等）
-cargo test --test kv_storage_integration_tests --features sled
+cargo test --test kv_storage_integration_tests
 
 # 运行KV存储边界条件测试（包含错误处理、大数据处理、内存压力测试等）
-cargo test --test kv_storage_edge_cases --features sled
+cargo test --test kv_storage_edge_cases
 ```
 
 ### 测试覆盖范围
 
 #### 集成测试 (kv_storage_integration_tests.rs)
-- **跨后端兼容性测试**: 验证Memory和Sled后端的一致性
+- **跨后端兼容性测试**: 验证 Memory 和 RocksDB 后端的一致性
 - **性能比较测试**: 比较不同后端的读写性能
 - **大数据处理测试**: 测试大键值对的存储和检索
 - **范围操作测试**: 验证前缀扫描和范围查询功能
@@ -276,7 +298,7 @@ cargo test --test kv_storage_edge_cases --features sled
 - **内存压力测试**: 测试内存限制和压力情况
 
 ### 测试特性
-- **多后端支持**: 所有测试都在Memory和Sled后端上运行
+- **多后端支持**: 测试重点覆盖当前 Memory 和 RocksDB 后端
 - **异步测试**: 使用tokio进行异步操作测试
 - **超时保护**: 防止长时间运行的测试阻塞
 - **资源清理**: 自动清理测试数据和临时文件

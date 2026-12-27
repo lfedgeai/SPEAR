@@ -1,5 +1,7 @@
 # 测试修复总结 / Test Fixes Summary
 
+> 历史实现记录：下文的旧模块路径、接口和行号描述当时版本。P1.3 当前列表由 `TaskQueries` 读取持久快照，并在项目及其他过滤之后计算总数，再排序分页；见[当前查询契约](task-query-boundaries-zh.md)。
+
 ## 概述 / Overview
 
 本文档记录了对spear-next项目中失败测试的完整修复过程。所有集成测试现在都能成功通过。

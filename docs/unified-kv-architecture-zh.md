@@ -1,10 +1,12 @@
 # 统一KV存储架构 / Unified KV Storage Architecture
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 概述 / Overview
 
-本文档描述了spear-next项目中统一KV存储架构的重构，该重构将原本分离的NodeRegistry和NodeResourceRegistry统一到基于KV存储的架构中。
+本文档描述当前统一 KV 存储架构。今天持久化路径使用 RocksDB，易失路径使用 Memory；文中旧的 Sled 引用仅作为历史背景保留。
 
-This document describes the refactoring of the unified KV storage architecture in the spear-next project, which unifies the previously separate NodeRegistry and NodeResourceRegistry into a KV storage-based architecture.
+This document describes the current unified KV storage architecture. Today the persistent path uses RocksDB and the volatile path uses Memory; older Sled references are retained only as historical background.
 
 ## 架构变更 / Architecture Changes
 
@@ -30,12 +32,12 @@ NodeResourceRegistry (Memory-based)
 NodeRegistry (Unified KV-based)
 ├── kv_store: Box<dyn KvStore>
 ├── Namespace: "node:"
-└── Configurable backend (Memory/Sled)
+└── Configurable backend (Memory/RocksDB)
 
 NodeResourceRegistry (Unified KV-based)
 ├── kv_store: Box<dyn KvStore>  
 ├── Namespace: "resource:"
-└── Configurable backend (Memory/Sled)
+└── Configurable backend (Memory/RocksDB)
 ```
 
 ## 核心改进 / Core Improvements
@@ -46,7 +48,7 @@ NodeResourceRegistry (Unified KV-based)
 All registries now use the same KV storage abstraction:
 
 - **单一KV存储实例**: 所有数据操作通过统一的KV存储接口进行
-- **配置驱动**: 通过`KvStoreConfig`配置存储后端类型（内存、Sled等）
+- **配置驱动**: 通过`KvStoreConfig`配置当前存储后端类型（`memory` 或 `rocksdb`）
 - **类型安全**: 使用强类型的序列化/反序列化机制
 - **共享存储**: `NodeRegistry`和`NodeResourceRegistry`共享同一个`Arc<dyn KvStore>`实例
 
@@ -231,14 +233,10 @@ let service = SmsServiceImpl::with_kv_config(kv_store);
    - 适用于测试和开发环境
    - 数据不持久化
 
-2. **Sled Store (Sled存储)**
-   - 基于 Sled 嵌入式数据库
-   - 提供持久化存储
-   - 适用于生产环境
-
-3. **RocksDB Store (RocksDB存储)**
+2. **RocksDB Store (RocksDB存储)**
    - 基于 RocksDB 高性能键值数据库
    - 提供高性能持久化存储
+   - 适用于生产环境
    - 适用于高负载生产环境
    - 需要启用 `rocksdb` feature
 
@@ -255,19 +253,15 @@ let kv_store = create_kv_store_from_config(&config).await?;
 }
 ```
 
-### 环境变量配置 / Environment Variable Configuration
+### 当前 SMS 配置方式 / Current SMS Configuration
 
 ```bash
 # 使用内存存储 / Use memory storage
-export KV_BACKEND=memory
+export SMS_DB_TYPE=memory
 
-# 使用Sled存储 / Use Sled storage
-export KV_BACKEND=sled
-export KV_PATH=/path/to/sled/db
-
-# 使用RocksDB存储 / Use RocksDB storage (需要启用rocksdb feature)
-export KV_BACKEND=rocksdb
-export KV_PATH=/path/to/rocksdb
+# 使用 RocksDB 存储 / Use RocksDB storage
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
 ```
 
 ## 性能优势 / Performance Benefits

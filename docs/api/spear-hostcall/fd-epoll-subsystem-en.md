@@ -11,6 +11,13 @@ This document defines the general I/O substrate for Spear WASM hostcalls:
 
 Realtime ASR is one concrete fd type (`RtAsrFd`) built on top of this subsystem. ASR-specific protocol/parameters live in [realtime-asr-epoll-en.md](./realtime-asr-epoll-en.md).
 
+File ASR adds `AsrRequest` / `AsrResponse` under the same table and epoll contract.
+Its six-call API, single-send ownership and local cancellation are specified in
+[file-asr-en.md](./file-asr-en.md). Completion sets `IN` (and `ERR` on failure).
+Generic close cancels outstanding work; invocation cleanup closes file-ASR
+resources even when a WasmEdge instance is reused. Epoll snapshots its wake
+sequence before scanning readiness so concurrent completion cannot lose a wakeup.
+
 ---
 
 ## 1. Terminology
@@ -258,7 +265,7 @@ Suggested API:
 
 - `alloc(kind, flags, inner) -> fd`
 - `get(fd) -> Arc<Mutex<FdEntry>>`
-- `close(fd) -> Result<(), errno>`
+- `close(fd) -> Result<(), errno>`: after setting `closed/HUP` and notifying watchers, the entry should also be removed from `FdTable.entries` so closed FDs do not accumulate during long-lived executions
 - `register_watcher(fd, epfd)` / `unregister_watcher(fd, epfd)`
 
 #### 4.2.6 `Pollable` (semantic constraint)
@@ -375,9 +382,15 @@ Regardless of A or B:
 ### 6.2 Mapping rules
 
 - `cchat_create`: alloc `ChatSession` entry and return fd
-- `cchat_send`: alloc `ChatResponse` entry; after writing bytes, mark as `EPOLLIN` and notify
-- `cchat_recv`: read bytes from `ChatResponse` entry
+- `cchat_send`: ordinary sends allocate a pending `ChatResponse` and execute in the task scope;
+  completion writes bytes, marks `EPOLLIN` (and `EPOLLERR` for errors), then notifies.
+  AUTO_TOOL_CALL still waits at the guest callback boundary.
+- `cchat_recv`: read cached bytes from `ChatResponse`; pending nonblocking reads return `-EAGAIN`
 - `cchat_close`: route through `FdTable.close` internally
+
+Closing a response cancels its work. Ordinary sends use independent session snapshots.
+See the current [chat lifecycle contract](./chat-completion-en.md); the alternatives below
+are design options, not additional compatibility APIs.
 
 ### 6.4 Recommended scope of breaking changes
 
@@ -394,7 +407,7 @@ The following breaking changes are considered reasonable and often desirable to 
    - allow `cchat_close` to become a wrapper over `spear_fd_ctl(FD_CTL_CLOSE)` or be removed
 
 4. **Change send/recv semantics to support async/streaming**
-   - allow `cchat_send` to become “return response-fd immediately, produce output in background”
+   - implemented for ordinary `cchat_send`: return a pending response fd and produce output in background
    - allow `cchat_recv` to converge toward a generic response-fd read model (e.g. future `spear_fd_read`)
 
 ### 6.5 Impacted files that must be updated with any breaking change
@@ -404,7 +417,7 @@ The following breaking changes are considered reasonable and often desirable to 
   - `docs/api/spear-hostcall/chat-completion-zh.md`
 - C SDK and samples:
   - `sdk/c/include/spear.h`
-  - `samples/wasm-c/chat_completion.c`
+  - `examples/guests/c/chat_completion.c`
 - Rust link/behavior tests:
   - `src/spearlet/execution/runtime/wasm.rs` (WAT import symbol tests)
   - `src/spearlet/execution/host_api.rs` (cchat pipeline unit tests)

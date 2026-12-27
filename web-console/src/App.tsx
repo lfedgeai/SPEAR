@@ -1,17 +1,12 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { i18n, useTranslation } from './i18n'
 // SPEAR Console main page.
 // SPEAR Console 主页面。
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { type VoiceConfig } from './voice'
-import {
-  type ExecutionSummary,
-  type InstanceSummary,
-  type TaskSummary,
-  fetchInstanceExecutions,
-  fetchJson,
-  fetchTaskInstances,
-  fetchTasks,
-} from './api/spearApi'
+import { type TaskSummary, fetchJson, fetchTasks } from './api/spearApi'
 import { useConversationStore } from './hooks/useConversationStore'
 import { ChatHeader } from './components/ChatHeader'
 import { ChatSidebar } from './components/ChatSidebar'
@@ -29,6 +24,7 @@ import { useVoiceController } from './hooks/useVoiceController'
 const APP_TITLE = 'SPEAR Console'
 
 export default function App() {
+  const { t: tr } = useTranslation('console')
   const pageRef = useRef<HTMLDivElement | null>(null)
   const [input, setInput] = useState<string>('')
   const {
@@ -72,16 +68,14 @@ export default function App() {
     stopVoice,
   } = voice
   const [sidebarMode, setSidebarMode] = useState<'expanded' | 'collapsed'>('expanded')
-  const [inspectorMode, setInspectorMode] = useState<'expanded' | 'collapsed'>('expanded')
-  const [sidebarWidth, setSidebarWidth] = useState(292)
-  const [inspectorWidth, setInspectorWidth] = useState(276)
+  const [inspectorMode, setInspectorMode] = useState<'expanded' | 'collapsed'>('collapsed')
+  const [sidebarWidth, setSidebarWidth] = useState(240)
+  const [inspectorWidth, setInspectorWidth] = useState(320)
   const [resizingPane, setResizingPane] = useState<'sidebar' | 'inspector' | null>(null)
   const theme = useTheme()
   const [settingsOpen, setSettingsOpen] = useState(false)
 
-  const activeExecutionId = active?.executionId ?? ''
   const activeGatewayEndpoint = active?.gatewayEndpoint ?? ''
-  const activeConnectKind = active?.connect_kind ?? 'execution'
   const activeMessages = active?.messages ?? []
   const activeMessagesLen = active?.messages.length ?? 0
   const activeStatus = active?.conn_status ?? 'disconnected'
@@ -122,27 +116,18 @@ export default function App() {
     void stopVoice()
   }, [activeId, activeStatus, stopVoice, voiceRecording])
 
-  const activeTargetText = useMemo(() => {
-    if (activeConnectKind === 'endpoint' && activeGatewayEndpoint.trim()) {
-      return `endpoint: ${activeGatewayEndpoint}`
-    }
-    if (activeExecutionId.trim()) return `execution: ${activeExecutionId}`
-    return 'target: —'
-  }, [activeConnectKind, activeExecutionId, activeGatewayEndpoint])
+  const activeTargetText = activeGatewayEndpoint.trim()
+    ? tr('target_endpoint', { endpoint: activeGatewayEndpoint })
+    : tr('target_empty')
+  const replyInFlight = activeMessages.some((message) => message.role === 'assistant' && message.streaming)
 
   const [isConnectOpen, setIsConnectOpen] = useState(false)
   const [connectError, setConnectError] = useState<string>('')
   const [connectLoading, setConnectLoading] = useState(false)
-  const [connectTab, setConnectTab] = useState<'execution' | 'endpoint'>('execution')
   const [tasks, setTasks] = useState<TaskSummary[]>([])
-  const [instances, setInstances] = useState<InstanceSummary[]>([])
-  const [executions, setExecutions] = useState<ExecutionSummary[]>([])
-  const [selectedTaskId, setSelectedTaskId] = useState<string>('')
-  const [selectedInstanceId, setSelectedInstanceId] = useState<string>('')
-  const [selectedExecutionId, setSelectedExecutionId] = useState<string>('')
   const [endpointSearch, setEndpointSearch] = useState<string>('')
   const [selectedGatewayEndpoint, setSelectedGatewayEndpoint] = useState<string>('')
-  const [selectedEndpointTaskId, setSelectedEndpointTaskId] = useState<string>('')
+  const [selectedTaskId, setSelectedTaskId] = useState<string>('')
 
   const [renameOpen, setRenameOpen] = useState(false)
   const [renameId, setRenameId] = useState<string>('')
@@ -152,21 +137,16 @@ export default function App() {
   const [infoLoading, setInfoLoading] = useState(false)
   const [infoError, setInfoError] = useState<string>('')
   const [infoTask, setInfoTask] = useState<unknown>(null)
-  const [infoExecution, setInfoExecution] = useState<unknown>(null)
-  const [infoIds, setInfoIds] = useState<{ taskId: string; instanceId: string; executionId: string } | null>(null)
+  const [infoIds, setInfoIds] = useState<{ taskId: string; gatewayEndpoint: string } | null>(null)
 
   const resetConnectSelection = useCallback(() => {
-    setConnectTab('execution')
     setEndpointSearch('')
-    setSelectedTaskId('')
-    setSelectedInstanceId('')
-    setSelectedExecutionId('')
     setSelectedGatewayEndpoint('')
-    setSelectedEndpointTaskId('')
+    setSelectedTaskId('')
   }, [])
 
   const createBlankChat = useCallback(() => {
-    createAndActivateConversation({ executionId: '' })
+    createAndActivateConversation()
   }, [createAndActivateConversation])
 
   useEffect(() => {
@@ -207,23 +187,13 @@ export default function App() {
     }
   }, [resizingPane])
 
-  const openConnectDrawer = useCallback(async (init?: { taskId?: string; instanceId?: string }) => {
+  const openConnectDrawer = useCallback(async () => {
     setConnectError('')
     setConnectLoading(true)
     setIsConnectOpen(true)
     try {
       const t = await fetchTasks()
       setTasks(t)
-      const taskId = init?.taskId?.trim() ?? ''
-      const instanceId = init?.instanceId?.trim() ?? ''
-      if (taskId) {
-        const ins = await fetchTaskInstances(taskId)
-        setInstances(ins)
-      }
-      if (instanceId) {
-        const ex = await fetchInstanceExecutions(instanceId)
-        setExecutions(ex)
-      }
     } catch (e) {
       setConnectError(String(e instanceof Error ? e.message : e))
     } finally {
@@ -232,27 +202,20 @@ export default function App() {
   }, [])
 
   const createChatAndOpenConnect = useCallback(() => {
-    createAndActivateConversation({ executionId: '' })
+    createAndActivateConversation()
     resetConnectSelection()
     void openConnectDrawer()
   }, [createAndActivateConversation, openConnectDrawer, resetConnectSelection])
 
-  const openInfoDialog = useCallback(async (ids: { taskId: string; instanceId: string; executionId: string }) => {
+  const openInfoDialog = useCallback(async (ids: { taskId: string; gatewayEndpoint: string }) => {
     setInfoIds(ids)
     setIsInfoOpen(true)
     setInfoError('')
     setInfoLoading(true)
     setInfoTask(null)
-    setInfoExecution(null)
     try {
-      const [task, execution] = await Promise.all([
-        ids.taskId ? fetchJson<unknown>(`/api/v1/tasks/${encodeURIComponent(ids.taskId)}`) : Promise.resolve(null),
-        ids.executionId
-          ? fetchJson<unknown>(`/api/v1/executions/${encodeURIComponent(ids.executionId)}`)
-          : Promise.resolve(null),
-      ])
+      const task = ids.taskId ? await fetchJson<unknown>(`/api/v1/tasks/${encodeURIComponent(ids.taskId)}`) : null
       setInfoTask(task)
-      setInfoExecution(execution)
     } catch (e) {
       setInfoError(String(e instanceof Error ? e.message : e))
     } finally {
@@ -264,19 +227,11 @@ export default function App() {
     if (!activeId || !active) return
     if (active.conn_status !== 'disconnected') return
     if (active.conn_error) return
-    const target =
-      active.connect_kind === 'endpoint'
-        ? active.gatewayEndpoint.trim()
-          ? ({ kind: 'endpoint', gatewayEndpoint: active.gatewayEndpoint } as const)
-          : null
-        : active.executionId.trim()
-          ? ({ kind: 'execution', executionId: active.executionId } as const)
-          : null
+    const target = active.gatewayEndpoint.trim()
+      ? ({ kind: 'endpoint', gatewayEndpoint: active.gatewayEndpoint } as const)
+      : null
     if (!target) return
-    const key =
-      target.kind === 'endpoint'
-        ? `endpoint:${target.gatewayEndpoint.trim()}`
-        : `execution:${target.executionId.trim()}`
+    const key = `endpoint:${target.gatewayEndpoint.trim()}`
     if (!conn.markAutoConnectKey(activeId, key)) return
     void conn.connectTo(activeId, target)
   }, [active, activeId, conn])
@@ -293,13 +248,33 @@ export default function App() {
   const disconnectConversation = useCallback(
     (conversationId: string) => {
       void stopVoice()
+      // Manual disconnect resets the selected endpoint so the next connect flow
+      // always starts from an explicit target choice.
+      // / 手动断开时清空已选 endpoint，确保下次连接必须重新显式选择目标。
+      updateConversation(conversationId, (conversation) => ({
+        ...conversation,
+        taskId: '',
+        gatewayEndpoint: '',
+      }))
       conn.disconnectConversation(conversationId)
     },
-    [conn, stopVoice],
+    [conn, stopVoice, updateConversation],
   )
 
+  const hasOverlayOpen = isConnectOpen || isInfoOpen || renameOpen || settingsOpen
+
   return (
-    <div className={resizingPane ? 'cw-page cw-pageResizing' : 'cw-page'} ref={pageRef}>
+    <div
+      className={[
+        'cw-page',
+        inspectorMode === 'expanded' ? 'cw-pageInspectorOpen' : '',
+        resizingPane ? 'cw-pageResizing' : '',
+        hasOverlayOpen ? 'cw-pageOverlayOpen' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      ref={pageRef}
+    >
       <div
         className="cw-sidebarShell"
         style={
@@ -333,27 +308,34 @@ export default function App() {
             onMouseDown={() => setResizingPane('sidebar')}
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize left sidebar"
+            aria-label={tr('resize_left_sidebar')}
           />
         ) : null}
       </div>
 
       <main className="cw-main">
         <ChatHeader
-          title={active?.title.trim() ? active.title : 'Chat'}
+          title={active?.title.trim() ? active.title : tr('chat')}
           targetText={activeTargetText}
           status={activeStatus}
           error={activeError}
           hasActiveChat={!!active}
+          inspectorOpen={inspectorMode === 'expanded'}
+          onToggleInspector={() => setInspectorMode((m) => m === 'expanded' ? 'collapsed' : 'expanded')}
+          onReconnect={() => {
+            // Reuse the retained endpoint after an unexpected close, without changing transport.
+            // 异常断开后复用保留的端点，不改变现有传输逻辑。
+            if (activeId && activeGatewayEndpoint.trim()) {
+              void conn.connectTo(activeId, { kind: 'endpoint', gatewayEndpoint: activeGatewayEndpoint })
+            } else {
+              void openConnectDrawer()
+            }
+          }}
           onOpenConnect={() => {
-            setConnectTab(active?.connect_kind ?? 'execution')
             setEndpointSearch('')
-            setSelectedTaskId(active?.taskId ?? '')
-            setSelectedInstanceId(active?.instanceId ?? '')
-            setSelectedExecutionId(active?.executionId ?? '')
             setSelectedGatewayEndpoint(active?.gatewayEndpoint ?? '')
-            setSelectedEndpointTaskId(active?.taskId ?? '')
-            void openConnectDrawer({ taskId: active?.taskId ?? '', instanceId: active?.instanceId ?? '' })
+            setSelectedTaskId(active?.taskId ?? '')
+            void openConnectDrawer()
           }}
           onDisconnect={() => disconnectConversation(activeId)}
         />
@@ -368,6 +350,7 @@ export default function App() {
 
         <Composer
           status={activeStatus}
+          replyInFlight={replyInFlight}
           input={input}
           onChangeInput={setInput}
           onSend={send}
@@ -380,11 +363,11 @@ export default function App() {
             void toggleOpenMic()
           }}
           voiceError={voiceError}
-          showCancel={activeMessages.some((m) => m.role === 'assistant' && m.streaming)}
+          showCancel={replyInFlight}
           onCancel={() => disconnectConversation(activeId)}
         />
       </main>
-      <div
+      {inspectorMode === 'expanded' ? <div
         className="cw-inspectorShell"
         style={
           inspectorMode === 'expanded'
@@ -398,12 +381,15 @@ export default function App() {
             onMouseDown={() => setResizingPane('inspector')}
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize right sidebar"
+            aria-label={tr('resize_right_sidebar')}
           />
         ) : null}
         <Inspector
           mode={inspectorMode}
-          onToggle={() => setInspectorMode((m) => (m === 'expanded' ? 'collapsed' : 'expanded'))}
+          onToggle={() => {
+            setInspectorMode('collapsed')
+            document.getElementById('console-details-toggle')?.focus()
+          }}
           active={active ?? null}
           targetText={activeTargetText}
           status={activeStatus}
@@ -412,103 +398,45 @@ export default function App() {
           voiceRecording={voiceRecording}
           voiceError={voiceError}
         />
-      </div>
+      </div> : null}
       {isConnectOpen ? (
         <ConnectDrawer
-          tab={connectTab}
           tasks={tasks}
-          instances={instances}
-          executions={executions}
           selectedTaskId={selectedTaskId}
-          selectedInstanceId={selectedInstanceId}
-          selectedExecutionId={selectedExecutionId}
           endpointSearch={endpointSearch}
           selectedGatewayEndpoint={selectedGatewayEndpoint}
           loading={connectLoading}
           error={connectError}
           status={activeStatus}
-          onChangeTab={setConnectTab}
           onClose={() => {
             setIsConnectOpen(false)
             setConnectError('')
           }}
           onOpenInfo={() =>
             void openInfoDialog({
-              taskId: connectTab === 'endpoint' ? selectedEndpointTaskId.trim() : selectedTaskId.trim(),
-              instanceId: connectTab === 'endpoint' ? '' : selectedInstanceId.trim(),
-              executionId: connectTab === 'endpoint' ? '' : selectedExecutionId.trim(),
+              taskId: selectedTaskId.trim(),
+              gatewayEndpoint: selectedGatewayEndpoint.trim(),
             })
           }
-          onChangeTask={(taskId) => {
-            setSelectedTaskId(taskId)
-            setSelectedInstanceId('')
-            setSelectedExecutionId('')
-            setInstances([])
-            setExecutions([])
-            if (!taskId.trim()) return
-            setConnectError('')
-            setConnectLoading(true)
-            void fetchTaskInstances(taskId.trim())
-              .then((ins) => setInstances(ins))
-              .catch((e) => setConnectError(String(e instanceof Error ? e.message : e)))
-              .finally(() => setConnectLoading(false))
-          }}
-          onChangeInstance={(instanceId) => {
-            setSelectedInstanceId(instanceId)
-            setSelectedExecutionId('')
-            setExecutions([])
-            if (!instanceId.trim()) return
-            setConnectError('')
-            setConnectLoading(true)
-            void fetchInstanceExecutions(instanceId.trim())
-              .then((ex) => setExecutions(ex))
-              .catch((e) => setConnectError(String(e instanceof Error ? e.message : e)))
-              .finally(() => setConnectLoading(false))
-          }}
-          onChangeExecution={setSelectedExecutionId}
           onChangeEndpointSearch={setEndpointSearch}
           onSelectEndpoint={(e) => {
             setSelectedGatewayEndpoint(e.gatewayEndpoint)
-            setSelectedEndpointTaskId(e.taskId)
+            setSelectedTaskId(e.taskId)
           }}
           onConnect={async () => {
             if (!activeId) return
-            if (connectTab === 'endpoint') {
-              const endpoint = selectedGatewayEndpoint.trim()
-              if (!endpoint) {
-                setConnectError('Please select an endpoint')
-                return
-              }
-              patchActiveConversation({
-                connect_kind: 'endpoint',
-                taskId: selectedEndpointTaskId.trim(),
-                instanceId: '',
-                executionId: '',
-                gatewayEndpoint: endpoint,
-              })
-              setIsConnectOpen(false)
-              setConnectError('')
-              await conn.connectTo(activeId, { kind: 'endpoint', gatewayEndpoint: endpoint })
-              return
-            }
-
-            const taskId = selectedTaskId.trim()
-            const instanceId = selectedInstanceId.trim()
-            const executionId = selectedExecutionId.trim()
-            if (!executionId) {
-              setConnectError('Please select an execution')
+            const endpoint = selectedGatewayEndpoint.trim()
+            if (!endpoint) {
+              setConnectError(i18n.t('console:message_please_select_an_endpoint'))
               return
             }
             patchActiveConversation({
-              connect_kind: 'execution',
-              taskId,
-              instanceId,
-              executionId,
-              gatewayEndpoint: '',
+              taskId: selectedTaskId.trim(),
+              gatewayEndpoint: endpoint,
             })
             setIsConnectOpen(false)
             setConnectError('')
-            await conn.connectTo(activeId, { kind: 'execution', executionId })
+            await conn.connectTo(activeId, { kind: 'endpoint', gatewayEndpoint: endpoint })
           }}
         />
       ) : null}
@@ -518,7 +446,6 @@ export default function App() {
           loading={infoLoading}
           error={infoError}
           task={infoTask}
-          execution={infoExecution}
           onClose={() => {
             setIsInfoOpen(false)
             setInfoError('')

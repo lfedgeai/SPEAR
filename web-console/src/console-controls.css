@@ -1,0 +1,33 @@
+/* Application layout only; shared primitives own control density.
+   仅定义应用布局；控件密度由共享基础组件负责。 */
+.cw-headerRight > label {
+  height: var(--control-height);
+  padding-block: 0;
+  border-radius: var(--control-radius);
+}
+.cw-headerRight select { height: 100%; border: 0; box-shadow: none; font-size: 0.875rem; }
+.cw-copyIdentifier button { min-height: var(--control-compact); }
+.cw-actionPopover {
+  position: fixed;
+  z-index: 35;
+  display: grid;
+  gap: 2px;
+  min-width: 144px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--cw-border);
+  border-radius: 8px;
+  background: var(--cw-modalBg);
+  box-shadow: 0 8px 24px var(--cw-shadow);
+}
+.cw-actionItem { justify-content: flex-start; width: 100%; }
+.cw-actionDanger { color: var(--action-danger); }
+.cw-actionDanger:hover { background: color-mix(in srgb, var(--action-danger) 10%, transparent); }
+.cw-actionPopover button:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: -2px; }
+/* Enlarge actual hit targets on touch input, not just the visible glyph.
+   触屏扩大实际点击区域，而不只是放大图标。 */
+@media (pointer: coarse) {
+  .cw-convSelect, .cw-endpointItem, .cw-sessionChoice { min-height: 44px; min-width: 44px; }
+}

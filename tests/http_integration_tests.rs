@@ -26,7 +26,11 @@ mod http_test_utils {
     use tonic::transport::Server;
 
     /// Create a test gRPC server / 创建测试gRPC服务器
-    pub async fn create_test_grpc_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    pub async fn create_test_grpc_server() -> (
+        SocketAddr,
+        tokio::task::JoinHandle<()>,
+        Arc<spear_next::sms::object_consumers::ObjectConsumerRepository>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
@@ -35,7 +39,10 @@ mod http_test_utils {
             ..Default::default()
         };
         let service =
-            spear_next::sms::service::SmsServiceImpl::with_storage_config(&storage_config).await;
+            spear_next::sms::service::SmsServiceImpl::with_storage_config(&storage_config)
+                .await
+                .unwrap();
+        let consumers = service.object_consumer_repository();
 
         let handle = tokio::spawn(async move {
             let service_node = service.clone();
@@ -52,13 +59,13 @@ mod http_test_utils {
         // Wait for server to start / 等待服务器启动
         sleep(Duration::from_millis(500)).await;
 
-        (addr, handle)
+        (addr, handle, consumers)
     }
 
     /// Create a test HTTP server / 创建测试HTTP服务器
     pub async fn create_test_http_server() -> (TestServer, tokio::task::JoinHandle<()>) {
         // Start a test gRPC server / 启动测试gRPC服务器
-        let (grpc_addr, grpc_handle) = create_test_grpc_server().await;
+        let (grpc_addr, grpc_handle, consumers) = create_test_grpc_server().await;
 
         // Connect to the test gRPC server / 连接到测试gRPC服务器
         let channel = tonic::transport::Channel::from_shared(format!("http://{}", grpc_addr))
@@ -111,6 +118,9 @@ mod http_test_utils {
             .to_string_lossy()
             .to_string();
         let state = GatewayState {
+            object_consumer_repository: consumers,
+            project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+            project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
             config: Arc::new(SmsConfig::default()),
             node_client: sms_client,
             task_client,
@@ -128,11 +138,11 @@ mod http_test_utils {
             backend_registry_client,
             ai_backend_control_plane_client,
             admin_credential_client,
-            stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-            execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+            execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
             cancel_token: CancellationToken::new(),
             max_upload_bytes: 64 * 1024 * 1024,
-            blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+            blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+            session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
         };
         let app = create_gateway_router(state);
         (
@@ -264,7 +274,8 @@ async fn test_http_node_lifecycle() {
     use tower::ServiceExt;
 
     // Create a new state for native test / 为原生测试创建新的状态
-    let (grpc_addr_filter, _grpc_handle_filter) = http_test_utils::create_test_grpc_server().await;
+    let (grpc_addr_filter, _grpc_handle_filter, consumers) =
+        http_test_utils::create_test_grpc_server().await;
     let channel_filter =
         tonic::transport::Channel::from_shared(format!("http://{}", grpc_addr_filter))
             .unwrap()
@@ -316,6 +327,9 @@ async fn test_http_node_lifecycle() {
         .to_string_lossy()
         .to_string();
     let filter_state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(channel_filter.clone()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel_filter.clone()),
         config: Arc::new(SmsConfig::default()),
         node_client: sms_client_filter,
         task_client: task_client_filter,
@@ -333,11 +347,11 @@ async fn test_http_node_lifecycle() {
         backend_registry_client: backend_registry_client_filter,
         ai_backend_control_plane_client: ai_backend_control_plane_client_filter,
         admin_credential_client: admin_credential_client_filter,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(filter_objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(filter_objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
 
     let filter_app = create_gateway_router(filter_state);
@@ -428,7 +442,8 @@ async fn test_http_resource_management() {
     // 5. List resources with node UUID filter / 按节点UUID过滤列出资源
     // Use native Axum testing for query parameters due to axum-test limitations
     // 由于 axum-test 的限制，对查询参数使用原生 Axum 测试
-    let (grpc_addr_filter, _grpc_handle_filter) = http_test_utils::create_test_grpc_server().await;
+    let (grpc_addr_filter, _grpc_handle_filter, consumers) =
+        http_test_utils::create_test_grpc_server().await;
     let channel_filter =
         tonic::transport::Channel::from_shared(format!("http://{}", grpc_addr_filter))
             .unwrap()
@@ -480,6 +495,9 @@ async fn test_http_resource_management() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(channel_filter.clone()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel_filter.clone()),
         config: Arc::new(SmsConfig::default()),
         node_client: sms_client_filter,
         task_client: task_client_filter,
@@ -497,11 +515,11 @@ async fn test_http_resource_management() {
         backend_registry_client: backend_registry_client_filter,
         ai_backend_control_plane_client: ai_backend_control_plane_client_filter,
         admin_credential_client: admin_credential_client_filter,
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_gateway_router(state);
 

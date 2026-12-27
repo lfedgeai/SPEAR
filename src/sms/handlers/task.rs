@@ -27,6 +27,8 @@ use crate::sms::{parse_task_priority_public_str, parse_task_status_public_str, F
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct RegisterTaskParams {
+    /// Required project ownership / 必填项目归属
+    pub project_id: String,
     pub name: String,
     pub description: Option<String>,
     pub priority: Option<String>, // "low", "normal", "high"
@@ -59,6 +61,7 @@ pub struct TaskExecutableParams {
 
 #[derive(Debug, Deserialize)]
 pub struct ListTasksParams {
+    pub project_id: Option<String>,
     pub status: Option<String>, // "unknown", "registered", "active", "inactive", "deleting"
     pub priority: Option<String>, // "low", "normal", "high"
     pub limit: Option<i32>,
@@ -106,6 +109,7 @@ pub async fn register_task(
         .unwrap_or(TaskPriority::Normal as i32);
 
     let request = Request::new(build_register_task_request(RegisterTaskSpec {
+        project_id: params.project_id,
         name: params.name.clone(),
         description: params
             .description
@@ -187,6 +191,7 @@ pub async fn list_tasks(
         .to_i32();
 
     let request = Request::new(ListTasksRequest {
+        project_id: params.project_id.unwrap_or_default(),
         status_filter,
         priority_filter,
         limit: params.limit.unwrap_or(100),
@@ -200,9 +205,12 @@ pub async fn list_tasks(
         Ok(response) => {
             let resp = response.into_inner();
             let tasks = resp
-                .tasks
+                .items
                 .into_iter()
-                .map(task_to_public_response)
+                .filter_map(|item| {
+                    item.task
+                        .map(|task| task_to_public_response(task, item.operational_state))
+                })
                 .collect();
 
             Ok(Json(ListTasksResponse {
@@ -235,8 +243,17 @@ pub async fn get_task(
     match gateway_state.task_client.clone().get_task(request).await {
         Ok(response) => {
             let resp = response.into_inner();
-            if let Some(task) = resp.task {
-                Ok(Json(task_to_public_response(task)))
+            if let Some(item) = resp.item {
+                if let Some(task) = item.task {
+                    return Ok(Json(task_to_public_response(task, item.operational_state)));
+                }
+                Err((
+                    StatusCode::NOT_FOUND,
+                    Json(ErrorResponse {
+                        error: "TASK_NOT_FOUND".to_string(),
+                        message: "Task view is incomplete".to_string(),
+                    }),
+                ))
             } else {
                 Err((
                     StatusCode::NOT_FOUND,

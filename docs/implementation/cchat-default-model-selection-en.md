@@ -7,9 +7,9 @@ This document describes how the current CChat (`cchat_*` hostcalls) implementati
 In CChat, the request `model` comes from session params:
 
 - The WASM guest sets `{"key":"model","value":"..."}` via `cchat_ctl(SET_PARAM)`
-- Or the WASM-C sample (`samples/wasm-c/chat_completion.c`) selects a model at build time and calls `sp_cchat_set_param_string(fd, "model", model)`
+- Or the WASM-C sample (`examples/guests/c/chat_completion.c`) selects a model at build time and calls `sp_cchat_set_param_string(fd, "model", model)`
 
-Normalization writes this model into `CanonicalRequestEnvelope.payload` and it participates in routing and backend invocation.
+Normalization writes this model into `AiRequest.payload` and it participates in routing and backend invocation.
 
 ## 2. backend.model binding (model-bound backends)
 
@@ -18,7 +18,8 @@ Normalization writes this model into `CanonicalRequestEnvelope.payload` and it p
 ```toml
 [[spearlet.ai.backends]]
 name = "openai-chat"
-kind = "chat_http"
+api_profile = "chat_http"
+provider_name = "openai"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 model = "gpt-4o-mini"

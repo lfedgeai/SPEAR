@@ -169,7 +169,10 @@ impl KvMcpRegistryRepository {
 
     /// Delete one MCP server record / 删除一条 MCP server 记录
     pub async fn delete_server(&self, server_id: &str) -> Result<bool, SmsError> {
-        self.kv.delete(&keys::mcp_server(server_id)).await
+        self.kv
+            .delete(&keys::mcp_server(server_id))
+            .await
+            .map_err(SmsError::from)
     }
 
     /// List all persisted MCP servers / 列出所有已持久化的 MCP server

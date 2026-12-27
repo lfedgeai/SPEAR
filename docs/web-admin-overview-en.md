@@ -33,7 +33,8 @@ This document summarizes the current Web Admin in `spear-next`.
 - Execution history page
   - execution detail pages can now `Delete history` for terminal runs, which permanently removes the archived record, logs, captures, and artifacts
   - history table rows also expose a delete action so operators can clean archive entries without opening each run first
-- Dashboard overview page with stats cards (total, online, offline, recent 60s)
+- [Global Dashboard](dashboard-en.md) with six inventory cards, instance/node health
+  charts, attention items and MCP catalog counts; unavailable data is never replaced by zero
 - SSE stream `GET /admin/api/nodes/stream`
   - For testing: `?once=true` returns a single snapshot event
 - Theme toggle (Dark/Light)
@@ -75,6 +76,7 @@ This document summarizes the current Web Admin in `spear-next`.
 - `GET /admin/api/nodes` → JSON list with `uuid`, `name`, `ip_address`, `port`, `status`, `last_heartbeat`, `registered_at`
 - `GET /admin/api/nodes/:uuid` → Node + optional resource info
 - `GET /admin/api/stats` → counts (total/online/offline/recent_60s)
+- `GET /admin/api/dashboard` → global inventory and health with independent source availability
 - `GET /admin/api/nodes/stream[?once=true]` → SSE snapshot events
 - `GET /admin/api/ai-model-views` → unified read-model view of AI Models (provider/model/hosting aggregation with placement/runtime details)
 - `GET /admin/api/ai-backends` → canonical AI backend list (control-plane write resources)
@@ -135,6 +137,7 @@ If you add an “API key configuration” component to Web Admin, design it as �
 
 - Integration test for SSE uses `?once=true` to avoid blocking
 - Frontend includes Playwright UI tests (`make test-ui`)
+- Web Admin and SPEAR Console now both load a shared frontend Vitest jsdom helper from `frontend-test/jsdom-polyfills.ts`, so geometry polyfills such as the CodeMirror `Range` fallback stay centralized instead of drifting between apps
 
 ## Current UX Notes
 

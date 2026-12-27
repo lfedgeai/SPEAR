@@ -1,8 +1,15 @@
 # KV Abstraction Layer
 
+Current error contract: [KV error boundary](kv-error-boundary-en.md).
+
+> Historical API reference below. The current backend set is RocksDB and Memory;
+> Sled, evmap, `KvStoreType` and global/environment factories have been removed.
+> Use the [current consolidation guide](storage-backend-cleanup-en.md) for
+> construction, configuration, data safety and build commands.
+
 ## Overview
 
-The KV (Key-Value) abstraction layer provides a unified interface for different storage backends in the spear-next project. This abstraction allows the system to seamlessly switch between different storage implementations while maintaining consistent API semantics.
+The KV (Key-Value) abstraction layer provides a unified interface for the current storage backends in the project. The active backend set is now RocksDB plus Memory. Historical references to Sled, evmap, the old factory, or removed environment-based creation paths are retained only for migration context.
 
 ## Architecture
 
@@ -10,7 +17,7 @@ The KV (Key-Value) abstraction layer provides a unified interface for different 
 
 1. **KvStore Trait**: The main abstraction interface that defines all storage operations
 2. **MemoryKvStore**: In-memory implementation for testing and development
-3. **SledKvStore**: Persistent storage implementation using Sled database
+3. **RocksDbKvStore**: Persistent storage implementation used by current deployments
 4. **Serialization Module**: Helper functions for data serialization and key generation
 
 ### Key Features
@@ -23,29 +30,56 @@ The KV (Key-Value) abstraction layer provides a unified interface for different 
 
 ## API Reference
 
+### Bounded Pages and Atomic Commits
+
+`scan_prefix_page(prefix, after_key, limit, reverse)` accepts an exclusive cursor
+inside the prefix and at most 1024 entries. Zero returns an empty page; invalid
+cursors and larger limits are rejected. UTF-8 keys, including NUL characters,
+are ordered lexicographically. Pages are not a multi-page snapshot. Memory and
+RocksDB seek to the range and apply the limit before copying results. Older
+notes that mention Sled or evmap describe removed backends, not the current
+implementation.
+
+`apply_atomic(&[KvMutation])` applies ordered puts and deletes together. Batches
+are limited to 1024 operations and 16 MiB of combined key/value bytes before
+backend allocation. RocksDB uses a native WriteBatch with synchronous WAL.
+Memory remains volatile. Unsupported
+backends reject the operation, without a sequential-write fallback.
+`Rejected` means no writes started; `Unknown` must not be treated as rollback.
+Native blocking writes continue after cancellation, so repository coordinators
+must retain their domain lock through completion before using this API.
+
+The factory honors `max_cache_size_mb` (positive integer, default 64 MiB **per
+database**). RocksDB separately allows two 16 MiB write buffers. These settings
+do not bound total RSS, compaction memory, operating-system cache, individual
+stored values or simultaneous requests. SMS overrides this per-instance default
+using its [combined admin/event budget](sms-cache-budget-en.md), default 64 MiB total.
+Repository query migration remains separate work; this foundation alone does not make
+existing full scans bounded. See the [storage proposal](metadata-storage-cache-design-en.md).
+
 ### KvStore Trait
 
 ```rust
 #[async_trait]
 pub trait KvStore: Send + Sync + Debug {
     // Basic CRUD operations
-    async fn get(&self, key: &KvKey) -> Result<Option<KvValue>, SmsError>;
-    async fn put(&self, key: &KvKey, value: &KvValue) -> Result<(), SmsError>;
-    async fn delete(&self, key: &KvKey) -> Result<bool, SmsError>;
-    async fn exists(&self, key: &KvKey) -> Result<bool, SmsError>;
+    async fn get(&self, key: &KvKey) -> Result<Option<KvValue>, KvError>;
+    async fn put(&self, key: &KvKey, value: &KvValue) -> Result<(), KvError>;
+    async fn delete(&self, key: &KvKey) -> Result<bool, KvError>;
+    async fn exists(&self, key: &KvKey) -> Result<bool, KvError>;
     
     // Query operations
-    async fn keys_with_prefix(&self, prefix: &str) -> Result<Vec<KvKey>, SmsError>;
-    async fn range(&self, options: &RangeOptions) -> Result<Vec<KvPair>, SmsError>;
-    async fn all(&self) -> Result<Vec<KvPair>, SmsError>;
+    async fn keys_with_prefix(&self, prefix: &str) -> Result<Vec<KvKey>, KvError>;
+    async fn range(&self, options: &RangeOptions) -> Result<Vec<KvPair>, KvError>;
+    async fn all(&self) -> Result<Vec<KvPair>, KvError>;
     
     // Utility operations
-    async fn count(&self) -> Result<usize, SmsError>;
-    async fn clear(&self) -> Result<(), SmsError>;
+    async fn count(&self) -> Result<usize, KvError>;
+    async fn clear(&self) -> Result<(), KvError>;
     
     // Batch operations
-    async fn batch_put(&self, pairs: &[KvPair]) -> Result<(), SmsError>;
-    async fn batch_delete(&self, keys: &[KvKey]) -> Result<usize, SmsError>;
+    async fn batch_put(&self, pairs: &[KvPair]) -> Result<(), KvError>;
+    async fn batch_delete(&self, keys: &[KvKey]) -> Result<usize, KvError>;
 }
 ```
 
@@ -151,20 +185,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-### Using Sled Backend
+### Using RocksDB Backend
 
 ```rust
-use spear_next::storage::{SledKvStore, KvStore, create_kv_store, KvStoreType};
+use spear_next::storage::{KvStore, create_kv_store_from_config, KvStoreConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Create Sled store directly
-    let store = SledKvStore::new("/tmp/test_db")?;
-    
-    // Or use the factory function
-    let store = create_kv_store(KvStoreType::Sled { 
-        path: "/tmp/test_db".to_string() 
-    })?;
+    let config = KvStoreConfig::rocksdb("/tmp/test_db");
+    let store = create_kv_store_from_config(&config).await?;
     
     // Use the same API as MemoryKvStore
     store.put(&"persistent_key".to_string(), &b"persistent_value".to_vec()).await?;
@@ -204,26 +233,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Cons**: Data is lost on restart, limited by available RAM
 - **Use Case**: Testing, development, temporary caching
 
-### SledKvStore
-- **Pros**: Persistent storage, good performance, ACID transactions
+### RocksDbKvStore
+- **Pros**: Persistent storage, atomic batch writes, production-path durability
 - **Cons**: Disk I/O overhead, requires file system access
 - **Use Case**: Production environments, data persistence requirements
 
 ## Error Handling
 
-All KV operations return `Result<T, SmsError>` where `SmsError` provides detailed error information:
+All KV operations return `Result<T, KvError>` where `KvError` provides detailed error information:
 
 ```rust
-use spear_next::common::error::SmsError;
+use spear_next::storage::KvError;
 
 match store.get(&key).await {
     Ok(Some(value)) => println!("Found value: {:?}", value),
     Ok(None) => println!("Key not found"),
-    Err(SmsError::SerializationError { message }) => {
-        eprintln!("Serialization error: {}", message);
+    Err(KvError::Codec { context, source }) => {
+        eprintln!("Serialization error: {context}: {source}");
     },
-    Err(SmsError::StorageError { message }) => {
-        eprintln!("Storage error: {}", message);
+    Err(KvError::Backend { context, source }) => {
+        eprintln!("Storage error: {context}: {source}");
     },
     Err(e) => eprintln!("Other error: {:?}", e),
 }
@@ -238,26 +267,23 @@ The KV abstraction layer includes a comprehensive test suite covering basic func
 # Run all basic KV tests
 cargo test storage::kv
 
-# Tests with Sled feature
-cargo test storage::kv --features sled
-
 # Run NodeRegistry integration tests
-cargo test common::node --features sled
+cargo test common::node
 ```
 
 ### Integration Tests
 ```bash
 # Run KV storage integration tests (cross-backend compatibility, performance comparison, concurrent operations, etc.)
-cargo test --test kv_storage_integration_tests --features sled
+cargo test --test kv_storage_integration_tests
 
 # Run KV storage edge case tests (error handling, large data processing, memory pressure testing, etc.)
-cargo test --test kv_storage_edge_cases --features sled
+cargo test --test kv_storage_edge_cases
 ```
 
 ### Test Coverage
 
 #### Integration Tests (kv_storage_integration_tests.rs)
-- **Cross-backend Compatibility**: Verify consistency between Memory and Sled backends
+- **Cross-backend Compatibility**: Verify consistency between Memory and RocksDB backends
 - **Performance Comparison**: Compare read/write performance across different backends
 - **Large Data Handling**: Test storage and retrieval of large key-value pairs
 - **Range Operations**: Verify prefix scanning and range query functionality
@@ -276,7 +302,7 @@ cargo test --test kv_storage_edge_cases --features sled
 - **Memory Pressure Testing**: Test memory limits and pressure situations
 
 ### Test Features
-- **Multi-backend Support**: All tests run on both Memory and Sled backends
+- **Multi-backend Support**: Tests focus on the current Memory and RocksDB backends
 - **Async Testing**: Uses tokio for asynchronous operation testing
 - **Timeout Protection**: Prevents long-running tests from blocking
 - **Resource Cleanup**: Automatic cleanup of test data and temporary files

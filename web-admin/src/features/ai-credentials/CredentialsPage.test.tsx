@@ -4,7 +4,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockListCredentials = vi.fn()
@@ -18,6 +18,7 @@ vi.mock('@/api/credentials', () => ({
 }))
 
 import CredentialsPage from '@/features/ai-credentials/CredentialsPage'
+import { setLanguagePreference } from '@spear/web-ui/i18n/runtime'
 
 function renderPage() {
   const client = new QueryClient({
@@ -32,6 +33,7 @@ function renderPage() {
 
 describe('CredentialsPage', () => {
   beforeEach(() => {
+    setLanguagePreference('en')
     mockDeleteCredential.mockReset()
     mockUpsertCredential.mockReset()
     mockListCredentials.mockReset()
@@ -56,6 +58,7 @@ describe('CredentialsPage', () => {
   afterEach(() => {
     vi.clearAllMocks()
     cleanup()
+    setLanguagePreference('en')
   })
 
   it('requests server-side credential filters and pagination', async () => {
@@ -97,6 +100,7 @@ describe('CredentialsPage', () => {
     renderPage()
 
     await screen.findByText('cred-1')
+    expect(within(screen.getByLabelText('Resource summary')).getByText('25').textContent).toBe('25')
     expect(mockListCredentials).toHaveBeenNthCalledWith(1, {
       q: '',
       status: 'all',
@@ -109,11 +113,48 @@ describe('CredentialsPage', () => {
     })
 
     await screen.findByText('cred-21')
+    // Overall counts must not shrink to the six matching results.
+    // 全量统计不能缩减为六条匹配结果。
+    const summary = screen.getByLabelText('Resource summary')
+    expect(within(summary).getByText('25').textContent).toBe('25')
+    expect(within(summary).getByText('18').textContent).toBe('18')
+    expect(within(summary).getByText('7').textContent).toBe('7')
     expect(mockListCredentials).toHaveBeenNthCalledWith(2, {
       q: 'cred-21',
       status: 'all',
       limit: 20,
       offset: 0,
     })
+  })
+
+  it('does not display zero while credential statistics are still loading', () => {
+    mockListCredentials.mockReturnValue(new Promise(() => {}))
+    renderPage()
+    const summary = screen.getByLabelText('Resource summary')
+    expect(within(summary).getAllByLabelText('Loading count')).toHaveLength(3)
+    expect(within(summary).queryByText('0')).toBeNull()
+  })
+
+  it.each([
+    { success: false, enabled_count: 0, disabled_count: 0 },
+    { success: true },
+  ])('keeps failed or incomplete credential aggregates unavailable: %j', async response => {
+    mockListCredentials.mockResolvedValue(response)
+    renderPage()
+    const summary = screen.getByLabelText('Resource summary')
+    expect(await within(summary).findAllByLabelText('Statistics unavailable')).toHaveLength(3)
+    expect(within(summary).queryByText('0')).toBeNull()
+  })
+
+  it('switches summary labels without resetting an open credential draft', async () => {
+    renderPage()
+    await screen.findByText('cred-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    const name = screen.getByPlaceholderText('e.g. openai-default')
+    fireEvent.change(name, { target: { value: 'Draft <&>' } })
+    act(() => setLanguagePreference('zh'))
+    expect(screen.getByLabelText('资源概况').querySelector('dt')?.textContent).toBe('总计')
+    expect((name as HTMLInputElement).value).toBe('Draft <&>')
+    expect(mockListCredentials).toHaveBeenCalledTimes(1)
   })
 })

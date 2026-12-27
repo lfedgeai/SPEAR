@@ -4,9 +4,6 @@ use std::collections::BTreeMap;
 
 use prost_types::{value::Kind as ProstValueKind, Struct as ProstStruct, Value as ProstValue};
 
-use crate::ai_backend_types::{
-    CanonicalBackendDesiredState, CanonicalBackendHosting, CanonicalBackendManagementMode,
-};
 use crate::proto::sms::{
     AiBackendDesiredState, AiBackendHosting, AiBackendManagementMode,
     AiBackendNodeStatus as ProtoAiBackendNodeStatus,
@@ -15,9 +12,9 @@ use crate::proto::sms::{
     AiBackendRecord as ProtoAiBackendRecord, BackendSpec,
 };
 use crate::sms::ai_backends::model::{
-    AiBackendDesiredStateModel, AiBackendHostingModel, AiBackendManagementModeModel,
     AiBackendNodeRuntimeStatusModel, AiBackendNodeStatusRecordModel, AiBackendPlacementRecordModel,
-    AiBackendRecordModel, AiBackendSpecModel,
+    AiBackendRecordModel, AiBackendSpecModel, BackendDesiredState, BackendHosting,
+    BackendManagementMode,
 };
 use crate::sms::services::error::SmsError;
 
@@ -26,14 +23,14 @@ pub fn proto_backend_from_domain(record: &AiBackendRecordModel) -> ProtoAiBacken
     ProtoAiBackendRecord {
         backend_id: record.backend_id.clone(),
         display_name: record.display_name.clone(),
-        provider: record.provider.clone(),
+        provider_name: record.provider_name.clone(),
         model: record.model.clone(),
         hosting: proto_hosting_from_domain(record.hosting) as i32,
-        backend_kind: record.backend_kind.clone(),
+        api_profile: record.api_profile.clone(),
         desired_state: proto_desired_state_from_domain(record.desired_state) as i32,
         management_mode: proto_management_mode_from_domain(record.management_mode) as i32,
         credential_ref: record.credential_ref.clone(),
-        spec: Some(proto_backend_spec_from_domain(&record.spec)),
+        spec: Some(proto_backend_spec_from_domain(&record.spec, record.hosting)),
         labels: record.labels.clone().into_iter().collect(),
         metadata: Some(proto_struct_from_json(&record.metadata)),
         generation: record.generation,
@@ -49,10 +46,10 @@ pub fn domain_backend_from_proto(
     Ok(AiBackendRecordModel {
         backend_id: record.backend_id.clone(),
         display_name: record.display_name.clone(),
-        provider: record.provider.clone(),
+        provider_name: record.provider_name.clone(),
         model: record.model.clone(),
         hosting: domain_hosting_from_proto(record.hosting)?,
-        backend_kind: record.backend_kind.clone(),
+        api_profile: record.api_profile.clone(),
         desired_state: domain_desired_state_from_proto(record.desired_state)?,
         management_mode: domain_management_mode_from_proto(record.management_mode)?,
         credential_ref: record.credential_ref.clone(),
@@ -148,20 +145,27 @@ pub fn domain_status_from_proto(
     })
 }
 
-/// Convert a domain backend spec into proto / 把领域 backend spec 转换为 proto
-pub fn proto_backend_spec_from_domain(spec: &AiBackendSpecModel) -> BackendSpec {
+/// Project the record's hosting into the runtime spec without duplicating domain state.
+/// 将 record 的 hosting 投影到运行时 spec，不重复存储领域状态。
+pub fn proto_backend_spec_from_domain(
+    spec: &AiBackendSpecModel,
+    hosting: BackendHosting,
+) -> BackendSpec {
     BackendSpec {
         name: spec.name.clone(),
-        kind: spec.kind.clone(),
+        api_profile: spec.api_profile.clone(),
         operations: spec.operations.clone(),
         features: spec.features.clone(),
         transports: spec.transports.clone(),
         weight: spec.weight,
         priority: spec.priority,
         base_url: spec.base_url.clone(),
-        provider: spec.provider.clone(),
+        provider_name: spec.provider_name.clone(),
         model: spec.model.clone(),
-        hosting: 0,
+        hosting: match hosting {
+            BackendHosting::Remote => crate::proto::sms::BackendHosting::Remote as i32,
+            BackendHosting::Local => crate::proto::sms::BackendHosting::NodeLocal as i32,
+        },
         credential_ref: spec.credential_ref.clone(),
         origin: spec.origin,
         deployment_id: spec.deployment_id.clone(),
@@ -172,14 +176,14 @@ pub fn proto_backend_spec_from_domain(spec: &AiBackendSpecModel) -> BackendSpec 
 pub fn domain_backend_spec_from_proto(spec: &BackendSpec) -> AiBackendSpecModel {
     AiBackendSpecModel {
         name: spec.name.clone(),
-        kind: spec.kind.clone(),
+        api_profile: spec.api_profile.clone(),
         operations: spec.operations.clone(),
         features: spec.features.clone(),
         transports: spec.transports.clone(),
         weight: spec.weight,
         priority: spec.priority,
         base_url: spec.base_url.clone(),
-        provider: spec.provider.clone(),
+        provider_name: spec.provider_name.clone(),
         model: spec.model.clone(),
         credential_ref: spec.credential_ref.clone(),
         origin: spec.origin,
@@ -259,62 +263,33 @@ fn number_json_from_f64(value: f64) -> serde_json::Value {
 }
 
 /// Convert a domain hosting enum into proto / 把领域 hosting 枚举转换为 proto
-fn proto_hosting_from_domain(value: AiBackendHostingModel) -> AiBackendHosting {
-    match value {
-        AiBackendHostingModel::Remote => AiBackendHosting::Remote,
-        AiBackendHostingModel::Local => AiBackendHosting::Local,
-    }
+fn proto_hosting_from_domain(value: BackendHosting) -> AiBackendHosting {
+    value.to_proto_enum()
 }
 
 /// Convert a proto hosting enum into domain / 把 proto hosting 枚举转换为领域
-fn domain_hosting_from_proto(value: i32) -> Result<AiBackendHostingModel, SmsError> {
-    match CanonicalBackendHosting::from_proto_i32(value) {
-        CanonicalBackendHosting::Remote => Ok(AiBackendHostingModel::Remote),
-        CanonicalBackendHosting::Local => Ok(AiBackendHostingModel::Local),
-        CanonicalBackendHosting::Unknown(_) => Err(SmsError::InvalidRequest(
-            "invalid ai backend hosting".to_string(),
-        )),
-    }
+fn domain_hosting_from_proto(value: i32) -> Result<BackendHosting, SmsError> {
+    BackendHosting::from_proto_i32(value).map_err(SmsError::InvalidRequest)
 }
 
 /// Convert a domain desired-state enum into proto / 把领域期望状态枚举转换为 proto
-fn proto_desired_state_from_domain(value: AiBackendDesiredStateModel) -> AiBackendDesiredState {
-    match value {
-        AiBackendDesiredStateModel::Enabled => AiBackendDesiredState::Enabled,
-        AiBackendDesiredStateModel::Disabled => AiBackendDesiredState::Disabled,
-    }
+fn proto_desired_state_from_domain(value: BackendDesiredState) -> AiBackendDesiredState {
+    value.to_proto_enum()
 }
 
 /// Convert a proto desired-state enum into domain / 把 proto 期望状态枚举转换为领域
-pub fn domain_desired_state_from_proto(value: i32) -> Result<AiBackendDesiredStateModel, SmsError> {
-    match CanonicalBackendDesiredState::from_proto_i32(value) {
-        CanonicalBackendDesiredState::Enabled => Ok(AiBackendDesiredStateModel::Enabled),
-        CanonicalBackendDesiredState::Disabled => Ok(AiBackendDesiredStateModel::Disabled),
-        CanonicalBackendDesiredState::Unknown(_) => Err(SmsError::InvalidRequest(
-            "invalid ai backend desired state".to_string(),
-        )),
-    }
+pub fn domain_desired_state_from_proto(value: i32) -> Result<BackendDesiredState, SmsError> {
+    BackendDesiredState::from_proto_i32(value).map_err(SmsError::InvalidRequest)
 }
 
 /// Convert a domain management-mode enum into proto / 把领域管理模式枚举转换为 proto
-fn proto_management_mode_from_domain(
-    value: AiBackendManagementModeModel,
-) -> AiBackendManagementMode {
-    match value {
-        AiBackendManagementModeModel::SmsRemote => AiBackendManagementMode::SmsRemote,
-        AiBackendManagementModeModel::SmsLocal => AiBackendManagementMode::SmsLocal,
-    }
+fn proto_management_mode_from_domain(value: BackendManagementMode) -> AiBackendManagementMode {
+    value.to_proto_enum()
 }
 
 /// Convert a proto management-mode enum into domain / 把 proto 管理模式枚举转换为领域
-fn domain_management_mode_from_proto(value: i32) -> Result<AiBackendManagementModeModel, SmsError> {
-    match CanonicalBackendManagementMode::from_proto_i32(value) {
-        CanonicalBackendManagementMode::SmsRemote => Ok(AiBackendManagementModeModel::SmsRemote),
-        CanonicalBackendManagementMode::SmsLocal => Ok(AiBackendManagementModeModel::SmsLocal),
-        CanonicalBackendManagementMode::Unknown(_) => Err(SmsError::InvalidRequest(
-            "invalid ai backend management mode".to_string(),
-        )),
-    }
+fn domain_management_mode_from_proto(value: i32) -> Result<BackendManagementMode, SmsError> {
+    BackendManagementMode::from_proto_i32(value).map_err(SmsError::InvalidRequest)
 }
 
 /// Convert a domain node status enum into proto / 把领域节点状态枚举转换为 proto
@@ -351,7 +326,7 @@ fn domain_node_status_from_proto(value: i32) -> Result<AiBackendNodeRuntimeStatu
 mod tests {
     use super::*;
     use crate::sms::ai_backends::model::{
-        AiBackendDesiredStateModel, AiBackendHostingModel, AiBackendManagementModeModel,
+        BackendDesiredState, BackendHosting, BackendManagementMode,
     };
 
     #[test]
@@ -359,23 +334,23 @@ mod tests {
         let domain = AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "openai-compatible".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: Some("cred-1".to_string()),
             spec: AiBackendSpecModel {
                 name: "backend-1".to_string(),
-                kind: "openai-compatible".to_string(),
-                operations: vec!["chat".to_string()],
+                api_profile: "chat_http".to_string(),
+                operations: vec!["chat_completions".to_string()],
                 features: vec!["stream".to_string()],
                 transports: vec!["http".to_string()],
                 weight: 1,
                 priority: 0,
                 base_url: "https://example.com".to_string(),
-                provider: "openai".to_string(),
+                provider_name: "openai".to_string(),
                 model: "gpt-4.1".to_string(),
                 credential_ref: "cred-1".to_string(),
                 origin: 0,
@@ -388,12 +363,29 @@ mod tests {
             updated_at_ms: 1,
         };
 
-        let proto = proto_backend_from_domain(&domain);
-        let roundtrip = domain_backend_from_proto(&proto).unwrap();
-
-        assert_eq!(roundtrip.metadata, domain.metadata);
-        assert_eq!(roundtrip.labels, domain.labels);
-        assert_eq!(roundtrip.backend_id, domain.backend_id);
+        // Record hosting is the single source for both control-plane and runtime enums.
+        // record hosting 是控制面与运行时枚举的唯一来源。
+        for (hosting, runtime_hosting) in [
+            (
+                BackendHosting::Remote,
+                crate::proto::sms::BackendHosting::Remote,
+            ),
+            (
+                BackendHosting::Local,
+                crate::proto::sms::BackendHosting::NodeLocal,
+            ),
+        ] {
+            let mut domain = domain.clone();
+            domain.hosting = hosting;
+            domain.management_mode = BackendManagementMode::default_for_hosting(hosting);
+            let proto = proto_backend_from_domain(&domain);
+            assert_eq!(
+                proto.spec.as_ref().expect("runtime spec").hosting,
+                runtime_hosting as i32
+            );
+            let roundtrip = domain_backend_from_proto(&proto).unwrap();
+            assert_eq!(roundtrip, domain);
+        }
     }
 
     #[test]

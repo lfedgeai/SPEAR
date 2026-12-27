@@ -610,6 +610,7 @@ impl ConnectionManager {
         let event_receiver = Arc::clone(&self.event_receiver);
         let connections = Arc::clone(&self.connections);
         let instance_connections = Arc::clone(&self.instance_connections);
+        let shutdown_senders = Arc::clone(&self.shutdown_senders);
         let secret_validator = self.secret_validator.clone();
         let execution_manager = self.execution_manager.clone();
 
@@ -658,6 +659,7 @@ impl ConnectionManager {
                         reason,
                     } => {
                         info!("Connection disconnected: {} ({})", connection_id, reason);
+                        let _ = Self::take_shutdown_sender(&shutdown_senders, &connection_id);
 
                         // 清理连接状态 / Clean up connection state
                         let instance_id = {
@@ -678,7 +680,11 @@ impl ConnectionManager {
 
                     ConnectionEvent::HeartbeatTimeout { connection_id } => {
                         warn!("Heartbeat timeout for connection: {}", connection_id);
-                        // TODO: 关闭连接 / Close connection
+                        if let Some(shutdown_sender) =
+                            Self::take_shutdown_sender(&shutdown_senders, &connection_id)
+                        {
+                            let _ = shutdown_sender.send(());
+                        }
                     }
 
                     ConnectionEvent::MessageReceived {
@@ -736,7 +742,11 @@ impl ConnectionManager {
                             "Authentication failed for connection {}: {}",
                             connection_id, reason
                         );
-                        // TODO: 关闭连接 / Close connection
+                        if let Some(shutdown_sender) =
+                            Self::take_shutdown_sender(&shutdown_senders, &connection_id)
+                        {
+                            let _ = shutdown_sender.send(());
+                        }
                     }
 
                     _ => {
@@ -860,6 +870,16 @@ impl ConnectionManager {
         for (_, shutdown_sender) in shutdown_guard.drain() {
             let _ = shutdown_sender.send(());
         }
+    }
+
+    /// Remove a shutdown sender from the auxiliary map once a connection is already terminating.
+    /// 连接已经进入终止路径后，从辅助 shutdown map 中移除对应 sender，避免残留无界增长。
+    fn take_shutdown_sender(
+        shutdown_senders: &Arc<Mutex<HashMap<String, oneshot::Sender<()>>>>,
+        connection_id: &str,
+    ) -> Option<oneshot::Sender<()>> {
+        let mut shutdown_guard = shutdown_senders.lock().unwrap();
+        shutdown_guard.remove(connection_id)
     }
 
     /// 处理身份验证请求 / Handle authentication request
@@ -991,6 +1011,7 @@ impl ConnectionManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::time::{sleep, Duration};
 
     #[tokio::test]
     async fn test_connection_manager_creation() {
@@ -1029,5 +1050,77 @@ mod tests {
 
         assert_eq!(message.message_type, deserialized.message_type);
         assert_eq!(message.request_id, deserialized.request_id);
+    }
+
+    #[tokio::test]
+    async fn test_disconnected_event_clears_shutdown_sender() {
+        let manager = ConnectionManager::new(ConnectionManagerConfig::default());
+        manager.start_event_handler().await;
+
+        let (shutdown_sender, _shutdown_receiver) = oneshot::channel();
+        manager
+            .shutdown_senders
+            .lock()
+            .unwrap()
+            .insert("conn-1".to_string(), shutdown_sender);
+        manager.connections.write().unwrap().insert(
+            "conn-1".to_string(),
+            Arc::new(RwLock::new(ConnectionState {
+                connection_id: "conn-1".to_string(),
+                instance_id: Some("inst-1".to_string()),
+                remote_addr: "127.0.0.1:9000".parse().unwrap(),
+                connected_at: Instant::now(),
+                last_activity: Instant::now(),
+                authenticated: true,
+                client_type: Some("process".to_string()),
+                client_version: None,
+                session_id: None,
+                status: ConnectionStatus::Active,
+                heartbeat_sequence: 0,
+            })),
+        );
+
+        manager
+            .event_sender
+            .send(ConnectionEvent::Disconnected {
+                connection_id: "conn-1".to_string(),
+                reason: "test".to_string(),
+            })
+            .unwrap();
+        sleep(Duration::from_millis(20)).await;
+
+        assert!(!manager
+            .shutdown_senders
+            .lock()
+            .unwrap()
+            .contains_key("conn-1"));
+    }
+
+    #[tokio::test]
+    async fn test_heartbeat_timeout_clears_shutdown_sender() {
+        let manager = ConnectionManager::new(ConnectionManagerConfig::default());
+        manager.start_event_handler().await;
+
+        let (shutdown_sender, shutdown_receiver) = oneshot::channel();
+        manager
+            .shutdown_senders
+            .lock()
+            .unwrap()
+            .insert("conn-2".to_string(), shutdown_sender);
+
+        manager
+            .event_sender
+            .send(ConnectionEvent::HeartbeatTimeout {
+                connection_id: "conn-2".to_string(),
+            })
+            .unwrap();
+        sleep(Duration::from_millis(20)).await;
+
+        assert!(shutdown_receiver.await.is_ok());
+        assert!(!manager
+            .shutdown_senders
+            .lock()
+            .unwrap()
+            .contains_key("conn-2"));
     }
 }

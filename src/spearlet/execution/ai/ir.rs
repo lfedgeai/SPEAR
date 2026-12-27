@@ -12,8 +12,9 @@ pub enum Operation {
     TextToSpeech,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
+#[error("{code}: {message}")]
 pub struct CanonicalError {
     pub code: String,
     pub message: String,
@@ -48,8 +49,10 @@ pub struct Requirements {
     pub required_transports: Vec<String>,
 }
 
+/// Unified AI invocation input, independent of provider wire formats.
+/// 统一的 AI 调用输入，独立于厂商的传输格式。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CanonicalRequestEnvelope {
+pub struct AiRequest {
     pub version: u32,
     pub request_id: String,
     pub operation: Operation,
@@ -65,7 +68,7 @@ pub struct CanonicalRequestEnvelope {
     pub extra: HashMap<String, Value>,
 }
 
-impl CanonicalRequestEnvelope {
+impl AiRequest {
     pub fn validate_basic(&self) -> Result<(), CanonicalError> {
         if self.version != 1 {
             return Err(CanonicalError {
@@ -153,6 +156,10 @@ pub struct ImageGenerationPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpeechToTextPayload {
     pub model: Option<String>,
+    /// File audio for HTTP transcription; realtime sessions use their own audio stream.
+    /// HTTP 转写的文件音频；实时会话使用独立音频流。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<super::audio::AudioFile>,
     /// Optional audio sample rate in Hz (e.g. 16000/8000). Backend-specific
     /// adapters may map it into provider session configuration.
     /// 可选音频采样率（Hz，例如 16000/8000）。后端适配器可将其映射到
@@ -185,15 +192,19 @@ pub enum ResultPayload {
     Error(CanonicalError),
 }
 
-/// Structured backend metadata exported alongside one canonical response.
-/// 随单次 canonical 响应一起导出的结构化 backend 元数据。
+/// Structured backend metadata exported alongside one AI response.
+/// 随单次 AI 响应一起导出的结构化 backend 元数据。
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct BackendResponseMetadata {
     pub backend_name: String,
+    /// Configured vendor identity, independent of adapter implementation.
+    /// 配置中的厂商身份，与 adapter 实现独立。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<String>,
+    pub provider_name: Option<String>,
+    /// Configured API profile, preserved even when several profiles share an adapter.
+    /// 配置中的 API profile，即使多个 profile 复用 adapter 也保持不变。
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub adapter_kind: Option<String>,
+    pub api_profile: Option<String>,
     /// Effective backend model for this response when the adapter can determine it.
     /// adapter 能确定时，本次响应实际生效的 backend 模型。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -204,8 +215,10 @@ pub struct BackendResponseMetadata {
     pub extra: Option<Value>,
 }
 
+/// Unified AI invocation response, independent of provider wire formats.
+/// 统一的 AI 调用响应，独立于厂商的传输格式。
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CanonicalResponseEnvelope {
+pub struct AiResponse {
     pub version: u32,
     pub request_id: String,
     pub operation: Operation,

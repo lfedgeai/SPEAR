@@ -1,0 +1,28 @@
+{
+  "name": "@spear/web-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    "./button": "./src/components/ui/button.tsx",
+    "./card": "./src/components/ui/card.tsx",
+    "./input": "./src/components/ui/input.tsx",
+    "./select": "./src/components/ui/select.tsx",
+    "./textarea": "./src/components/ui/textarea.tsx",
+    "./cn": "./src/lib/utils.ts",
+    "./theme.css": "./src/theme.css",
+    "./theme-mode": "./src/theme-mode.ts",
+    "./font-size": "./src/font-size.ts",
+    "./FontSizePreference": "./src/FontSizePreference.tsx",
+    "./i18n/language": "./src/i18n/language.ts",
+    "./i18n/runtime": "./src/i18n/runtime.ts",
+    "./i18n/react": "./src/i18n/react.ts",
+    "./i18n/LanguagePreferences": "./src/i18n/LanguagePreferences.tsx",
+    "./i18n/LanguageSelect": "./src/i18n/LanguageSelect.tsx"
+  },
+  "peerDependencies": {
+    "i18next": "^27.2.13",
+    "react": "^18.3.1",
+    "react-i18next": "^18.0.3"
+  }
+}

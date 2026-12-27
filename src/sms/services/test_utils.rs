@@ -153,7 +153,7 @@ impl TestDataGenerator {
             database: DatabaseConfig {
                 db_type: "memory".to_string(),
                 path: "./test_data".to_string(),
-                pool_size: Some(5),
+                ..Default::default()
             },
             enable_web_admin: false,
             enable_console: true,
@@ -171,8 +171,10 @@ impl TestDataGenerator {
                 },
                 ..Default::default()
             },
+            project_fs: crate::sms::project_fs::config::ProjectFsConfig::default(),
             execution_logs_dir: "./test_data/objects/execution_logs".to_string(),
-            event_kv: None,
+            index_kv: None,
+            gateway_read_model: crate::sms::config::GatewayReadModelConfig::default(),
             mcp: crate::sms::config::McpConfig::default(),
         }
     }
@@ -200,7 +202,7 @@ impl TestDataGenerator {
             database: DatabaseConfig {
                 db_type: "memory".to_string(),
                 path: "./test_data".to_string(),
-                pool_size: Some(5),
+                ..Default::default()
             },
             enable_web_admin: false,
             enable_console: true,
@@ -218,8 +220,10 @@ impl TestDataGenerator {
                 },
                 ..Default::default()
             },
+            project_fs: crate::sms::project_fs::config::ProjectFsConfig::default(),
             execution_logs_dir: "./test_data/objects/execution_logs".to_string(),
-            event_kv: None,
+            index_kv: None,
+            gateway_read_model: crate::sms::config::GatewayReadModelConfig::default(),
             mcp: crate::sms::config::McpConfig::default(),
         }
     }

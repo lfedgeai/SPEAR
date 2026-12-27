@@ -1,5 +1,7 @@
 # Duplicate CliArgs Structure Cleanup
 
+> Historical cleanup note. The duplicate structures described here were removed; this document is retained as change history only.
+
 ## Overview
 
 This document records the cleanup of duplicate `CliArgs` structures found in the codebase and the removal of the unused `src/services/` directory.

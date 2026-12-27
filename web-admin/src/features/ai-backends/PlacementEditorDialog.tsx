@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 /**
  * Placement editor dialog for unified AI backends.
  * 统一 AI backend 的 placement 编辑对话框。
@@ -7,9 +10,9 @@ import { useState } from 'react'
 import { toast } from 'sonner'
 
 import type { AiBackendPlacement, WriteAiBackendPlacementInput } from '@/api/ai-backends'
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { Input } from '@spear/web-ui/input'
 
 type FormState = {
   placement_id: string
@@ -58,6 +61,7 @@ function PlacementEditorDialogBody(props: {
   onOpenChange: (open: boolean) => void
   onSubmit: (input: WriteAiBackendPlacementInput) => Promise<void>
 }) {
+  const { t: tr } = useTranslation('ai-backends')
   const [form, setForm] = useState<FormState>(() => formFromPlacement(props.placement))
 
   const canSubmit = !!props.backendId.trim() && !!form.node_uuid.trim()
@@ -65,22 +69,22 @@ function PlacementEditorDialogBody(props: {
   return (
       <DialogContent>
         <DialogHeader
-          title={props.placement ? 'Edit placement' : 'Add placement'}
-          description="Placements define which nodes should enable this backend."
+          title={props.placement ? tr('edit_placement') : tr('add_placement')}
+          description={tr('placements_define_which_nodes_should_enable_this_backend')}
         />
 
         <div className="space-y-3">
           <div className="space-y-1">
-            <div className="text-sm font-medium">Node UUID</div>
+            <div className="text-sm font-medium">{tr('node_uuid')}</div>
             <Input
               value={form.node_uuid}
               onChange={(event) => setForm((current) => ({ ...current, node_uuid: event.target.value }))}
-              placeholder="e.g. node-123"
+              placeholder={tr('e_g_node_123')}
             />
           </div>
 
           <div className="space-y-1">
-            <div className="text-sm font-medium">Desired state</div>
+            <div className="text-sm font-medium">{tr('desired_state')}</div>
             <select
               className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
               value={form.desired_state}
@@ -91,38 +95,36 @@ function PlacementEditorDialogBody(props: {
                 }))
               }
             >
-              <option value="enabled">enabled</option>
-              <option value="disabled">disabled</option>
+              <option value="enabled">{tr('enabled')}</option>
+              <option value="disabled">{tr('disabled')}</option>
             </select>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-medium">Weight override</div>
+              <div className="text-sm font-medium">{tr('weight_override')}</div>
               <Input
                 value={form.weight_override}
                 onChange={(event) =>
                   setForm((current) => ({ ...current, weight_override: event.target.value }))
                 }
-                placeholder="Optional"
+                placeholder={tr('optional')}
               />
             </div>
             <div className="space-y-1">
-              <div className="text-sm font-medium">Priority override</div>
+              <div className="text-sm font-medium">{tr('priority_override')}</div>
               <Input
                 value={form.priority_override}
                 onChange={(event) =>
                   setForm((current) => ({ ...current, priority_override: event.target.value }))
                 }
-                placeholder="Optional"
+                placeholder={tr('optional')}
               />
             </div>
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">
-            <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
-              Cancel
-            </Button>
+            <Button variant="secondary" onClick={() => props.onOpenChange(false)}>{tr('cancel')} </Button>
             <Button
               disabled={!canSubmit}
               onClick={async () => {
@@ -144,9 +146,7 @@ function PlacementEditorDialogBody(props: {
                   toast.error((error as Error).message)
                 }
               }}
-            >
-              Save
-            </Button>
+            >{tr('save')} </Button>
           </div>
         </div>
       </DialogContent>

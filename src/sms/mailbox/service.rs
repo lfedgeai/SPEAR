@@ -15,8 +15,7 @@ use crate::sms::instance_execution_index::InstanceExecutionIndex;
 use crate::sms::mailbox::model::{MailDraft, MailboxKind, MailboxLifecycle, SendDedupeRecord};
 use crate::sms::mailbox::repository_kv::KvMailboxRepository;
 use crate::sms::services::error::SmsError;
-use crate::sms::services::task_service::TaskService;
-use tokio::sync::RwLock;
+use crate::sms::task_repository::TaskRepository;
 
 /// Mailbox request limits / Mailbox 请求限制
 const DEFAULT_LIST_LIMIT: u32 = 20;
@@ -31,7 +30,7 @@ const TASK_ORPHAN_RETENTION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 #[derive(Debug)]
 pub struct MailboxServiceImpl {
     repo: Arc<KvMailboxRepository>,
-    task_service: Arc<RwLock<TaskService>>,
+    task_repository: Arc<TaskRepository>,
     instance_execution_index: Arc<InstanceExecutionIndex>,
     write_lock: Mutex<()>,
 }
@@ -41,12 +40,12 @@ impl MailboxServiceImpl {
     /// 基于仓储创建 mailbox 服务。
     pub fn new(
         repo: Arc<KvMailboxRepository>,
-        task_service: Arc<RwLock<TaskService>>,
+        task_repository: Arc<TaskRepository>,
         instance_execution_index: Arc<InstanceExecutionIndex>,
     ) -> Self {
         Self {
             repo,
-            task_service,
+            task_repository,
             instance_execution_index,
             write_lock: Mutex::new(()),
         }
@@ -269,8 +268,12 @@ impl MailboxServiceImpl {
                 }
             }
             MailboxKind::Task => {
-                let task_service = self.task_service.read().await;
-                if task_service.get_task(&target.target_key).await?.is_none() {
+                if self
+                    .task_repository
+                    .get_task(&target.target_key)
+                    .await?
+                    .is_none()
+                {
                     return Err(SmsError::NotFound(format!(
                         "target task not found: {}",
                         target.target_key
@@ -423,45 +426,82 @@ mod tests {
     use super::*;
     use crate::proto::sms::{Instance, Task, TaskPriority, TaskSchedulingStrategy, TaskStatus};
     use crate::sms::instance_execution_index::InstanceExecutionIndex;
-    use crate::sms::services::task_service::TaskService;
+    use crate::sms::task_repository::TaskRepository;
     use crate::storage::MemoryKvStore;
-    use tokio::sync::RwLock;
+
+    /// Snapshot encoding depends on identifier length, not spare String capacity.
+    /// 快照编码依赖标识符长度，不依赖 String 预留容量。
+    #[cfg(feature = "rocksdb")]
+    #[tokio::test]
+    async fn mailbox_snapshot_allocation_ignores_identifier_capacity() {
+        let mut measurements = Vec::new();
+        for (variant, capacity) in [("control", 6), ("stress", 256)] {
+            let service = test_service().await;
+            let mut task = service
+                .task_repository
+                .get_task("task-1")
+                .await
+                .unwrap()
+                .unwrap();
+            task.task_id = String::with_capacity(capacity);
+            task.task_id.push_str("task-1");
+            let demand = task.task_id.len();
+            let sizing = task.task_id.capacity();
+            service.task_repository.upsert_task(&task).await.unwrap();
+            let (result, observed) = crate::storage::kv::allocation_tests::measure(
+                service.task_repository.upsert_task(&task),
+            )
+            .await;
+            println!(
+                "\nUT_ALLOCATION {}",
+                serde_json::json!({
+                    "id": "allocation-638", "variant": variant,
+                    "test": "mailbox_snapshot_allocation_ignores_identifier_capacity",
+                    "demand": demand, "sizing": sizing, "metric": "bytes",
+                    "observed": observed, "status": "completed"
+                })
+            );
+            result.unwrap();
+            assert_eq!(
+                service.task_repository.get_task("task-1").await.unwrap(),
+                Some(task)
+            );
+            measurements.push(observed);
+        }
+        assert!(measurements[0] > 0);
+        assert_eq!(measurements[0], measurements[1]);
+    }
 
     async fn test_service() -> MailboxServiceImpl {
-        let task_service = Arc::new(RwLock::new(TaskService::new()));
-        {
-            let mut locked = task_service.write().await;
-            locked
-                .register_task(Task {
-                    task_id: "task-1".to_string(),
-                    name: "task-1".to_string(),
-                    description: String::new(),
-                    status: TaskStatus::Registered as i32,
-                    priority: TaskPriority::Normal as i32,
-                    endpoint: String::new(),
-                    version: String::new(),
-                    capabilities: Vec::new(),
-                    registered_at: 0,
-                    last_heartbeat: 0,
-                    metadata: Default::default(),
-                    config: Default::default(),
-                    executable: None,
-                    result_uris: Vec::new(),
-                    last_result_uri: String::new(),
-                    last_result_status: String::new(),
-                    last_completed_at: 0,
-                    last_result_metadata: Default::default(),
-                    deletion_requested_at: 0,
-                    deletion_reason: String::new(),
-                    desired_replicas: 1,
-                    scheduling_strategy: TaskSchedulingStrategy::Spread as i32,
-                })
-                .await
-                .unwrap();
-        }
+        let task_repository = Arc::new(TaskRepository::new(Arc::new(MemoryKvStore::new())));
+        let task = Task {
+            project_id: "00000000-0000-4000-8000-000000000001".to_string(),
+            task_id: "task-1".to_string(),
+            name: "task-1".to_string(),
+            description: String::new(),
+            status: TaskStatus::Registered as i32,
+            priority: TaskPriority::Normal as i32,
+            endpoint: String::new(),
+            version: String::new(),
+            capabilities: Vec::new(),
+            registered_at: 0,
+            last_heartbeat: 0,
+            metadata: Default::default(),
+            config: Default::default(),
+            executable: None,
+            result_uris: Vec::new(),
+            last_result_uri: String::new(),
+            last_result_status: String::new(),
+            last_completed_at: 0,
+            last_result_metadata: Default::default(),
+            deletion_requested_at: 0,
+            deletion_reason: String::new(),
+            desired_replicas: 1,
+            scheduling_strategy: TaskSchedulingStrategy::Spread as i32,
+        };
+        task_repository.upsert_task(&task).await.unwrap();
         let instance_execution_index = Arc::new(InstanceExecutionIndex::new(
             Arc::new(MemoryKvStore::new()),
-            16,
             16,
             60_000,
         ));
@@ -476,12 +516,13 @@ mod tests {
                 last_seen_ms: 1,
                 current_execution_id: String::new(),
                 metadata: Default::default(),
+                bootstrapped: false,
             })
             .await
             .unwrap();
         MailboxServiceImpl::new(
             Arc::new(KvMailboxRepository::new(Arc::new(MemoryKvStore::new()))),
-            task_service,
+            task_repository,
             instance_execution_index,
         )
     }

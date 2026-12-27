@@ -8,9 +8,11 @@ use crate::sms::gateway::GatewayState;
 use crate::sms::handlers::{
     delete_object, download_execution_artifact_admin, download_execution_logs_admin,
     download_object, get_execution_artifact_admin, get_execution_captures_admin,
-    get_execution_logs_admin, get_object_meta, get_object_storage_status,
-    list_execution_artifacts_admin, list_objects, pin_object, release_object, retain_object,
-    unpin_object, upload_object,
+    get_execution_logs_admin, get_object_admin_meta, get_object_consumers,
+    get_object_storage_status, get_task_gateway_session_detail, list_execution_artifacts_admin,
+    list_objects, list_task_gateway_sessions, list_task_gateway_triggers, pin_object,
+    release_object, retain_object, unpin_object, upload_object, GetGatewaySessionDetailQuery,
+    ListGatewaySessionsQuery, ListGatewayTriggersQuery,
 };
 
 use super::types::{ListQuery, PageTokenQuery, StreamQuery};
@@ -21,6 +23,13 @@ pub fn create_admin_router(state: GatewayState) -> Router {
         .route("/admin", get(super::admin_index))
         .route("/admin/", get(super::admin_index))
         .route("/admin/static/{*path}", get(super::admin_static))
+        .route(
+            "/admin/api/dashboard",
+            get({
+                let state = state.clone();
+                move || super::dashboard::get_dashboard(state.clone())
+            }),
+        )
         .route(
             "/admin/api/nodes",
             get({
@@ -313,6 +322,33 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             }),
         )
         .route(
+            "/admin/api/tasks/{task_id}/gateway-sessions",
+            get({
+                let state = state.clone();
+                move |p: Path<String>, q: Query<ListGatewaySessionsQuery>| {
+                    list_task_gateway_sessions(axum::extract::State(state.clone()), p, q)
+                }
+            }),
+        )
+        .route(
+            "/admin/api/tasks/{task_id}/gateway-sessions/{session_id}",
+            get({
+                let state = state.clone();
+                move |p: Path<(String, String)>, q: Query<GetGatewaySessionDetailQuery>| {
+                    get_task_gateway_session_detail(axum::extract::State(state.clone()), p, q)
+                }
+            }),
+        )
+        .route(
+            "/admin/api/tasks/{task_id}/gateway-triggers",
+            get({
+                let state = state.clone();
+                move |p: Path<String>, q: Query<ListGatewayTriggersQuery>| {
+                    list_task_gateway_triggers(axum::extract::State(state.clone()), p, q)
+                }
+            }),
+        )
+        .route(
             "/admin/api/instances/{instance_id}",
             get({
                 let state = state.clone();
@@ -354,6 +390,18 @@ pub fn create_admin_router(state: GatewayState) -> Router {
                     super::list_execution_history_admin(state.clone(), q)
                 }
             }),
+        )
+        // Limit request bytes as well as batch size before archive cleanup.
+        // 归档清理前同时限制请求字节数和批量条数。
+        .route(
+            "/admin/api/executions/batch-delete",
+            post({
+                let state = state.clone();
+                move |body: Json<super::execution_delete::BatchDeleteBody>| {
+                    super::execution_delete::delete_batch(state.clone(), body)
+                }
+            })
+            .layer(axum::extract::DefaultBodyLimit::max(64 * 1024)),
         )
         .route(
             "/admin/api/executions/{execution_id}",
@@ -401,8 +449,12 @@ pub fn create_admin_router(state: GatewayState) -> Router {
         )
         .route("/admin/api/objects", get(list_objects))
         .route("/admin/api/objects", post(upload_object))
-        .route("/admin/api/objects/{key}", get(get_object_meta))
+        .route("/admin/api/objects/{key}", get(get_object_admin_meta))
         .route("/admin/api/objects/{key}", delete(delete_object))
+        .route(
+            "/admin/api/objects/{key}/consumers",
+            get(get_object_consumers),
+        )
         .route("/admin/api/objects/{key}/content", get(download_object))
         .route("/admin/api/objects/{key}/retain", post(retain_object))
         .route("/admin/api/objects/{key}/release", post(release_object))
@@ -412,5 +464,121 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             "/admin/api/object-storage/status",
             get(get_object_storage_status),
         )
+        .merge(super::project_admin::routes())
+        .merge(super::project_fs_admin::routes())
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        body::Body,
+        http::{Method, Request, StatusCode},
+    };
+    use std::sync::Arc;
+    use tokio_util::sync::CancellationToken;
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    use crate::proto::sms::{
+        admin_credential_service_client::AdminCredentialServiceClient,
+        backend_registry_service_client::BackendRegistryServiceClient,
+        execution_index_service_client::ExecutionIndexServiceClient,
+        execution_registry_service_client::ExecutionRegistryServiceClient,
+        instance_registry_service_client::InstanceRegistryServiceClient,
+        mcp_registry_service_client::McpRegistryServiceClient,
+        node_service_client::NodeServiceClient, placement_service_client::PlacementServiceClient,
+        task_service_client::TaskServiceClient,
+    };
+    use crate::sms::gateway::{ExecutionStreamRegistry, GatewayState};
+
+    /// Build one admin-router state that includes the gateway runtime read model.
+    /// 构造一个包含 gateway runtime 读模型的管理端路由状态。
+    async fn create_mock_gateway_state() -> GatewayState {
+        let channel =
+            tonic::transport::Channel::from_static("http://localhost:50051").connect_lazy();
+        let objects_dir = std::env::temp_dir()
+            .join(format!("spear-admin-objects-{}", Uuid::new_v4()))
+            .to_string_lossy()
+            .to_string();
+
+        GatewayState {
+            project_client: crate::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+            project_fs_client: crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
+            config: Arc::new(crate::sms::config::SmsConfig::default()),
+            node_client: NodeServiceClient::new(channel.clone()),
+            task_client: TaskServiceClient::new(channel.clone()),
+            task_assignment_client: crate::proto::sms::task_placement_assignment_service_client::TaskPlacementAssignmentServiceClient::new(channel.clone()),
+            placement_client: PlacementServiceClient::new(channel.clone()),
+            instance_registry_client: InstanceRegistryServiceClient::new(channel.clone()),
+            execution_registry_client: ExecutionRegistryServiceClient::new(channel.clone()),
+            execution_index_client: ExecutionIndexServiceClient::new(channel.clone()),
+            execution_artifact_client:
+                crate::proto::sms::execution_artifact_service_client::ExecutionArtifactServiceClient::new(channel.clone()),
+            global_settings_client:
+                crate::proto::sms::global_settings_service_client::GlobalSettingsServiceClient::new(
+                    channel.clone(),
+                ),
+            mcp_registry_client: McpRegistryServiceClient::new(channel.clone()),
+            backend_registry_client: BackendRegistryServiceClient::new(channel.clone()),
+            ai_backend_control_plane_client:
+                crate::proto::sms::ai_backend_control_plane_service_client::AiBackendControlPlaneServiceClient::new(channel.clone()),
+            admin_credential_client: AdminCredentialServiceClient::new(channel.clone()),
+            session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStore::default(),
+            execution_stream_registry: ExecutionStreamRegistry::new(),
+            cancel_token: CancellationToken::new(),
+            max_upload_bytes: 64 * 1024 * 1024,
+            blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir, std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(crate::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+            object_consumer_repository:
+                crate::sms::object_consumers::test_object_consumer_repository(),
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_router_exposes_gateway_runtime_routes() {
+        let app = create_admin_router(create_mock_gateway_state().await);
+        let probes = vec![
+            (
+                Method::GET,
+                "/admin/api/tasks/task-1/gateway-sessions?limit=10",
+                vec![StatusCode::OK, StatusCode::BAD_REQUEST],
+            ),
+            (
+                Method::GET,
+                "/admin/api/tasks/task-1/gateway-triggers?limit=10",
+                vec![StatusCode::OK, StatusCode::BAD_REQUEST],
+            ),
+            (
+                Method::GET,
+                "/admin/api/tasks/task-1/gateway-sessions/session-1?trigger_limit=10",
+                vec![
+                    StatusCode::OK,
+                    StatusCode::NOT_FOUND,
+                    StatusCode::BAD_REQUEST,
+                ],
+            ),
+        ];
+
+        for (method, uri, matched_statuses) in probes {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method.clone())
+                        .uri(uri)
+                        .body(Body::empty())
+                        .expect("build request"),
+                )
+                .await
+                .expect("route request");
+            assert!(
+                matched_statuses.contains(&response.status()),
+                "admin route {} {} should be matched, got {}",
+                method,
+                uri,
+                response.status()
+            );
+        }
+    }
 }

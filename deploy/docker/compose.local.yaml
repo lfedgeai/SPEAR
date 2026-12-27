@@ -15,6 +15,23 @@ services:
     volumes:
       - rustfs-data:/data
 
+  # Provision isolated buckets before SMS starts / SMS 启动前创建隔离的 bucket。
+  rustfs-init:
+    image: rustfs/rustfs:latest
+    restart: "no"
+    depends_on:
+      - rustfs
+    entrypoint: ["/bin/sh", "/init/rustfs-init.sh"]
+    environment:
+      RUSTFS_ENDPOINT: http://rustfs:9000
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin}
+      OBJECTS_BUCKET: ${SMS_OBJECT_STORAGE_RUSTFS_BUCKET:-sms-objects}
+      PROJECT_FS_BUCKET: ${SMS_PROJECT_FS_S3_BUCKET:-sms-project-fs}
+      RUSTFS_REGION: ${SMS_PROJECT_FS_S3_REGION:-us-east-1}
+    volumes:
+      - ./entrypoints/rustfs-init.sh:/init/rustfs-init.sh:ro
+
   sms:
     build:
       context: ../..
@@ -26,10 +43,14 @@ services:
         USE_CARGO_MIRROR: ${USE_CARGO_MIRROR:-1}
         CARGO_BUILD_PROFILE: ${SMS_CARGO_BUILD_PROFILE:-dev}
         CARGO_OUTPUT_DIR: ${SMS_CARGO_OUTPUT_DIR:-debug}
+        WASM_BACKEND: ${WASM_BACKEND:-wasmi}
     image: spear-sms:local
     restart: unless-stopped
+    # Keep relative storage paths inside the writable data volume / 将相对存储路径保留在可写数据卷内。
+    working_dir: /var/lib/sms
     depends_on:
-      - rustfs
+      rustfs-init:
+        condition: service_completed_successfully
     command:
       - sms
       - --grpc-addr
@@ -50,8 +71,8 @@ services:
       SMS_LOG_LEVEL: ${SMS_LOG_LEVEL:-info}
       SMS_LOG_FORMAT: ${SMS_LOG_FORMAT:-json}
       SMS_CREDENTIAL_MASTER_KEY: ${SMS_CREDENTIAL_MASTER_KEY:-local-dev-master-key}
-      SMS_EVENTS_KV_BACKEND: rocksdb
-      SMS_EVENTS_KV_PATH: /var/lib/sms/events-rocksdb
+      SMS_INDEX_KV_BACKEND: rocksdb
+      SMS_INDEX_KV_PATH: /var/lib/sms/events-rocksdb
       SMS_OBJECT_STORAGE_BACKEND: rustfs
       SMS_OBJECT_STORAGE_RUSTFS_ENDPOINT: http://rustfs:9000
       SMS_OBJECT_STORAGE_RUSTFS_BUCKET: ${SMS_OBJECT_STORAGE_RUSTFS_BUCKET:-sms-objects}
@@ -60,6 +81,17 @@ services:
       SMS_OBJECT_STORAGE_RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
       SMS_OBJECT_STORAGE_RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin}
       SMS_OBJECT_STORAGE_RUSTFS_PATH_STYLE: "true"
+      # ProjectFS uses object_store's S3 backend, never the Objects bucket.
+      # ProjectFS 使用 object_store 的 S3 后端，不使用 Objects bucket。
+      SMS_PROJECT_FS_STORAGE_BACKEND: ${SMS_PROJECT_FS_STORAGE_BACKEND:-s3}
+      SMS_PROJECT_FS_S3_ENDPOINT: http://rustfs:9000
+      SMS_PROJECT_FS_S3_BUCKET: ${SMS_PROJECT_FS_S3_BUCKET:-sms-project-fs}
+      SMS_PROJECT_FS_S3_PREFIX: ${SMS_PROJECT_FS_S3_PREFIX:-projects}
+      SMS_PROJECT_FS_S3_REGION: ${SMS_PROJECT_FS_S3_REGION:-us-east-1}
+      SMS_PROJECT_FS_S3_ALLOW_HTTP: "true"
+      SMS_PROJECT_FS_LOCAL_ROOT: ${SMS_PROJECT_FS_LOCAL_ROOT:-/var/lib/sms/project-fs}
+      AWS_ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY:-rustfsadmin}
+      AWS_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY:-rustfsadmin}
     ports:
       - ${SMS_GRPC_PORT:-50051}:50051
       - ${SMS_HTTP_PORT:-18080}:8080
@@ -79,6 +111,7 @@ services:
         USE_CARGO_MIRROR: ${USE_CARGO_MIRROR:-1}
         CARGO_BUILD_PROFILE: ${SPEARLET_CARGO_BUILD_PROFILE:-dev}
         CARGO_OUTPUT_DIR: ${SPEARLET_CARGO_OUTPUT_DIR:-debug}
+        WASM_BACKEND: ${WASM_BACKEND:-wasmi}
     image: spear-spearlet:local
     restart: unless-stopped
     depends_on:

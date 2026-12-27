@@ -22,9 +22,13 @@ export function DialogContent(
   )
 }
 
-export function DialogHeader(props: { title: string; description?: string }) {
+/** Allow compact dialogs to opt out of sticky headers / 允许紧凑弹窗取消吸顶标题 */
+export function DialogHeader(props: { title: string; description?: string; className?: string }) {
   return (
-    <div className="sticky top-0 z-10 -mx-5 -mt-5 mb-4 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))] px-5 pb-4 pt-5">
+    <div className={cn(
+      'sticky top-0 z-10 -mx-5 -mt-5 mb-4 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))] px-5 pb-4 pt-5',
+      props.className,
+    )}>
       <DialogPrimitive.Title className="text-base font-semibold">
         {props.title}
       </DialogPrimitive.Title>

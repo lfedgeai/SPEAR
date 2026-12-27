@@ -133,14 +133,11 @@ pub(super) async fn get_task_executions(
 
     let mgr = state.function_service.get_execution_manager();
 
-    let items = mgr.list_executions(Some(&task_id), None, limit.saturating_add(offset));
-    let total = items.len();
-    let has_more = offset.saturating_add(limit) < total;
+    let (items, total) = mgr.list_executions_page(Some(&task_id), None, limit, offset);
+    let has_more = offset.saturating_add(items.len()) < total;
 
     let executions = items
         .into_iter()
-        .skip(offset)
-        .take(limit)
         .map(|e| {
             serde_json::json!({
                 "execution_id": e.execution_id,

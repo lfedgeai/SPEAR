@@ -1,3 +1,6 @@
+// Resolve local UI messages at invocation time, not module initialization.
+// 本地界面文案在调用时解析，不在模块初始化时固化。
+import { locale, i18n } from '../../i18n'
 /**
  * Object domain formatting helpers.
  * 对象域格式化辅助函数。
@@ -19,10 +22,10 @@ export function formatObjectSize(bytes?: number) {
 
 export function formatObjectTs(ts?: number) {
   if (!ts) return '-'
-  return new Date(ts * 1000).toLocaleString()
+  return new Date(ts * 1000).toLocaleString(locale())
 }
 
 export function formatObjectState(state: ObjectState) {
-  if (state === 'deleting') return 'Deleting'
-  return 'Ready'
+  if (state === 'deleting') return i18n.t('objects:message_deleting')
+  return i18n.t('objects:message_ready')
 }

@@ -6,14 +6,16 @@ use super::policy::SelectionPolicy;
 use super::registry::{BackendInstance, Hosting};
 use super::Router;
 
+/// Runtime diagnostics use the same identity/profile fields as configuration.
+/// 运行时诊断与配置使用一致的身份和协议字段。
 #[derive(Debug, Clone, Serialize)]
 pub struct BackendDebugInfo {
     pub name: String,
-    pub kind: String,
+    pub api_profile: String,
     pub base_url: String,
     pub hosting: String,
     pub model: Option<String>,
-    pub provider: String,
+    pub provider_name: String,
     pub origin: String,
     pub deployment_id: Option<String>,
     pub credential_ref: Option<String>,
@@ -67,7 +69,7 @@ fn backend_to_debug(b: &BackendInstance) -> BackendDebugInfo {
         .to_ascii_lowercase();
     BackendDebugInfo {
         name: b.spec.name.clone(),
-        kind: b.spec.kind.clone(),
+        api_profile: b.spec.api_profile.clone(),
         base_url: b.spec.base_url.clone(),
         hosting: hosting_to_str(b.hosting).to_string(),
         model: if b.spec.model.trim().is_empty() {
@@ -75,7 +77,7 @@ fn backend_to_debug(b: &BackendInstance) -> BackendDebugInfo {
         } else {
             Some(b.spec.model.clone())
         },
-        provider: b.spec.provider.clone(),
+        provider_name: b.spec.provider_name.clone(),
         origin,
         deployment_id: if b.spec.deployment_id.trim().is_empty() {
             None

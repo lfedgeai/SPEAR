@@ -12,7 +12,7 @@ Spear 的 WASM hostcall 提供了 Chat Completion 的会话式 API，其中 `cch
 相关现状与约定：
 
 - Hostcall 文档描述了 `cchat_write_fn`、`cchat_send` 的 flags 里包含「自动 function call」的规划（bit 1）。见 [chat-completion-zh.md](./api/spear-hostcall/chat-completion-zh.md)。
-- `cchat_write_fn` 在宿主侧会持久化 `fn_offset` 与 `fn_json`（tool schema）。代码入口见 [wasm_hostcalls.rs](../src/spearlet/execution/runtime/wasm_hostcalls.rs)。
+- `cchat_write_fn` 在宿主侧会持久化 `fn_offset` 与 `fn_json`（tool schema）。代码入口见 [wasmedge_hostcalls_impl.rs](../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs)。
 
 本设计基于现有 hostcall/legacy 约定，并对齐 OpenAI 兼容接口的最佳实践。
 

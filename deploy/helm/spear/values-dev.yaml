@@ -18,9 +18,9 @@ sms:
         root: "local"
         region: "us-east-1"
   extraEnv:
-    - name: SMS_EVENTS_KV_BACKEND
+    - name: SMS_INDEX_KV_BACKEND
       value: rocksdb
-    - name: SMS_EVENTS_KV_PATH
+    - name: SMS_INDEX_KV_PATH
       value: /var/lib/spear/sms/events-rocksdb
 
 spearlet:

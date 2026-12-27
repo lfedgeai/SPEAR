@@ -1,5 +1,7 @@
 # Object Storage Frontend Redesign
 
+> Design history / migration proposal. Parts of this document describe an earlier frontend transition plan and may differ from the current Web Admin implementation.
+
 This document describes how `web-admin` should be redesigned around the new object storage architecture when breaking changes are acceptable.
 
 The target backend architecture is now:

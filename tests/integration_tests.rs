@@ -32,7 +32,9 @@ mod test_utils {
             ..Default::default()
         };
         let service =
-            spear_next::sms::service::SmsServiceImpl::with_storage_config(&storage_config).await;
+            spear_next::sms::service::SmsServiceImpl::with_storage_config(&storage_config)
+                .await
+                .unwrap();
 
         let handle = tokio::spawn(async move {
             Server::builder()
@@ -495,5 +497,5 @@ async fn test_configuration_integration() {
     assert_eq!(default_config.grpc.addr.port(), 50051);
     assert_eq!(default_config.http.addr.port(), 8080);
     assert!(default_config.enable_swagger);
-    assert_eq!(default_config.database.db_type, "sled");
+    assert_eq!(default_config.database.db_type, "rocksdb");
 }

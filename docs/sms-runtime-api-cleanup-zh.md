@@ -1,5 +1,7 @@
 # SMS Runtime API 清理说明
 
+> 历史清理记录。本文描述的 API 清理已完成，本文仅作为变更历史保留。
+
 ## 范围
 
 本次清理针对 SMS Web Admin 中 instance/execution 的展示逻辑：
@@ -34,6 +36,7 @@
 - `web_admin.rs` 更专注于控制流与 RPC 调用编排
 - `runtime_api.rs` 成为 runtime admin 响应模型的统一归属点
 - `presenter.rs` 中旧的 runtime JSON presenter 已被移除
+- 有界的 instance execution 热历史响应现在也会显式暴露 retention 元数据，Admin 不会再把 per-instance 的 "recent executions" 热索引伪装成完整历史
 
 ## 收益
 

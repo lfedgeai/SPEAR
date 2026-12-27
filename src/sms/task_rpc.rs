@@ -1,75 +1,35 @@
 use tonic::{Request, Response, Status};
-use tracing::{debug, warn};
 
 use crate::proto::sms::{
     task_service_server::TaskService as TaskServiceTrait, CompleteTaskDeletionRequest,
     CompleteTaskDeletionResponse, DeleteTaskRequest, DeleteTaskResponse, GetTaskRequest,
     GetTaskResponse, ListTasksRequest, ListTasksResponse, RegisterTaskRequest,
-    RegisterTaskResponse, ResolveEndpointRequest, ResolveEndpointResponse, Task, TaskEventKind,
-    UnregisterTaskRequest, UnregisterTaskResponse, UpdateTaskResultRequest,
-    UpdateTaskResultResponse, UpdateTaskStatusRequest, UpdateTaskStatusResponse,
+    RegisterTaskResponse, ResolveEndpointRequest, ResolveEndpointResponse, UnregisterTaskRequest,
+    UnregisterTaskResponse, UpdateTaskResultRequest, UpdateTaskResultResponse,
+    UpdateTaskStatusRequest, UpdateTaskStatusResponse,
 };
-use crate::sms::running_execution_reconciler::reconcile_running_executions_for_task;
 use crate::sms::service::SmsServiceImpl;
-use crate::sms::services::task_service::TaskListQuery;
+use crate::sms::tasks::query_filter::TaskListQuery;
+use crate::sms::tasks::transport::{completion_response, deletion_response, query_status};
+use crate::sms::tasks::{NewTask, RegistrationError, TaskObservation};
 
-impl SmsServiceImpl {
-    /// Build a canonical SMS task from a register request / 从注册请求构建规范的 SMS task
-    fn build_registered_task(req: RegisterTaskRequest) -> Task {
-        let desired_replicas = req.desired_replicas.max(1);
-        let scheduling_strategy = if req.scheduling_strategy
-            == crate::proto::sms::TaskSchedulingStrategy::Unknown as i32
-        {
-            crate::proto::sms::TaskSchedulingStrategy::Spread as i32
-        } else {
-            req.scheduling_strategy
-        };
-        Task {
-            task_id: uuid::Uuid::new_v4().to_string(),
+// Transport mapping owns no creation rules / 协议映射不包含创建规则。
+impl From<RegisterTaskRequest> for NewTask {
+    fn from(req: RegisterTaskRequest) -> Self {
+        Self {
+            project_id: req.project_id,
             name: req.name,
             description: req.description,
-            status: crate::proto::sms::TaskStatus::Registered as i32,
             priority: req.priority,
             endpoint: req.endpoint,
             version: req.version,
             capabilities: req.capabilities,
-            registered_at: chrono::Utc::now().timestamp(),
-            last_heartbeat: chrono::Utc::now().timestamp(),
             metadata: req.metadata,
             config: req.config,
             executable: req.executable,
-            result_uris: Vec::new(),
-            last_result_uri: String::new(),
-            last_result_status: String::new(),
-            last_completed_at: 0,
-            last_result_metadata: std::collections::HashMap::new(),
-            deletion_requested_at: 0,
-            deletion_reason: String::new(),
-            desired_replicas,
-            scheduling_strategy,
+            desired_replicas: req.desired_replicas,
+            scheduling_strategy: req.scheduling_strategy,
         }
-    }
-
-    /// Publish task events through the unified event bus. / 通过 unified event bus 发布 task 事件。
-    async fn publish_task_events(&self, task: &Task, kind: TaskEventKind) {
-        if kind == TaskEventKind::Unknown {
-            return;
-        }
-        if let Err(error) = self.unified_events.publish_task_event(task, kind).await {
-            warn!(error = %error, task_id = %task.task_id, kind = kind as i32, "Publish task event failed");
-        }
-    }
-
-    /// Persist task changes and fan out update events / 持久化 task 变更并扇出更新事件
-    async fn persist_task_update(&self, task: Task) -> Result<Task, Status> {
-        let mut task_service = self.task_service.write().await;
-        task_service
-            .register_task(task.clone())
-            .await
-            .map_err(|error| Status::internal(format!("Persist failed: {}", error)))?;
-        drop(task_service);
-        self.publish_task_events(&task, TaskEventKind::Update).await;
-        Ok(task)
     }
 }
 
@@ -80,26 +40,25 @@ impl TaskServiceTrait for SmsServiceImpl {
         &self,
         request: Request<RegisterTaskRequest>,
     ) -> Result<Response<RegisterTaskResponse>, Status> {
-        let task = Self::build_registered_task(request.into_inner());
-        let mut task_service = self.task_service.write().await;
-        match task_service.register_task(task.clone()).await {
-            Ok(_) => {
-                drop(task_service);
-                debug!(task_id = %task.task_id, "RegisterTask: publishing create event");
-                self.publish_task_events(&task, TaskEventKind::Create).await;
-                if let Err(error) = self.reconcile_task_assignments(&task).await {
-                    warn!(task_id = %task.task_id, error = %error, "RegisterTask: reconcile task assignments failed");
-                }
-                Ok(Response::new(RegisterTaskResponse {
-                    success: true,
-                    message: "Task registered successfully".to_string(),
-                    task_id: task.task_id.clone(),
-                    task: Some(task),
-                }))
+        match self
+            .task_registration()
+            .execute(request.into_inner().into())
+            .await
+        {
+            Ok(task) => Ok(Response::new(RegisterTaskResponse {
+                success: true,
+                message: "Task registered successfully".to_string(),
+                task_id: task.task_id.clone(),
+                task: Some(task),
+            })),
+            Err(RegistrationError::Project(error)) => Err(error.into()),
+            Err(error @ RegistrationError::Worker(_))
+            | Err(error @ RegistrationError::Compensation { .. }) => {
+                Err(Status::internal(error.to_string()))
             }
             Err(error) => Ok(Response::new(RegisterTaskResponse {
                 success: false,
-                message: format!("Failed to register task: {}", error),
+                message: error.to_string(),
                 task_id: String::new(),
                 task: None,
             })),
@@ -112,8 +71,6 @@ impl TaskServiceTrait for SmsServiceImpl {
         request: Request<ListTasksRequest>,
     ) -> Result<Response<ListTasksResponse>, Status> {
         let req = request.into_inner();
-        let task_service = self.task_service.read().await;
-
         let status_filter = if req.status_filter < 0 {
             None
         } else {
@@ -137,8 +94,10 @@ impl TaskServiceTrait for SmsServiceImpl {
         let q = (!req.q.trim().is_empty()).then_some(req.q);
         let sort_by = (!req.sort_by.trim().is_empty()).then_some(req.sort_by);
 
-        match task_service
-            .list_tasks_with_filters(&TaskListQuery {
+        let page = self
+            .task_queries()
+            .list(&TaskListQuery {
+                project_id: req.project_id,
                 status_filter,
                 priority_filter,
                 limit,
@@ -148,13 +107,11 @@ impl TaskServiceTrait for SmsServiceImpl {
                 sort_desc: req.sort_desc,
             })
             .await
-        {
-            Ok(page) => Ok(Response::new(ListTasksResponse {
-                tasks: page.tasks,
-                total_count: page.total_count as i32,
-            })),
-            Err(error) => Err(Status::internal(format!("Failed to list tasks: {}", error))),
-        }
+            .map_err(query_status)?;
+        Ok(Response::new(ListTasksResponse {
+            items: page.items,
+            total_count: page.total_count as i32,
+        }))
     }
 
     /// Get task details by ID / 根据ID获取任务详情
@@ -163,18 +120,15 @@ impl TaskServiceTrait for SmsServiceImpl {
         request: Request<GetTaskRequest>,
     ) -> Result<Response<GetTaskResponse>, Status> {
         let req = request.into_inner();
-        let task_service = self.task_service.read().await;
-        match task_service.get_task(&req.task_id).await {
-            Ok(Some(task)) => Ok(Response::new(GetTaskResponse {
-                found: true,
-                task: Some(task),
-            })),
-            Ok(None) => Ok(Response::new(GetTaskResponse {
-                found: false,
-                task: None,
-            })),
-            Err(error) => Err(Status::internal(format!("Failed to get task: {}", error))),
-        }
+        let item = self
+            .task_queries()
+            .get(&req.task_id)
+            .await
+            .map_err(query_status)?;
+        Ok(Response::new(GetTaskResponse {
+            found: item.is_some(),
+            item,
+        }))
     }
 
     /// Resolve task by endpoint / 通过 endpoint 解析任务
@@ -183,24 +137,15 @@ impl TaskServiceTrait for SmsServiceImpl {
         request: Request<ResolveEndpointRequest>,
     ) -> Result<Response<ResolveEndpointResponse>, Status> {
         let req = request.into_inner();
-        let task_service = self.task_service.read().await;
-        match task_service
-            .resolve_routable_task_by_endpoint(&req.endpoint)
+        let resolution = self
+            .task_queries()
+            .resolve(&req.endpoint)
             .await
-        {
-            Ok(Some(task)) => Ok(Response::new(ResolveEndpointResponse {
-                found: true,
-                task: Some(task),
-            })),
-            Ok(None) => Ok(Response::new(ResolveEndpointResponse {
-                found: false,
-                task: None,
-            })),
-            Err(error) => Err(Status::internal(format!(
-                "Failed to resolve endpoint: {}",
-                error
-            ))),
-        }
+            .map_err(query_status)?;
+        Ok(Response::new(ResolveEndpointResponse {
+            matched: resolution.is_some(),
+            resolution,
+        }))
     }
 
     /// Unregister a task / 注销任务
@@ -209,37 +154,22 @@ impl TaskServiceTrait for SmsServiceImpl {
         request: Request<UnregisterTaskRequest>,
     ) -> Result<Response<UnregisterTaskResponse>, Status> {
         let req = request.into_inner();
-        let mut task_service = self.task_service.write().await;
-        match task_service.remove_task(&req.task_id).await {
-            Ok(_) => {
-                if let Err(error) = self
-                    .mailbox_service
-                    .mark_mailbox_orphaned(&format!("task/{}", req.task_id))
-                    .await
-                {
-                    warn!(
-                        error = %error,
-                        task_id = %req.task_id,
-                        "failed to mark task mailbox orphaned after unregister"
-                    );
-                }
-                self.remove_task_assignments_and_publish(
-                    &req.task_id,
-                    chrono::Utc::now().timestamp_millis(),
-                )
-                .await;
-                Ok(Response::new(UnregisterTaskResponse {
-                    success: true,
-                    message: "Task unregistered successfully".to_string(),
-                    task_id: req.task_id.clone(),
-                }))
-            }
-            Err(error) => Ok(Response::new(UnregisterTaskResponse {
-                success: false,
-                message: format!("Failed to unregister task: {}", error),
-                task_id: req.task_id.clone(),
-            })),
-        }
+        let outcome = self
+            .task_lifecycle()
+            .request_deletion(req.task_id.clone(), req.reason, false)
+            .await
+            .map_err(Status::from)?;
+        let result = deletion_response(req.task_id, outcome);
+        let complete = result.task.is_none();
+        Ok(Response::new(UnregisterTaskResponse {
+            success: complete,
+            message: if complete {
+                "Task unregistered successfully".into()
+            } else {
+                result.message
+            },
+            task_id: result.task_id,
+        }))
     }
 
     /// Delete a task with runtime cleanup / 删除任务并回收运行态
@@ -252,60 +182,12 @@ impl TaskServiceTrait for SmsServiceImpl {
             return Err(Status::invalid_argument("task_id is required"));
         }
 
-        let mut task_service = self.task_service.write().await;
-        let existing = task_service
-            .get_task(&req.task_id)
+        let outcome = self
+            .task_lifecycle()
+            .request_deletion(req.task_id.clone(), req.reason, req.force)
             .await
-            .map_err(|error| Status::internal(format!("Failed to get task: {}", error)))?;
-        let Some(task) = existing else {
-            return Ok(Response::new(DeleteTaskResponse {
-                success: true,
-                message: "Task already deleted".to_string(),
-                task_id: req.task_id,
-                task: None,
-            }));
-        };
-
-        if task.status == crate::proto::sms::TaskStatus::Deleting as i32 {
-            return Ok(Response::new(DeleteTaskResponse {
-                success: true,
-                message: "Task deletion already in progress".to_string(),
-                task_id: task.task_id.clone(),
-                task: Some(task),
-            }));
-        }
-
-        let requested_at = chrono::Utc::now().timestamp();
-        let mut deleting_task = task_service
-            .mark_task_deleting(&req.task_id, &req.reason, requested_at)
-            .await
-            .map_err(|error| Status::internal(format!("Failed to mark task deleting: {}", error)))?
-            .ok_or_else(|| Status::not_found("Task not found"))?;
-        if req.force {
-            deleting_task
-                .metadata
-                .insert("delete_force".to_string(), "true".to_string());
-            task_service
-                .register_task(deleting_task.clone())
-                .await
-                .map_err(|error| {
-                    Status::internal(format!("Failed to persist delete force flag: {}", error))
-                })?;
-        }
-        drop(task_service);
-
-        self.publish_task_events(&deleting_task, TaskEventKind::Cancel)
-            .await;
-        if let Err(error) = self.reconcile_task_assignments(&deleting_task).await {
-            warn!(task_id = %deleting_task.task_id, error = %error, "DeleteTask: reconcile task assignments failed");
-        }
-
-        Ok(Response::new(DeleteTaskResponse {
-            success: true,
-            message: "Task deletion requested".to_string(),
-            task_id: deleting_task.task_id.clone(),
-            task: Some(deleting_task),
-        }))
+            .map_err(Status::from)?;
+        Ok(Response::new(deletion_response(req.task_id, outcome)))
     }
 
     /// Complete a pending task deletion / 完成待处理的任务删除
@@ -318,88 +200,12 @@ impl TaskServiceTrait for SmsServiceImpl {
             return Err(Status::invalid_argument("task_id is required"));
         }
 
-        let now_ms = chrono::Utc::now().timestamp_millis();
-        let (instances, _) = self
-            .instance_execution_index
-            .list_task_instances(&req.task_id, now_ms, 1, "")
+        let outcome = self
+            .task_lifecycle()
+            .complete_deletion(req.task_id.clone())
             .await
-            .map_err(|error| {
-                Status::internal(format!("Failed to inspect task instances: {}", error))
-            })?;
-        if !instances.is_empty() {
-            return Ok(Response::new(CompleteTaskDeletionResponse {
-                success: false,
-                message: format!(
-                    "Task deletion pending: {} active instance(s) still registered",
-                    instances.len()
-                ),
-                task_id: req.task_id,
-            }));
-        }
-
-        match reconcile_running_executions_for_task(
-            &self.instance_execution_index,
-            &self.unified_events,
-            &req.task_id,
-            "task_deleted",
-            now_ms,
-        )
-        .await
-        {
-            Ok(result) if result.reconciled > 0 => {
-                warn!(
-                    task_id = %req.task_id,
-                    scanned_running = result.scanned_running,
-                    reconciled = result.reconciled,
-                    "reconciled running executions before completing task deletion"
-                );
-            }
-            Ok(_) => {}
-            Err(error) => {
-                return Ok(Response::new(CompleteTaskDeletionResponse {
-                    success: false,
-                    message: format!(
-                        "Failed to reconcile running executions before task deletion: {}",
-                        error
-                    ),
-                    task_id: req.task_id,
-                }));
-            }
-        }
-
-        let mut task_service = self.task_service.write().await;
-        match task_service.complete_task_deletion(&req.task_id).await {
-            Ok(true) => {
-                if let Err(error) = self
-                    .mailbox_service
-                    .mark_mailbox_orphaned(&format!("task/{}", req.task_id))
-                    .await
-                {
-                    warn!(
-                        error = %error,
-                        task_id = %req.task_id,
-                        "failed to mark task mailbox orphaned after deletion"
-                    );
-                }
-                self.remove_task_assignments_and_publish(&req.task_id, now_ms)
-                    .await;
-                Ok(Response::new(CompleteTaskDeletionResponse {
-                    success: true,
-                    message: "Task deleted successfully".to_string(),
-                    task_id: req.task_id,
-                }))
-            }
-            Ok(false) => Ok(Response::new(CompleteTaskDeletionResponse {
-                success: true,
-                message: "Task already deleted".to_string(),
-                task_id: req.task_id,
-            })),
-            Err(error) => Ok(Response::new(CompleteTaskDeletionResponse {
-                success: false,
-                message: format!("Failed to complete task deletion: {}", error),
-                task_id: req.task_id,
-            })),
-        }
+            .map_err(Status::from)?;
+        Ok(Response::new(completion_response(req.task_id, outcome)))
     }
 
     /// Update task status (observed state) / 更新任务状态（观测态）
@@ -408,53 +214,27 @@ impl TaskServiceTrait for SmsServiceImpl {
         request: Request<UpdateTaskStatusRequest>,
     ) -> Result<Response<UpdateTaskStatusResponse>, Status> {
         let req = request.into_inner();
-        debug!(
-            task_id = %req.task_id,
-            node_uuid = %req.node_uuid,
-            status = req.status,
-            status_version = req.status_version,
-            updated_at = req.updated_at,
-            reason = %req.reason,
-            "UpdateTaskStatus: request received"
-        );
         if req.task_id.is_empty() {
             return Err(Status::invalid_argument("task_id is required"));
         }
 
-        let task_service = self.task_service.read().await;
-        let existing = task_service
-            .get_task(&req.task_id)
+        match self
+            .task_lifecycle()
+            .observe(
+                req.task_id,
+                TaskObservation::Status {
+                    status: req.status,
+                    updated_at: req.updated_at,
+                },
+            )
             .await
-            .map_err(|error| Status::internal(format!("Failed to get task: {}", error)))?;
-        drop(task_service);
-
-        match existing {
-            Some(mut task) => {
-                let old_status = task.status;
-                let preserve_deleting =
-                    old_status == crate::proto::sms::TaskStatus::Deleting as i32;
-                if !preserve_deleting {
-                    task.status = req.status;
-                }
-                task.last_heartbeat = if req.updated_at > 0 {
-                    req.updated_at
-                } else {
-                    chrono::Utc::now().timestamp()
-                };
-                debug!(
-                    task_id = %task.task_id,
-                    old_status,
-                    new_status = task.status,
-                    last_heartbeat = task.last_heartbeat,
-                    "UpdateTaskStatus: applied state change"
-                );
-                let task = self.persist_task_update(task).await?;
-                Ok(Response::new(UpdateTaskStatusResponse {
-                    success: true,
-                    message: "Task status updated".to_string(),
-                    task: Some(task),
-                }))
-            }
+            .map_err(Status::from)?
+        {
+            Some(task) => Ok(Response::new(UpdateTaskStatusResponse {
+                success: true,
+                message: "Task status updated".to_string(),
+                task: Some(task),
+            })),
             None => Ok(Response::new(UpdateTaskStatusResponse {
                 success: false,
                 message: "Task not found".to_string(),
@@ -473,36 +253,25 @@ impl TaskServiceTrait for SmsServiceImpl {
             return Err(Status::invalid_argument("task_id is required"));
         }
 
-        let task_service = self.task_service.read().await;
-        let existing = task_service
-            .get_task(&req.task_id)
+        match self
+            .task_lifecycle()
+            .observe(
+                req.task_id,
+                TaskObservation::Result {
+                    uri: req.result_uri,
+                    status: req.result_status,
+                    completed_at: req.completed_at,
+                    metadata: req.result_metadata,
+                },
+            )
             .await
-            .map_err(|error| Status::internal(format!("Failed to get task: {}", error)))?;
-        drop(task_service);
-
-        match existing {
-            Some(mut task) => {
-                if !req.result_uri.is_empty() {
-                    task.last_result_uri = req.result_uri.clone();
-                    if !task.result_uris.contains(&req.result_uri) {
-                        task.result_uris.push(req.result_uri.clone());
-                    }
-                }
-                task.last_result_status = req.result_status.clone();
-                task.last_completed_at = if req.completed_at > 0 {
-                    req.completed_at
-                } else {
-                    chrono::Utc::now().timestamp()
-                };
-                task.last_result_metadata = req.result_metadata.clone();
-
-                let task = self.persist_task_update(task).await?;
-                Ok(Response::new(UpdateTaskResultResponse {
-                    success: true,
-                    message: "Task result updated".to_string(),
-                    task: Some(task),
-                }))
-            }
+            .map_err(Status::from)?
+        {
+            Some(task) => Ok(Response::new(UpdateTaskResultResponse {
+                success: true,
+                message: "Task result updated".to_string(),
+                task: Some(task),
+            })),
             None => Ok(Response::new(UpdateTaskResultResponse {
                 success: false,
                 message: "Task not found".to_string(),

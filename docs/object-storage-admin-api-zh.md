@@ -76,6 +76,9 @@
   "state": "ready",
   "ref_count": 1,
   "pinned": false,
+  "active_consumer_count": 1,
+  "blocking_delete": true,
+  "consumer_kinds": ["task_executable"],
   "name": "tool.wasm",
   "created_at": 1756656000,
   "updated_at": 1756656000,
@@ -84,6 +87,34 @@
     "kind": "executable_wasm",
     "task_executable_types": ["wasm"]
   }
+}
+```
+
+这个轻量删除影响摘要当前由权威 object-consumer store 支撑。完整的 consumer 列表仍然通过下面的独立接口返回。
+
+### 获取对象 Consumers
+
+- `GET /admin/api/objects/{key}/consumers`
+
+响应示例：
+
+```json
+{
+  "key": "8d4b8f8d-0f33-4f82-a8e0-5b4e0f8b6f1d",
+  "active_consumer_count": 1,
+  "blocking_delete": true,
+  "consumers": [
+    {
+      "kind": "task_executable",
+      "consumer_id": "task-123",
+      "consumer_display_name": "demo-task",
+      "consumer_status": "active",
+      "task_id": "task-123",
+      "task_name": "demo-task",
+      "task_status": "active",
+      "endpoint": "demo-endpoint"
+    }
+  ]
 }
 ```
 
@@ -133,6 +164,8 @@
 
 - `ref_count > 0` 时拒绝删除
 - `pinned = true` 时拒绝删除
+- 只要仍有活跃 task consumer 引用该对象，就拒绝删除
+- 拒绝时返回 `error = "OBJECT_IN_USE"` 以及阻断的 consumer 列表
 
 ### Retain 对象
 
@@ -174,7 +207,7 @@
 {
   "backend": "local-fs-blobstore",
   "healthy": true,
-  "message": "Using LocalFsBlobStore compatibility backend rooted at ./data/objects"
+  "message": "OpenDAL LocalFS content with authoritative KV metadata"
 }
 ```
 
@@ -183,30 +216,29 @@
 当前对象管理台接口已经收敛为：
 
 - `/admin/api/objects*` 是新的前端对象域接口
-- 底层已经抽成 `BlobStore`，当前已经同时支持 `LocalFsBlobStore` 与 `RustFsBlobStore`
+- 一个 `KvBlobStore` 实现共同生命周期，LocalFS 和 RustFS 内容均由 OpenDAL 访问
 
-因此当前已经进入“协议对象化且由稳定 BlobStore 边界承载”的阶段，本地兼容存储与 RustFS 之间的切换不再需要重写对象 API handler。
+RPC、HTTP Gateway 与 Admin 共享此实例及其权威 KV metadata。
+切换内容后端不需要重写 API handler。
 
 ## 当前限制
 
 当前实现仍有以下限制：
 
-- `key` 还不是最终的业务对象键，只是兼容层 ID
-- `ref_count`、`pinned`、`state` 还没有接入真正的对象生命周期后端
-- `retain/release/pin/unpin` 已经写入兼容 sidecar，但仍不是最终的 `ObjectCatalog`
-- 任务创建页已经改为提交结构化对象引用 `{ "kind": "object", "object_key": "<key>" }`
+- 对象键为规范 UUID，任务页面提交结构化对象引用。
+- `retain/release/pin/unpin` 在 KV 中原子持久化，活跃消费者同样阻止删除。
+- 列表保留精确总数及 offset 语义，但拒绝超过 1000 的 limit。
+- 单 SMS 生命周期协调不支持多个 SMS 并发写者。
+- 不导入旧 sidecar，首次激活要求内容与 metadata 命名空间均为空。
 
 ## 后续演进
 
-下一阶段建议：
-
-1. 让 SMS 或 SPEARlet 提供真正的对象目录后端
-2. 让对象 `key` 脱离兼容文件 ID
-3. 为 `retain/release/pin/unpin` 增加真实 API
-4. 让任务协议进一步从裸 URI 演进到结构化对象引用
+先在代表性负载下测量原生缓存/RSS 与冷列表延迟，再决定是否引入额外
+缓存或查询索引。参见 [Objects 存储](objects-storage-zh.md)。
 
 ## 相关文档
 
 - [object-storage-frontend-design-zh.md](./object-storage-frontend-design-zh.md)
 - [rustfs-object-storage-design-zh.md](./rustfs-object-storage-design-zh.md)
+- [object-safe-deletion-design-zh.md](./object-safe-deletion-design-zh.md)
 - [web-admin-ui-guide-zh.md](./web-admin-ui-guide-zh.md)

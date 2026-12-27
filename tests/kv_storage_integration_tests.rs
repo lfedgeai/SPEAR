@@ -12,7 +12,7 @@ use tokio::sync::Barrier;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use spear_next::storage::{DefaultKvStoreFactory, KvStoreConfig, KvStoreFactory, RangeOptions};
+use spear_next::storage::{DefaultKvStoreFactory, KvStoreConfig, RangeOptions};
 
 /// Test utilities for KV storage integration tests
 /// KV存储集成测试的测试工具
@@ -25,17 +25,10 @@ mod test_utils {
     pub fn create_test_configs() -> Vec<(&'static str, KvStoreConfig, Option<TempDir>)> {
         let configs = vec![("memory", KvStoreConfig::memory(), None)];
 
-        // Add Sled configuration with temporary directory
-        // 添加带临时目录的Sled配置
-        #[cfg(feature = "sled")]
-        {
-            let temp_dir = TempDir::new().unwrap();
-            let sled_config = KvStoreConfig::sled(temp_dir.path().to_str().unwrap());
-            configs.push(("sled", sled_config, Some(temp_dir)));
-        }
-
         // Add RocksDB configuration with temporary directory
         // 添加带临时目录的RocksDB配置
+        #[cfg(feature = "rocksdb")]
+        let mut configs = configs;
         #[cfg(feature = "rocksdb")]
         {
             let temp_dir = TempDir::new().unwrap();
@@ -455,18 +448,21 @@ async fn test_factory_configuration_validation() {
     let memory_store = factory.create(&memory_config).await;
     assert!(memory_store.is_ok());
 
-    // Test invalid path configurations (should still work but may create directories)
-    // 测试无效路径配置（应该仍然工作但可能创建目录）
-    #[cfg(feature = "sled")]
+    // Open isolated empty and missing paths without touching shared directories.
+    // 打开隔离的空目录与尚不存在的路径，不访问共享目录。
+    #[cfg(feature = "rocksdb")]
     {
-        let sled_config = KvStoreConfig::sled("/tmp/test_sled_factory");
-        let sled_store = factory.create(&sled_config).await;
-        assert!(sled_store.is_ok());
+        let dir = tempfile::tempdir().unwrap();
+        let config = KvStoreConfig::rocksdb(dir.path().to_str().unwrap());
+        let store = factory.create(&config).await;
+        assert!(store.is_ok());
     }
 
     #[cfg(feature = "rocksdb")]
     {
-        let rocksdb_config = KvStoreConfig::rocksdb("/tmp/test_rocksdb_factory");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let rocksdb_config = KvStoreConfig::rocksdb(path.to_str().unwrap());
         let rocksdb_store = factory.create(&rocksdb_config).await;
         assert!(rocksdb_store.is_ok());
     }

@@ -1,5 +1,7 @@
 # Registration.proto 删除可行性分析
 
+> 历史迁移/分析文档。本文记录的是较早阶段的架构评估，可能与当前实现不同，不应作为当前控制面设计入口。
+
 ## 执行摘要
 
 本文档分析了删除 `registration.proto` 并将 Spearlet 注册功能迁移到使用 SMS Node API 而非专用 SpearletRegistrationService 的可行性。

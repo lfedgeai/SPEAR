@@ -22,7 +22,29 @@ pub struct FdTable {
     entries: DashMap<i32, Arc<Mutex<FdEntry>>>,
 }
 
+impl Drop for FdTable {
+    fn drop(&mut self) {
+        // Final ownership release must cancel resources even if a worker briefly
+        // upgraded a weak table reference while the last host was being dropped.
+        // 即使后台在最后一个 host 析构时短暂升级弱引用，最终释放仍必须取消资源。
+        self.close_all();
+    }
+}
+
 impl FdTable {
+    fn remove_closed_entry_if_unwatched(&self, fd: i32) {
+        let Some(entry) = self.get(fd) else {
+            return;
+        };
+        let should_remove = {
+            let e = entry.lock().unwrap();
+            e.closed && e.watchers.is_empty() && e.kind != FdKind::Epoll
+        };
+        if should_remove {
+            self.entries.remove(&fd);
+        }
+    }
+
     pub fn new(start_fd: i32) -> Self {
         Self {
             next_fd: AtomicI32::new(start_fd),
@@ -40,6 +62,14 @@ impl FdTable {
         self.entries.get(&fd).map(|e| e.clone())
     }
 
+    /// Called under the execution allocation lock / 在 execution 分配锁内调用
+    pub(crate) fn count_kind(&self, kind: FdKind) -> usize {
+        self.entries
+            .iter()
+            .filter(|entry| entry.value().lock().unwrap().kind == kind)
+            .count()
+    }
+
     pub fn close(&self, fd: i32) -> i32 {
         let Some(entry) = self.get(fd) else {
             return -EBADF;
@@ -52,6 +82,21 @@ impl FdTable {
             }
             e.closed = true;
             e.poll_mask.insert(PollEvents::HUP);
+
+            // Close cancels work and wakes readers regardless of business operation.
+            // close 不区分业务操作，取消任务并唤醒读取者。
+            match &mut e.inner {
+                FdInner::File(file) => file.cancel.cancel(),
+                FdInner::AsrResponse(state) => state.close(),
+                FdInner::ChatResponse(state) => state.close(),
+                FdInner::AsrRequest(state) => state.audio = Vec::new(),
+                FdInner::RtAsr(state) => {
+                    state.cancel.cancel();
+                    state.send_queue.clear();
+                    state.send_queue_bytes = 0;
+                }
+                _ => {}
+            }
 
             if e.kind == FdKind::Mic {
                 if let FdInner::Mic(st) = &mut e.inner {
@@ -80,6 +125,16 @@ impl FdTable {
                     self.unregister_watcher(wfd, fd);
                 }
             }
+        }
+
+        // Closed epoll descriptors can be dropped immediately after unregistering watched fds,
+        // while non-epoll descriptors stay only until all epoll watchers observe the close edge.
+        // 已关闭的 epoll 描述符在注销被监视 fd 后可以立即删除，非 epoll 描述符则只保留到所有
+        // epoll watcher 消费完这次 close 边沿事件，避免既漏掉 HUP 又让死条目永久滞留。
+        if kind == FdKind::Epoll {
+            self.entries.remove(&fd);
+        } else {
+            self.remove_closed_entry_if_unwatched(fd);
         }
 
         0
@@ -175,7 +230,8 @@ impl FdTable {
 
         {
             let fd_e = fd_entry.lock().unwrap();
-            if fd_e.kind == FdKind::Epoll {
+            // Read-only files have no epoll readiness contract / 只读文件尚无 epoll 就绪契约。
+            if matches!(fd_e.kind, FdKind::Epoll | FdKind::File) {
                 return -EINVAL;
             }
         }
@@ -221,16 +277,24 @@ impl FdTable {
         };
 
         loop {
+            // Snapshot the wake sequence before readiness to avoid losing completion races.
+            // 就绪检查前记录唤醒序号，避免遗漏并发完成事件。
+            let last_seq = st.current_seq();
             let watch = st.snapshot_watch();
             let mut ready: Vec<(i32, i32)> = Vec::new();
+            let mut cleanup_watch_fds: Vec<i32> = Vec::new();
             for (fd, interests) in watch {
                 let Some(entry) = self.get(fd) else {
+                    cleanup_watch_fds.push(fd);
                     continue;
                 };
-                let mask = {
+                let (mask, closed) = {
                     let e = entry.lock().unwrap();
-                    e.effective_poll_mask().and(interests)
+                    (e.effective_poll_mask().and(interests), e.closed)
                 };
+                if closed {
+                    cleanup_watch_fds.push(fd);
+                }
                 if !mask.is_empty() {
                     ready.push((fd, mask.bits() as i32));
                 }
@@ -238,6 +302,14 @@ impl FdTable {
 
             ready.sort_by_key(|(fd, _)| *fd);
             ready.dedup_by_key(|(fd, _)| *fd);
+
+            cleanup_watch_fds.sort_unstable();
+            cleanup_watch_fds.dedup();
+            for fd in cleanup_watch_fds {
+                st.ctl_del(fd);
+                self.unregister_watcher(fd, epfd);
+                self.remove_closed_entry_if_unwatched(fd);
+            }
 
             if !ready.is_empty() {
                 return Ok(ready);
@@ -247,7 +319,6 @@ impl FdTable {
                 return Ok(Vec::new());
             }
 
-            let last_seq = st.current_seq();
             let remaining = timeout.map(|t| {
                 let elapsed = start.elapsed();
                 t.saturating_sub(elapsed)
@@ -316,7 +387,10 @@ impl FdTable {
                 let e = entry.lock().unwrap();
                 let kind = match e.kind {
                     FdKind::ChatSession => "ChatSession",
+                    FdKind::File => "File",
                     FdKind::ChatResponse => "ChatResponse",
+                    FdKind::AsrRequest => "AsrRequest",
+                    FdKind::AsrResponse => "AsrResponse",
                     FdKind::Epoll => "Epoll",
                     FdKind::RtAsr => "RtAsr",
                     FdKind::Mic => "Mic",
@@ -331,7 +405,10 @@ impl FdTable {
                 let e = entry.lock().unwrap();
                 let kind = match e.kind {
                     FdKind::ChatSession => "ChatSession",
+                    FdKind::File => "File",
                     FdKind::ChatResponse => "ChatResponse",
+                    FdKind::AsrRequest => "AsrRequest",
+                    FdKind::AsrResponse => "AsrResponse",
                     FdKind::Epoll => "Epoll",
                     FdKind::RtAsr => "RtAsr",
                     FdKind::Mic => "Mic",
@@ -370,10 +447,14 @@ impl FdTable {
                 let e = entry.lock().unwrap();
                 match &e.inner {
                     FdInner::ChatResponse(r) => {
-                        if r.metrics_bytes.is_empty() {
+                        let result = r.result.lock().map_err(|_| -libc::EIO)?;
+                        let Some(response) = result.as_ref() else {
+                            return Err(-libc::EAGAIN);
+                        };
+                        if response.metrics_bytes.is_empty() {
                             Ok(Some(b"{}".to_vec()))
                         } else {
-                            Ok(Some(r.metrics_bytes.clone()))
+                            Ok(Some(response.metrics_bytes.clone()))
                         }
                     }
                     FdInner::UserStream(st) => {
@@ -417,7 +498,7 @@ impl FdTable {
 mod tests {
     use super::*;
     use crate::spearlet::execution::hostcall::types::{
-        ChatResponseState, EpollState, FdEntry, FdFlags, FdInner, FdKind, PollEvents,
+        EpollState, FdEntry, FdFlags, FdInner, FdKind, PollEvents,
     };
     use std::collections::HashSet;
     use std::sync::Arc;
@@ -432,7 +513,7 @@ mod tests {
             poll_mask: PollEvents::IN,
             watchers: HashSet::new(),
             closed: false,
-            inner: FdInner::ChatResponse(ChatResponseState::default()),
+            inner: FdInner::ChatResponse(Default::default()),
         });
         let fd2 = table.alloc(FdEntry {
             kind: FdKind::ChatResponse,
@@ -440,7 +521,7 @@ mod tests {
             poll_mask: PollEvents::IN,
             watchers: HashSet::new(),
             closed: false,
-            inner: FdInner::ChatResponse(ChatResponseState::default()),
+            inner: FdInner::ChatResponse(Default::default()),
         });
 
         assert_eq!(table.ep_ctl(epfd, EP_CTL_ADD, fd2, PollEvents::IN), 0);
@@ -463,7 +544,7 @@ mod tests {
             poll_mask: PollEvents::EMPTY,
             watchers: HashSet::new(),
             closed: false,
-            inner: FdInner::ChatResponse(ChatResponseState::default()),
+            inner: FdInner::ChatResponse(Default::default()),
         });
         assert_eq!(table.ep_ctl(epfd, EP_CTL_ADD, fd, PollEvents::IN), 0);
         let ready = table.ep_wait_ready(epfd, 5).unwrap();
@@ -480,7 +561,7 @@ mod tests {
             poll_mask: PollEvents::EMPTY,
             watchers: HashSet::new(),
             closed: false,
-            inner: FdInner::ChatResponse(ChatResponseState::default()),
+            inner: FdInner::ChatResponse(Default::default()),
         });
         assert_eq!(table.ep_ctl(epfd, EP_CTL_ADD, fd, PollEvents::IN), 0);
 
@@ -518,7 +599,7 @@ mod tests {
             poll_mask: PollEvents::EMPTY,
             watchers: HashSet::new(),
             closed: false,
-            inner: FdInner::ChatResponse(ChatResponseState::default()),
+            inner: FdInner::ChatResponse(Default::default()),
         });
         assert_eq!(table.ep_ctl(epfd, EP_CTL_ADD, fd, PollEvents::IN), 0);
         assert_eq!(table.close(epfd), 0);
@@ -526,5 +607,66 @@ mod tests {
         let entry = table.get(fd).unwrap();
         let e = entry.lock().unwrap();
         assert!(!e.watchers.contains(&epfd));
+    }
+
+    #[test]
+    fn test_close_removes_fd_entry() {
+        let table = FdTable::new(1000);
+        let fd = table.alloc(FdEntry {
+            kind: FdKind::ChatResponse,
+            flags: FdFlags::default(),
+            poll_mask: PollEvents::EMPTY,
+            watchers: HashSet::new(),
+            closed: false,
+            inner: FdInner::ChatResponse(Default::default()),
+        });
+
+        assert_eq!(table.close(fd), 0);
+        assert!(table.get(fd).is_none());
+    }
+
+    #[test]
+    fn test_close_preserves_one_shot_hup_until_epoll_observes_it() {
+        let table = FdTable::new(1000);
+        let epfd = table.ep_create();
+        let fd = table.alloc(FdEntry {
+            kind: FdKind::ChatResponse,
+            flags: FdFlags::default(),
+            poll_mask: PollEvents::EMPTY,
+            watchers: HashSet::new(),
+            closed: false,
+            inner: FdInner::ChatResponse(Default::default()),
+        });
+
+        assert_eq!(
+            table.ep_ctl(epfd, EP_CTL_ADD, fd, PollEvents::IN.or(PollEvents::HUP)),
+            0
+        );
+        assert_eq!(table.close(fd), 0);
+
+        let ready = table.ep_wait_ready(epfd, 0).unwrap();
+        assert!(ready
+            .iter()
+            .any(|(rfd, ev)| *rfd == fd && ((*ev as u32) & PollEvents::HUP.bits()) != 0));
+        assert!(table.get(fd).is_none());
+        assert!(table.ep_wait_ready(epfd, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_close_all_drains_fd_table() {
+        let table = FdTable::new(1000);
+        let _fd1 = table.alloc(FdEntry {
+            kind: FdKind::ChatResponse,
+            flags: FdFlags::default(),
+            poll_mask: PollEvents::EMPTY,
+            watchers: HashSet::new(),
+            closed: false,
+            inner: FdInner::ChatResponse(Default::default()),
+        });
+        let _fd2 = table.ep_create();
+
+        table.close_all();
+
+        assert!(table.entries.is_empty());
     }
 }

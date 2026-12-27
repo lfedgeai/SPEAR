@@ -4,7 +4,7 @@ This document specifies **Option C**: an **external gRPC decision service** that
 
 It is designed to fit the current layered path:
 
-`Normalize -> CanonicalRequestEnvelope -> Router -> BackendAdapter`
+`Normalize -> AiRequest -> Router -> BackendAdapter`
 
 See:
 - `routing-en.md` for capability filtering and selection policies
@@ -115,9 +115,9 @@ pub struct FinalActionTrace {
 }
 
 impl RouterFilterStreamHub {
-    pub fn try_filter_candidates_blocking(
+    pub async fn try_filter_candidates(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         candidates: &mut Vec<&BackendInstance>,
         decision_timeout_ms: u64,
     ) -> Result<(FilterResponse, FilterTrace), CanonicalError>;
@@ -138,6 +138,9 @@ Address examples:
 
 ### 4.2 Router::route integration details
 
+`Router::route` awaits the filter through an async oneshot. Completion, timeout and
+cancellation remove the waiter registration; no synchronous `recv_timeout` remains.
+
 Minimal changes to `Router` (no new “big” abstraction required):
 
 ```rust
@@ -152,7 +155,7 @@ New helper function in `ai/router/mod.rs`:
 
 ```rust
 fn apply_grpc_filter(
-    req: &CanonicalRequestEnvelope,
+    req: &AiRequest,
     candidates: &mut Vec<&BackendInstance>,
     hub: &RouterFilterStreamHub,
 ) -> Result<FilterTrace, CanonicalError>;

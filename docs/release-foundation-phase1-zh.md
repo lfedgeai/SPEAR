@@ -1,5 +1,7 @@
 # SPEAR 发布基线 Phase 1
 
+> 历史阶段文档。该阶段已完成，本文仅保留实施背景、边界与验收记录，不作为当前实现或当前发布操作入口。
+
 本文档定义 SPEAR 发布体系的 Phase 1：先统一版本基线、artifact 命名和发布边界，再进入后续的 GitHub Release、Docker image 和 Helm OCI 分发实现。
 
 ## 目标

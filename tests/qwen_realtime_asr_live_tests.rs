@@ -47,6 +47,7 @@ const AUDIO_PCM: &[u8] = include_bytes!("fixtures/qwen_live_e2e_hello.pcm");
 /// 构造最小运行时配置，走仓库自身的 RTASR 接入链路。
 fn build_qwen_runtime(
     backend_name: String,
+    provider_name: String,
     api_key_env: String,
     api_key: String,
     base_url: String,
@@ -59,12 +60,12 @@ fn build_qwen_runtime(
     });
     cfg.ai.backends.push(AiBackendConfig {
         name: backend_name,
-        kind: "rt_asr_qwen_ws".to_string(),
+        api_profile: "rt_asr_qwen_ws".to_string(),
         base_url,
-        hosting: None,
+        hosting: Some("remote".to_string()),
         model: None,
         credential_ref: Some("qwen_live".to_string()),
-        provider: None,
+        provider_name: Some(provider_name),
         origin: None,
         deployment_id: None,
         weight: 100,
@@ -117,10 +118,10 @@ fn test_qwen_realtime_asr_live_transcribes_fixture_audio() {
         }
     };
 
-    if resolved.kind != "rt_asr_qwen_ws" {
+    if resolved.api_profile != "rt_asr_qwen_ws" {
         eprintln!(
             "skipped: resolved backend kind is {}, expected rt_asr_qwen_ws",
-            resolved.kind
+            resolved.api_profile
         );
         return;
     }
@@ -132,6 +133,7 @@ fn test_qwen_realtime_asr_live_transcribes_fixture_audio() {
     let backend_name = resolved.name.clone();
     let api = build_qwen_runtime(
         resolved.name,
+        resolved.provider_name,
         resolved.api_key_env,
         resolved.api_key,
         resolved.base_url,

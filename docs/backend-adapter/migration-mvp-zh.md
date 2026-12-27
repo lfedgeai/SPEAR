@@ -1,5 +1,7 @@
 # 与 legacy 的映射与分阶段落地（MVP→扩展）
 
+> 历史迁移/分析文档。本文记录的是较早期的迁移方案，保留主要用于架构追溯，可能与当前实现不同，不应作为当前事实来源。
+
 ## 1. legacy → 新设计映射
 
 ### 1.1 TransformRegistry → Capability Router
@@ -36,7 +38,7 @@ legacy：WebSocket session + append audio + delta events（`legacy/spearlet/stre
 ### Phase 1：Chat (最小闭环)
 
 - `cchat_*` 保持 ABI
-- Normalize：session → `CanonicalRequestEnvelope(operation=chat_completions)`
+- Normalize：session → `AiRequest(operation=chat_completions)`
 - Router：实现最小策略（`weighted_random`）
 - Backend：先实现 `backend-stub`，再实现一个 OpenAI-compatible HTTP backend
 - Discovery：提供 `GET /capabilities`

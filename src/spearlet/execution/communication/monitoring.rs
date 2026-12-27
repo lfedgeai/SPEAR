@@ -333,10 +333,9 @@ impl MonitoringService {
             metadata,
         };
 
-        self.performance_events
-            .write()
-            .await
-            .insert(event_id, event);
+        let mut events = self.performance_events.write().await;
+        events.insert(event_id, event);
+        Self::prune_performance_events(&mut events, self.config.max_history_size);
     }
 
     /// End performance tracking / 结束性能跟踪
@@ -360,6 +359,26 @@ impl MonitoringService {
             };
 
             let _ = self.event_sender.send(monitoring_event);
+        }
+    }
+
+    /// Keep the in-memory inflight performance-event map bounded so missing end events do not
+    /// turn profiling state into an unbounded leak.
+    /// 保持内存中的进行中性能事件 map 有界，避免缺失 end 事件时把 profiling 状态变成无界泄漏。
+    fn prune_performance_events(events: &mut HashMap<String, PerformanceEvent>, max_events: usize) {
+        let max_events = max_events.max(1);
+        if events.len() <= max_events {
+            return;
+        }
+
+        let mut evictable: Vec<(String, SystemTime)> = events
+            .iter()
+            .map(|(event_id, event)| (event_id.clone(), event.start_time))
+            .collect();
+        evictable.sort_by_key(|(_, start_time)| *start_time);
+        let remove_count = events.len() - max_events;
+        for (event_id, _) in evictable.into_iter().take(remove_count) {
+            events.remove(&event_id);
         }
     }
 
@@ -464,10 +483,12 @@ impl MonitoringService {
                 metrics.insert(connection_id.to_string(), new_metrics);
             }
             ConnectionEvent::Disconnected { .. } => {
-                if let Some(metric) = metrics.get_mut(connection_id) {
-                    metric.state = ConnectionStatus::Idle;
-                    metric.last_activity = timestamp;
-                }
+                // Monitoring only needs live connection metrics; once a connection is closed,
+                // keeping the historical row in-memory just turns this map into an unbounded
+                // archive keyed by connection_id.
+                // 监控这里仅需要活跃连接指标；连接关闭后继续把历史行留在内存里，
+                // 只会让这张按 connection_id 组织的 map 退化成无界归档表。
+                metrics.remove(connection_id);
             }
             ConnectionEvent::Error { .. } => {
                 if let Some(metric) = metrics.get_mut(connection_id) {
@@ -643,6 +664,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_disconnected_connection_metrics_are_removed() {
+        let config = MonitoringConfig::default();
+        let service = MonitoringService::new(config);
+
+        service.start().await.unwrap();
+
+        service
+            .record_connection_event(
+                "test-conn-2".to_string(),
+                ConnectionEvent::Connected {
+                    connection_id: "test-conn-2".to_string(),
+                    remote_addr: "127.0.0.1:8081".parse().unwrap(),
+                },
+            )
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        service
+            .record_connection_event(
+                "test-conn-2".to_string(),
+                ConnectionEvent::Disconnected {
+                    connection_id: "test-conn-2".to_string(),
+                    reason: "test".to_string(),
+                },
+            )
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let metrics = service.get_connection_metrics().await;
+        assert!(!metrics.contains_key("test-conn-2"));
+    }
+
+    #[tokio::test]
     async fn test_message_event_recording() {
         let config = MonitoringConfig::default();
         let service = MonitoringService::new(config);
@@ -678,5 +732,29 @@ mod tests {
 
         let metrics = service.get_message_metrics().await;
         assert!(metrics.contains_key(&MessageType::AuthRequest));
+    }
+
+    #[tokio::test]
+    async fn test_inflight_performance_events_stay_bounded() {
+        let mut config = MonitoringConfig::default();
+        config.enable_performance_profiling = true;
+        config.max_history_size = 2;
+        let service = MonitoringService::new(config);
+
+        service
+            .start_performance_tracking("perf-1".to_string(), "event".to_string(), HashMap::new())
+            .await;
+        service
+            .start_performance_tracking("perf-2".to_string(), "event".to_string(), HashMap::new())
+            .await;
+        service
+            .start_performance_tracking("perf-3".to_string(), "event".to_string(), HashMap::new())
+            .await;
+
+        let events = service.performance_events.read().await;
+        assert_eq!(events.len(), 2);
+        assert!(!events.contains_key("perf-1"));
+        assert!(events.contains_key("perf-2"));
+        assert!(events.contains_key("perf-3"));
     }
 }

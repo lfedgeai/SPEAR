@@ -33,19 +33,13 @@ In spear-next, the process of runtime creating task instances and obtaining comm
    ) -> ExecutionResult<super::ExecutionResponse>
    ```
 
-2. **Prepare Artifact and Task via Events**
-   - Artifact/Task are ensured before invocation in the TaskEvents subscriber:
-   ```rust
-   // In TaskEventSubscriber::execute_task
-   let artifact = mgr.ensure_artifact_from_sms(&sms_task).await?;
-   let _ = mgr.ensure_task_from_sms(&sms_task, &artifact).await?;
-   // Then submit ExistingTask execution
-   let _ = mgr.submit_execution(req).await;
-   ```
+2. **Prepare Artifact and Task on Demand**
+   - Assignment reconciliation and invocation-time cache misses fetch the SMS snapshot through `TaskExecutionManager::fetch_and_materialize_local_task_by_id`.
+   - There is no Task event subscriber. Independent [lifecycle reconciliation](task-events-subscriber-en.md) handles local cleanup from authoritative state.
 
 3. **Execution Path Constraint**
    - `execute_request` only supports invoking existing tasks; it does not create artifacts or tasks.
-   - If the task is missing locally on the target node, Spearlet fetches it from SMS on-demand and materializes it before executing (see `TaskExecutionManager::fetch_and_materialize_task_from_sms`).
+   - If the task is missing locally on the target node, Spearlet fetches it from SMS on-demand and materializes it before executing (see `TaskExecutionManager::fetch_and_materialize_local_task_by_id`).
 
 ### Phase 2: Instance Creation and Startup
 

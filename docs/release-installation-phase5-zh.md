@@ -1,5 +1,7 @@
 # SPEAR 正式安装 Phase 5
 
+> 历史阶段文档。该阶段已完成，本文仅保留实施背景、边界与验收记录，不作为当前实现或当前发布操作入口。
+
 本文档描述 SPEAR 发布体系中的 Phase 5：在已有的 GitHub Release、GHCR image 和 Helm OCI chart 基础上，把正式安装体验收口成一条可以直接使用的默认路径。
 
 ## 目标

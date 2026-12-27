@@ -1,24 +1,27 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { locale, i18n, useTranslation } from '../../i18n'
 import { Link } from 'react-router-dom'
 
 import type { InstanceSummary } from '@/api/types'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@spear/web-ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
 import { InstanceStatusBadge } from '@/features/shared/status-badges'
 import { cn } from '@/lib/utils'
 import { summarizeTaskInstances } from '@/features/tasks/taskInstanceSummary'
 
 function formatInstanceMs(ts?: number) {
   if (!ts) return '-'
-  return new Date(ts).toLocaleString()
+  return new Date(ts).toLocaleString(locale())
 }
 
 export function TaskInstanceSummaryCards({ instances }: { instances: InstanceSummary[] }) {
   const summary = summarizeTaskInstances(instances)
   const items = [
-    { label: 'Instances total', value: summary.total },
-    { label: 'Ready replicas', value: summary.ready },
-    { label: 'Active executions', value: summary.activeExecutions },
-    { label: 'Terminating', value: summary.terminating },
+    { label: i18n.t('tasks:message_instances_total'), value: summary.total },
+    { label: i18n.t('tasks:message_ready_replicas'), value: summary.ready },
+    { label: i18n.t('tasks:message_active_executions'), value: summary.activeExecutions },
+    { label: i18n.t('tasks:message_terminating'), value: summary.terminating },
   ]
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -42,6 +45,7 @@ function TaskInstancesTable(props: {
   onDestroy: (row: InstanceSummary) => void
   onSelectInstance: (instanceId: string) => void
 }) {
+  const { t: tr } = useTranslation('tasks')
   if (props.instances.length === 0) {
     return (
       <div className="text-sm text-[hsl(var(--muted-foreground))]">{props.emptyMessage}</div>
@@ -53,13 +57,13 @@ function TaskInstancesTable(props: {
       <table className="w-full text-sm">
         <thead className="bg-[hsl(var(--muted))] text-left text-xs text-[hsl(var(--muted-foreground))]">
           <tr>
-            <th className="px-3 py-2">Instance</th>
-            <th className="px-3 py-2">Node</th>
-            <th className="px-3 py-2">Status</th>
-            <th className="px-3 py-2">Created</th>
-            <th className="px-3 py-2">Updated</th>
-            <th className="px-3 py-2">Last seen</th>
-            <th className="px-3 py-2">Current execution</th>
+            <th className="px-3 py-2">{tr('instance')}</th>
+            <th className="px-3 py-2">{tr('node')}</th>
+            <th className="px-3 py-2">{tr('status')}</th>
+            <th className="px-3 py-2">{tr('created_327')}</th>
+            <th className="px-3 py-2">{tr('updated_182')}</th>
+            <th className="px-3 py-2">{tr('last_seen')}</th>
+            <th className="px-3 py-2">{tr('current_execution')}</th>
             <th className="px-3 py-2"></th>
           </tr>
         </thead>
@@ -138,15 +142,13 @@ function TaskInstancesTable(props: {
                     }}
                     disabled={!row.node_uuid || props.destroyPendingIds.includes(row.instance_id)}
                   >
-                    {props.destroyPendingIds.includes(row.instance_id) ? 'Destroying…' : 'Destroy'}
+                    {props.destroyPendingIds.includes(row.instance_id) ? tr('destroying') : tr('destroy')}
                   </Button>
                   <Link
                     to={`/instances/${encodeURIComponent(row.instance_id)}`}
                     className="text-xs text-[hsl(var(--muted-foreground))] hover:underline"
                     onClick={(e) => e.stopPropagation()}
-                  >
-                    View
-                  </Link>
+                  >{tr('view')} </Link>
                 </div>
               </td>
             </tr>
@@ -174,6 +176,7 @@ export function TaskInstancesPanel(props: {
   isFetchingNextPage?: boolean
   onLoadMore?: () => void
 }) {
+  const { t: tr } = useTranslation('tasks')
   return (
     <Card>
       <CardHeader>
@@ -192,7 +195,7 @@ export function TaskInstancesPanel(props: {
         ) : null}
         {!props.hasData ? (
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            {props.isLoading ? 'Loading…' : 'No data'}
+            {props.isLoading ? tr('loading') : tr('no_data')}
           </div>
         ) : props.loadErrorMessage ? (
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
@@ -217,7 +220,7 @@ export function TaskInstancesPanel(props: {
               onClick={props.onLoadMore}
               disabled={!props.hasNextPage || props.isFetchingNextPage}
             >
-              {props.isFetchingNextPage ? 'Loading…' : 'Load more'}
+              {props.isFetchingNextPage ? tr('loading') : tr('load_more')}
             </Button>
           </div>
         ) : null}

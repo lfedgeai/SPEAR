@@ -20,6 +20,12 @@ jobs:
     # / 将 Linux runner 固定在当前 LTS，避免 ubuntu-latest 镜像漂移后让
     # vendored RocksDB 在新的系统编译链上出现不兼容构建失败。
     runs-on: ubuntu-24.04
+    env:
+      # Both backend suites share one ephemeral disk; omit debug symbols and incremental caches.
+      # 两套后端测试共用临时磁盘；不生成调试符号和增量编译缓存。
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
     - name: Read warehouse contents
       uses: actions/checkout@v4

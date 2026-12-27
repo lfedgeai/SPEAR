@@ -20,6 +20,9 @@ Rust 构建继续使用默认 GNU linker 工具链。
 - 将 workflow runner 固定到 `ubuntu-24.04`，避免 `ubuntu-latest` 漂移
 - 移除临时的 Linux `clang + lld` 覆盖配置，因为 GitHub 托管 runner 上的
   Rust 测试链接在 LLVM `ld.lld` 内部发生崩溃
+- **仅在此 CI 作业中**关闭 Cargo dev 和 test 配置的调试信息及增量编译。
+  WasmEdge 测试完成后，runner 报告仅剩 39 MB，随后在链接 Wasmi 测试程序时耗尽磁盘。
+  两套测试和调试断言均保留；代价是 CI 中的错误回溯细节较少。
 
 ## 受影响的 Workflow
 

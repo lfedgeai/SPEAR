@@ -22,6 +22,10 @@ errors such as `libasound2-dev`.
   drift with `ubuntu-latest`
 - remove the temporary Linux `clang + lld` override after GitHub-hosted test
   links started crashing inside LLVM `ld.lld`
+- disable Cargo debug information for the dev and test profiles and incremental
+  compilation **only in this CI job**. The runner reported 39 MB free after
+  WasmEdge tests, then ran out of space linking Wasmi test binaries. Both
+  suites and debug assertions remain enabled; CI backtraces have less detail.
 
 ## Affected Workflow
 

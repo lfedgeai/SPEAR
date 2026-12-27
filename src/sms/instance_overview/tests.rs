@@ -21,31 +21,90 @@ fn overview_categories_preserve_unknown_and_exclude_terminated() {
         instance(InstanceStatus::Unknown as i32, 1_000),
         instance(999, 1_000),
         instance(InstanceStatus::Terminating as i32, 0),
+        instance(InstanceStatus::Terminating as i32, 1_001),
+        instance(InstanceStatus::Terminating as i32, 900),
+        instance(InstanceStatus::Terminating as i32, 899),
         instance(InstanceStatus::Terminated as i32, 1_000),
     ];
     assert_eq!(
-        summarize(&records, 1_000, 100),
+        summarize(&records, 1_000, 100, &Default::default()),
         InstanceOverview {
-            total: 8,
+            total: 11,
             running: 1,
             idle: 1,
             stale: 1,
             terminating: 1,
-            unknown: 4,
+            stale_terminating: 1,
+            unknown: 6,
+            ..Default::default()
         }
     );
 }
 
 #[test]
+fn termination_pages_filter_before_paging_and_count_every_record() {
+    let mut records: Vec<_> = (0..21)
+        .map(|i| Instance {
+            instance_id: format!("{i:02}"),
+            ..instance(InstanceStatus::Terminating as i32, 899)
+        })
+        .collect();
+    records.push(Instance {
+        instance_id: "fresh".into(),
+        ..instance(InstanceStatus::Terminating as i32, 900)
+    });
+    let page = |stale, after: &str| {
+        summarize(
+            &records,
+            1000,
+            100,
+            &GetInstanceOverviewRequest {
+                stale_terminating: Some(stale),
+                after_instance_id: after.into(),
+            },
+        )
+    };
+    let first = page(true, "");
+    assert_eq!(first.records.len(), 20);
+    assert_eq!(first.next_after_instance_id, "19");
+    let last = page(true, &first.next_after_instance_id);
+    assert_eq!(
+        last.records,
+        vec![TerminationRecord {
+            instance_id: "20".into(),
+            last_seen_ms: 899
+        }]
+    );
+    assert!(last.next_after_instance_id.is_empty());
+    assert_eq!(
+        (last.total, last.stale_terminating, last.terminating),
+        (22, 21, 1)
+    );
+    assert_eq!(
+        page(false, "").records,
+        vec![TerminationRecord {
+            instance_id: "fresh".into(),
+            last_seen_ms: 900
+        }]
+    );
+}
+
+#[test]
 fn overview_empty_is_a_real_zero_snapshot() {
-    assert_eq!(summarize(&[], 1_000, 100), InstanceOverview::default());
+    assert_eq!(
+        summarize(&[], 1_000, 100, &Default::default()),
+        InstanceOverview::default()
+    );
 }
 
 #[test]
 fn overview_does_not_mutate_persisted_records() {
     let records = vec![instance(InstanceStatus::Running as i32, 1)];
     let before = records.clone();
-    assert_eq!(summarize(&records, 1_000, 100).stale, 1);
+    assert_eq!(
+        summarize(&records, 1_000, 100, &Default::default()).stale,
+        1
+    );
     assert_eq!(records, before);
 }
 
@@ -90,7 +149,7 @@ async fn overview_excludes_completed_projections_without_deleting_records() {
     assert_eq!(before.len(), 2);
     assert!(index.get_instance("projection").await.unwrap().is_none());
     assert_eq!(
-        read(&index, 1_000).await.unwrap(),
+        read(&index, 1_000, &Default::default()).await.unwrap(),
         InstanceOverview {
             total: 2,
             running: 2,

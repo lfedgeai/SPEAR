@@ -3,18 +3,31 @@
 import { locale, i18n, useTranslation } from '../../i18n'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Boxes, FileBox, Globe, Info, ListTodo, Plug, RefreshCw, Server } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { getDashboard } from '@/api/dashboard'
 import { Button } from '@spear/web-ui/button'
 import { Card } from '@spear/web-ui/card'
 import { colors, formatCount, percentage, validCount } from './dashboardModel'
 import { HealthChart } from './HealthChart'
 import { OverviewDetails } from './OverviewDetails'
+import { TerminationRecords } from './TerminationRecords'
 
 /** Global counts come only from the server; failed refreshes retain an explicitly stale snapshot.
  * 全局计数仅来自服务端；刷新失败时明确标记保留的旧快照。 */
 export default function DashboardPage() {
   const { t: tr } = useTranslation('dashboard')
+  const [params, setParams] = useSearchParams()
+  const group = params.get('termination')
+  const staleGroup = group === 'stale' ? true : group === 'fresh' ? false : null
+  const inspectGroup = (stale: boolean) => ({
+    expanded: staleGroup === stale,
+    inspect: () => setParams(previous => {
+      const next = new URLSearchParams(previous)
+      if (staleGroup === stale) next.delete('termination')
+      else next.set('termination', stale ? 'stale' : 'fresh')
+      return next
+    }),
+  })
   const query = useQuery({
     queryKey: ['dashboard'], queryFn: ({ signal }) => getDashboard(signal),
     refetchInterval: 15_000, retry: 1,
@@ -36,7 +49,8 @@ export default function DashboardPage() {
   const instanceSegments = instances ? [
     { label: tr('message_healthy'), count: instances.healthy, color: colors.healthy, detail: tr('instance_counts', { running: formatCount(instances.running), idle: formatCount(instances.idle) }) },
     { label: i18n.t('dashboard:message_stale_heartbeat'), count: instances.stale, color: colors.warning },
-    { label: i18n.t('dashboard:message_terminating'), count: instances.terminating, color: colors.terminating },
+    { label: tr('message_terminating'), count: instances.terminating, color: colors.terminating, ...inspectGroup(false) },
+    { label: tr('stale_terminating'), count: instances.stale_terminating, color: colors.offline, ...inspectGroup(true) },
     { label: i18n.t('dashboard:message_unknown'), count: instances.unknown, color: colors.unknown },
   ] : []
   const nodeSegments = nodes ? [
@@ -93,7 +107,9 @@ export default function DashboardPage() {
             total={instances?.total ?? null} segments={instanceSegments} centerLabel={tr('current_instances')}
             summary={instanceRate ? tr('healthy_count', { value: instanceRate }) : null}
             note={tr('healthy_running_or_idle_with_a_valid_heartbeat_terminated_records_are_exclu')}
-            to="/tasks" linkLabel={tr('browse_tasks')} loading={query.isPending} />
+            to="/tasks" linkLabel={tr('browse_tasks')} loading={query.isPending}>
+            {staleGroup !== null && <TerminationRecords key={String(staleGroup)} stale={staleGroup} />}
+          </HealthChart>
           <HealthChart title={tr('node_status')} description={tr('registered_compute_nodes')}
             total={nodes?.total ?? null} segments={nodeSegments} centerLabel={tr('registered_nodes')}
             summary={nodeRate ? tr('online_count', { value: nodeRate }) : null}

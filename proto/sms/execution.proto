@@ -161,7 +161,16 @@ message GetExecutionResponse {
 
 // Read-only global snapshot; terminated records are excluded.
 // 只读全局快照；不计入已终止记录。
-message GetInstanceOverviewRequest {}
+message GetInstanceOverviewRequest {
+  // Omitted: counts only. Otherwise page through fresh (false) or expired (true) termination records.
+  // 未指定时仅返回计数；否则分页查看心跳有效（false）或过期（true）的终止记录。
+  optional bool stale_terminating = 1;
+  string after_instance_id = 2;
+}
+message TerminationRecord {
+  string instance_id = 1;
+  int64 last_seen_ms = 2;
+}
 message InstanceOverview {
   uint64 total = 1;
   uint64 running = 2;
@@ -169,6 +178,9 @@ message InstanceOverview {
   uint64 stale = 4;
   uint64 terminating = 5;
   uint64 unknown = 6;
+  uint64 stale_terminating = 7;
+  repeated TerminationRecord records = 8;
+  string next_after_instance_id = 9;
 }
 
 service InstanceRegistryService {

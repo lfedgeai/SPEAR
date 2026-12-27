@@ -10,6 +10,7 @@ export type InstanceCounts = {
   idle: number
   stale: number
   terminating: number
+  stale_terminating: number
   unknown: number
 }
 export type NodeCounts = {
@@ -31,4 +32,11 @@ export type DashboardSnapshot = {
 
 export function getDashboard(signal?: AbortSignal) {
   return fetchJson<DashboardSnapshot>('/admin/api/dashboard', { signal })
+}
+
+/** Read only the selected termination group. / 仅读取选中终止分类的明细。 */
+export function getTerminations(stale: boolean, after: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ stale: String(stale), after })
+  return fetchJson<{ records: { instance_id: string; last_seen_ms: number }[]; next: string }>(
+    `/admin/api/dashboard/terminations?${query}`, { signal })
 }

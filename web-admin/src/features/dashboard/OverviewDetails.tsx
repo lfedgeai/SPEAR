@@ -17,6 +17,7 @@ export function OverviewDetails({ data, loading }: { data?: DashboardSnapshot; l
   const external = validCount(data?.mcp?.external?.data)
   const total = builtin !== null && external !== null ? builtin + external : null
   const checks = [
+    { label: tr('stale_terminating'), count: instances?.stale_terminating, icon: Activity, to: '?termination=stale', action: tr('inspect_records'), color: colors.offline },
     { label: i18n.t('dashboard:message_instances_with_stale_heartbeats'), count: instances?.stale, icon: Activity, to: '/tasks', action: i18n.t('dashboard:message_inspect_tasks'), color: colors.warning },
     { label: i18n.t('dashboard:message_offline_nodes'), count: nodes?.offline, icon: Server, to: '/nodes', action: i18n.t('dashboard:message_inspect_nodes'), color: colors.offline },
     { label: i18n.t('dashboard:message_instances_with_unknown_status'), count: instances?.unknown, icon: CircleHelp, to: '/tasks', action: i18n.t('dashboard:message_inspect_tasks'), color: colors.unknown },

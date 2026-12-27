@@ -3,7 +3,7 @@
 import { locale } from '../../i18n'
 /** Presentation rules shared by cards, charts and tests.
  * 卡片、图表与测试共享的展示规则。 */
-export type Segment = { label: string; count: number; color: string; detail?: string }
+export type Segment = { label: string; count: number; color: string; detail?: string; inspect?: () => void; expanded?: boolean }
 export const colors = {
   healthy: '#299f77', warning: '#dca443', offline: '#dc777e',
   terminating: '#819ab9', unknown: '#a6b1c2', builtin: '#a78bca', external: '#607491',

@@ -4,17 +4,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { getDashboard, type DashboardSnapshot } from '@/api/dashboard'
+import { getDashboard, getTerminations, type DashboardSnapshot } from '@/api/dashboard'
 import DashboardPage from './DashboardPage'
 import { HealthChart } from './HealthChart'
 
-vi.mock('@/api/dashboard', () => ({ getDashboard: vi.fn() }))
+vi.mock('@/api/dashboard', () => ({ getDashboard: vi.fn(), getTerminations: vi.fn() }))
 const request = vi.mocked(getDashboard)
 const source = <T,>(data: T) => ({ data, error: null })
 function snapshot(): DashboardSnapshot {
   return {
     sampled_at_ms: 1_700_000_000_000,
-    instances: source({ total: 4, healthy: 2, running: 1, idle: 1, stale: 1, terminating: 1, unknown: 0 }),
+    instances: source({ total: 4, healthy: 2, running: 1, idle: 1, stale: 1, terminating: 0, stale_terminating: 1, unknown: 0 }),
     nodes: source({ total: 3, online: 1, offline: 1, maintenance: 1, unknown: 0 }),
     projects: source(2), tasks: source(7), objects: source(9),
     mcp: { builtin: 1, external: source(2) },
@@ -52,7 +52,7 @@ describe('DashboardPage', () => {
   })
   it('shows real zeros with empty rings, not a fabricated health rate', async () => {
     const data = snapshot()
-    data.instances = source({ total: 0, healthy: 0, running: 0, idle: 0, stale: 0, terminating: 0, unknown: 0 })
+    data.instances = source({ total: 0, healthy: 0, running: 0, idle: 0, stale: 0, terminating: 0, stale_terminating: 0, unknown: 0 })
     data.nodes = source({ total: 0, online: 0, offline: 0, maintenance: 0, unknown: 0 })
     data.projects = source(0)
     request.mockResolvedValue(data)
@@ -61,6 +61,37 @@ describe('DashboardPage', () => {
     expect(screen.getAllByText('No records').length).toBe(2)
     expect(container.querySelectorAll('circle[stroke-dasharray]').length).toBe(0)
     expect(screen.queryByText('100.0% healthy')).toBeNull()
+  })
+  it('opens stale termination records on demand with heartbeat and encoded detail link', async () => {
+    request.mockResolvedValue(snapshot())
+    vi.mocked(getTerminations).mockResolvedValue({ records: [{ instance_id: 'old/a', last_seen_ms: 1000 }], next: '' })
+    mount()
+    const group = await screen.findByRole('button', { name: 'Heartbeat expired while terminating' })
+    expect(getTerminations).not.toHaveBeenCalled()
+    fireEvent.click(group)
+    expect((await screen.findByRole('link', { name: 'old/a' })).getAttribute('href')).toBe('/instances/old%2Fa')
+    expect(screen.getByText(/^Last heartbeat:/)).toBeVisible()
+    expect(getTerminations).toHaveBeenCalledWith(true, '', expect.any(AbortSignal))
+    fireEvent.click(group)
+    expect(screen.queryByRole('link', { name: 'old/a' })).toBeNull()
+  })
+  it('resets pagination when switching from expired to fresh terminations', async () => {
+    const data = snapshot()
+    data.instances = source({ total: 23, healthy: 1, running: 1, idle: 0, stale: 0, terminating: 1, stale_terminating: 21, unknown: 0 })
+    request.mockResolvedValue(data)
+    vi.mocked(getTerminations).mockImplementation(async (stale, after) => ({
+      records: [{ instance_id: stale ? after ? 'old-21' : 'old-01' : 'fresh', last_seen_ms: 1000 }],
+      next: stale && !after ? 'old-20' : '',
+    }))
+    mount()
+    fireEvent.click(await screen.findByRole('link', { name: /Inspect instance records/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Next page' }))
+    expect(await screen.findByRole('link', { name: 'old-21' })).toBeVisible()
+    expect(getTerminations).toHaveBeenCalledWith(true, 'old-20', expect.any(AbortSignal))
+    fireEvent.click(screen.getByRole('button', { name: 'Terminating' }))
+    expect(await screen.findByRole('link', { name: 'fresh' })).toBeVisible()
+    expect(getTerminations).toHaveBeenCalledWith(false, '', expect.any(AbortSignal))
+    expect(screen.queryByRole('button', { name: 'Previous page' })).toBeNull()
   })
   it('keeps successful sources but does not use builtin MCP as an unknown total', async () => {
     const data = snapshot()

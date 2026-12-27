@@ -82,6 +82,7 @@ async fn dashboard_http_reads_persisted_instances_and_preserves_partial_failure(
             chrono::Utc::now().timestamp_millis(),
         ),
         ("stale", InstanceStatus::Idle, 1),
+        ("stale-stop", InstanceStatus::Terminating, 1),
         ("gone", InstanceStatus::Terminated, 1),
     ] {
         service
@@ -111,7 +112,7 @@ async fn dashboard_http_reads_persisted_instances_and_preserves_partial_failure(
     assert_eq!(
         body["instances"],
         json!({"data": {
-        "total":2,"healthy":1,"running":1,"idle":0,"stale":1,"terminating":0,"unknown":0
+        "total":3,"healthy":1,"running":1,"idle":0,"stale":1,"terminating":0,"stale_terminating":1,"unknown":0
     }, "error":null})
     );
     assert_eq!(body["projects"], json!({"data":2,"error":null}));
@@ -129,5 +130,13 @@ async fn dashboard_http_reads_persisted_instances_and_preserves_partial_failure(
         "external":{"data":null,"error":"Temporarily unavailable"}})
     );
     assert!(body["sampled_at_ms"].as_i64().unwrap() > 0);
+    let page = server
+        .get("/admin/api/dashboard/terminations?stale=true")
+        .await;
+    page.assert_status_ok();
+    assert_eq!(
+        page.json::<Value>(),
+        json!({"records":[{"instance_id":"stale-stop","last_seen_ms":1}],"next":""})
+    );
     handle.abort();
 }

@@ -8,9 +8,9 @@ catalog breakdown. Layout adapts to available width and uses the existing theme.
 Labels, counts, percentages and accessible chart descriptions complement colors.
 The page refreshes every 15 seconds while active and supports manual refresh.
 
-Resource links open existing management pages. Instances are inspected through
-Tasks; chart sectors do not implement filtered navigation or a new global instance
-list. No historical trends or sample inventory are shipped.
+Tasks show active instances. Expand either termination group in the chart legend
+to inspect persisted records even after heartbeats expire. Each row shows its
+last heartbeat and links to the existing instance detail page.
 
 ## Sources and Failure Semantics
 
@@ -41,7 +41,12 @@ successful snapshot with an explicit stale warning.
 ## Health Definitions
 
 - Instance categories are exclusive: healthy (fresh Running + Idle), stale
-  heartbeat, Terminating, and Unknown. Terminated records are excluded.
+  Running/Idle, fresh Terminating, stale Terminating, and Unknown. Terminated
+  records are excluded. Expiry does not confirm shutdown or change stored state.
+- `GET /admin/api/dashboard/terminations?stale=true` selects expired termination
+  records; `false` selects fresh ones. Use `next` as `after` for another page
+  (20 records, ordered by instance ID). Counts and pages use the same classifier;
+  each request samples current state, not a frozen snapshot.
 - Missing/nonpositive or future instance heartbeat timestamps are Unknown.
   Freshness uses the existing instance index threshold; equality is fresh.
 - Node categories are Online, Offline, Maintenance, and Unknown. Online/active

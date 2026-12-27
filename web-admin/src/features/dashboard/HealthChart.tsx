@@ -19,6 +19,7 @@ type Props = {
   to: string
   linkLabel: string
   loading: boolean
+  children?: React.ReactNode
 }
 
 export function HealthChart(props: Props) {
@@ -74,7 +75,9 @@ export function HealthChart(props: Props) {
               <li key={segment.label}>
                 <div className="flex items-center gap-2">
                   <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: segment.color }} />
-                  <span className="flex-1">{segment.label}</span>
+                  <span className="flex-1">{segment.inspect && (segment.count > 0 || segment.expanded)
+                    ? <button type="button" onClick={segment.inspect} aria-expanded={segment.expanded} className="underline underline-offset-2">{segment.label}</button>
+                    : segment.label}</span>
                   <strong className="font-medium tabular-nums">{formatCount(segment.count)}</strong>
                   <span className="w-12 text-right tabular-nums text-[hsl(var(--muted-foreground))]">{percentage(segment.count, total!) ?? '-'}</span>
                 </div>
@@ -88,6 +91,7 @@ export function HealthChart(props: Props) {
           </p>
         )}
       </div>
+      {available && props.children}
       <p className="flex items-start gap-2 border-t border-[hsl(var(--border))] pt-3 text-[0.625rem] leading-4 text-[hsl(var(--muted-foreground))]">
         <Info className="mt-0.5 h-3 w-3 shrink-0" />{props.note}
       </p>

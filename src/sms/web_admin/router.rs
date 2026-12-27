@@ -31,6 +31,13 @@ pub fn create_admin_router(state: GatewayState) -> Router {
             }),
         )
         .route(
+            "/admin/api/dashboard/terminations",
+            get({
+                let state = state.clone();
+                move |query| super::dashboard::terminations(state.clone(), query)
+            }),
+        )
+        .route(
             "/admin/api/nodes",
             get({
                 let state = state.clone();

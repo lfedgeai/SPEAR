@@ -98,13 +98,14 @@ pub(super) async fn get_dashboard(state: GatewayState) -> Json<Value> {
         }),
         load(async {
             let counts = instances
-                .get_instance_overview(GetInstanceOverviewRequest {})
+                .get_instance_overview(GetInstanceOverviewRequest::default())
                 .await?
                 .into_inner();
             Ok::<_, tonic::Status>(json!({
                 "total": counts.total, "healthy": counts.running + counts.idle,
                 "running": counts.running, "idle": counts.idle, "stale": counts.stale,
                 "terminating": counts.terminating, "unknown": counts.unknown,
+                "stale_terminating": counts.stale_terminating,
             }))
         }),
         load(async {
@@ -156,6 +157,37 @@ pub(super) async fn get_dashboard(state: GatewayState) -> Json<Value> {
         // 即使外部发现失败，内建元数据也仍然可用。
         "mcp": { "builtin": crate::mcp_catalog::BUILTINS.len(), "external": external_mcp },
     }))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct TerminationsQuery {
+    stale: bool,
+    #[serde(default)]
+    after: String,
+}
+
+/// Read one page without fetching unrelated dashboard sources. / 独立读取一页，不查询其他总览数据源。
+pub(super) async fn terminations(
+    mut state: GatewayState,
+    axum::extract::Query(q): axum::extract::Query<TerminationsQuery>,
+) -> Result<Json<Value>, axum::http::StatusCode> {
+    let page = state
+        .execution_index_client
+        .get_instance_overview(GetInstanceOverviewRequest {
+            stale_terminating: Some(q.stale),
+            after_instance_id: q.after,
+        })
+        .await
+        .map_err(|_| axum::http::StatusCode::SERVICE_UNAVAILABLE)?
+        .into_inner();
+    let records: Vec<_> = page
+        .records
+        .iter()
+        .map(|r| json!({"instance_id": r.instance_id, "last_seen_ms": r.last_seen_ms}))
+        .collect();
+    Ok(Json(
+        json!({"records": records, "next": page.next_after_instance_id}),
+    ))
 }
 
 #[cfg(test)]

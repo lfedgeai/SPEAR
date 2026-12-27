@@ -1404,11 +1404,12 @@ impl ExecutionIndexServiceTrait for SmsServiceImpl {
     /// 汇总持久化记录，而非已经过滤过期项的任务索引。
     async fn get_instance_overview(
         &self,
-        _request: Request<crate::proto::sms::GetInstanceOverviewRequest>,
+        request: Request<crate::proto::sms::GetInstanceOverviewRequest>,
     ) -> Result<Response<crate::proto::sms::InstanceOverview>, Status> {
         let overview = crate::sms::instance_overview::read(
             &self.instance_execution_index,
             chrono::Utc::now().timestamp_millis(),
+            &request.into_inner(),
         )
         .await
         .map_err(|error| Status::internal(error.to_string()))?;

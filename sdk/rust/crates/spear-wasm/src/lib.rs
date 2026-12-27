@@ -16,6 +16,11 @@ use thiserror::Error;
 
 pub use spear_wasm_sys::constants;
 
+pub mod asr;
+// ProjectFS is a Wasm host facility, not a native filesystem adapter.
+// ProjectFS 是 Wasm 宿主能力，不是原生文件系统适配器。
+#[cfg(target_arch = "wasm32")]
+pub mod fs;
 pub mod ssf;
 pub mod ssf_meta;
 
@@ -930,6 +935,9 @@ struct AvailableMcpServersSnapshot {
 #[derive(Debug, serde::Deserialize)]
 struct AvailableMcpServerSnapshot {
     is_selected: bool,
+    // Availability is resolved by the host, not by provider-specific SDK rules.
+    // 可用性由宿主解析，SDK 不维护 provider 专用规则。
+    is_available: bool,
 }
 
 impl ChatRequestContext {
@@ -1062,8 +1070,10 @@ impl ChatRequestContext {
         )
     }
 
-    /// Send the chat request and return a response FD
-    /// 发送 chat 请求并返回响应 FD
+    /// Ordinary send returns a pending response FD; AUTO_TOOL_CALL still waits for guest callbacks.
+    /// 普通 send 返回 pending 响应 FD；AUTO_TOOL_CALL 仍等待 guest 回调。
+    /// Wait via epoll or blocking recv; closing the response cancels its work.
+    /// 通过 epoll 或阻塞 recv 等待；关闭响应会取消对应工作。
     pub fn send(&mut self, flags: i32) -> Result<Fd, SpearError> {
         #[cfg(target_arch = "wasm32")]
         {
@@ -1121,8 +1131,8 @@ impl ChatRequestContext {
         Ok(resolved)
     }
 
-    /// Send with high-level defaults: enable AUTO_TOOL_CALL when tools were registered
-    /// 使用高层默认策略发送：如果已注册 tools，则自动启用 AUTO_TOOL_CALL
+    /// Enable AUTO_TOOL_CALL for registered, builtin, or selected external tools.
+    /// 已注册工具、内建工具或选中的外部工具可用时，自动启用 AUTO_TOOL_CALL。
     pub fn send_with_defaults(&mut self, flags: i32) -> Result<Fd, SpearError> {
         self.send(self.resolve_default_send_flags(flags)?)
     }
@@ -1143,7 +1153,11 @@ impl ChatRequestContext {
 fn parse_effective_mcp_tools(payload: &[u8]) -> bool {
     serde_json::from_slice::<AvailableMcpServersSnapshot>(payload)
         .map(|snapshot| {
-            snapshot.session_mcp_enabled && snapshot.servers.iter().any(|server| server.is_selected)
+            snapshot.session_mcp_enabled
+                && snapshot
+                    .servers
+                    .iter()
+                    .any(|server| server.is_selected && server.is_available)
         })
         .unwrap_or(false)
 }
@@ -1338,8 +1352,8 @@ mod tests {
         let payload = br#"{
             "session_mcp_enabled": true,
             "servers": [
-                {"is_selected": false},
-                {"is_selected": true}
+                {"is_selected": false, "is_available": true},
+                {"is_selected": true, "is_available": true}
             ]
         }"#;
 
@@ -1347,14 +1361,63 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_effective_mcp_tools_uses_one_policy_for_all_providers() {
+        // Provider identity cannot override selection or runtime availability.
+        // provider 身份不能覆盖选择策略或运行时可用性。
+        for kind in ["builtin", "external"] {
+            for enabled in [false, true] {
+                for selected in [false, true] {
+                    for available in [false, true] {
+                        let payload = serde_json::json!({
+                            "session_mcp_enabled": enabled,
+                            "servers": [{"kind":kind, "is_selected":selected, "is_available":available}]
+                        });
+                        assert_eq!(
+                            parse_effective_mcp_tools(&serde_json::to_vec(&payload).unwrap()),
+                            enabled && selected && available
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_parse_effective_mcp_tools_preserves_external_policy_without_core() {
+        // Absent identity or malformed discovery must not enable tool execution.
+        // 缺少身份或发现响应格式错误时，不得启用工具执行。
+        for enabled in [false, true] {
+            for selected in [false, true] {
+                let payload = serde_json::json!({
+                    "session_mcp_enabled": enabled,
+                    "servers": [{"is_selected": selected, "is_available": true}]
+                });
+                assert_eq!(
+                    parse_effective_mcp_tools(&serde_json::to_vec(&payload).unwrap()),
+                    enabled && selected
+                );
+            }
+        }
+        for payload in [
+            &b"{}"[..],
+            &b"null"[..],
+            &b"invalid"[..],
+            &br#"{"session_mcp_enabled":true,"servers":[{"is_selected":true}]}"#[..],
+            &br#"{"session_mcp_enabled":true,"servers":[{"is_selected":true,"is_available":"true"}]}"#[..],
+        ] {
+            assert!(!parse_effective_mcp_tools(payload));
+        }
+    }
+
+    #[test]
     fn test_parse_effective_mcp_tools_rejects_disabled_or_unselected_servers() {
         let disabled = br#"{
             "session_mcp_enabled": false,
-            "servers": [{"is_selected": true}]
+            "servers": [{"is_selected": true, "is_available": true}]
         }"#;
         let unselected = br#"{
             "session_mcp_enabled": true,
-            "servers": [{"is_selected": false}]
+            "servers": [{"is_selected": false, "is_available": true}]
         }"#;
 
         assert!(!parse_effective_mcp_tools(disabled));

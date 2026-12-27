@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { locale, i18n, useTranslation } from '../../i18n'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -10,8 +13,8 @@ import {
 import { deleteExecutionHistory, terminateExecution } from '@/api/control'
 import { getExecution } from '@/api/instanceExecution'
 import type { ExecutionCapture, ExecutionCaptureArtifact } from '@/api/types'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button } from '@spear/web-ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import ExecutionLogsDialog from '@/features/executions/ExecutionLogsDialog'
 import { ReasonConfirmDialog } from '@/features/shared/ReasonConfirmDialog'
@@ -20,21 +23,22 @@ import { ExecutionStatusBadge } from '@/features/shared/status-badges'
 
 function formatMs(ts: number) {
   if (!ts) return '-'
-  return new Date(ts).toLocaleString()
+  return new Date(ts).toLocaleString(locale())
 }
 
 function KVTable(props: { data: Record<string, string> }) {
+  const { t: tr } = useTranslation('executions')
   const entries = Object.entries(props.data || {})
   if (entries.length === 0) {
-    return <div className="text-sm text-[hsl(var(--muted-foreground))]">No metadata.</div>
+    return <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_metadata')}</div>
   }
   return (
     <div className="overflow-auto rounded-[var(--radius)] border border-[hsl(var(--border))]">
       <table className="w-full text-sm">
         <thead className="bg-[hsl(var(--muted))] text-left text-xs text-[hsl(var(--muted-foreground))]">
           <tr>
-            <th className="px-3 py-2">Key</th>
-            <th className="px-3 py-2">Value</th>
+            <th className="px-3 py-2">{tr('key')}</th>
+            <th className="px-3 py-2">{tr('value')}</th>
           </tr>
         </thead>
         <tbody>
@@ -77,10 +81,11 @@ function captureBadgeTone(capture: ExecutionCapture) {
 function captureSummary(capture: ExecutionCapture) {
   const mode = capture.metadata.mode || 'capture'
   const layers = capture.artifacts.map((artifact) => artifact.layer).join(', ')
-  return `${mode} · ${capture.artifacts.length} layer${capture.artifacts.length === 1 ? '' : 's'}${layers ? ` · ${layers}` : ''}`
+  return i18n.t('executions:capture_summary', { mode, count: capture.artifacts.length, layers: layers ? ` · ${layers}` : '' })
 }
 
 export default function ExecutionDetailPage() {
+  const { t: tr } = useTranslation('executions')
   const navigate = useNavigate()
   const { executionId } = useParams()
   const id = executionId || ''
@@ -132,17 +137,14 @@ export default function ExecutionDetailPage() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <div className="text-lg font-semibold">Execution run</div>
+          <div className="text-lg font-semibold">{tr('execution_run')}</div>
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            <Link to="/executions" className="hover:underline">
-              Execution History
-            </Link>
+            <Link to="/executions" className="hover:underline">{tr('execution_history')} </Link>
             <span className="mx-2">/</span>
             <span className="font-mono text-xs">{id}</span>
           </div>
           {e?.task_id ? (
-            <div className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
-              Task:{' '}
+            <div className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">{tr('task')}{' '}
               <Link
                 to={`/tasks/${encodeURIComponent(e.task_id)}`}
                 className="font-mono hover:underline"
@@ -161,9 +163,7 @@ export default function ExecutionDetailPage() {
               setDeleteOpen(true)
             }}
             disabled={!canDelete}
-          >
-            Delete history
-          </Button>
+          >{tr('delete_history')} </Button>
           <Button
             variant="destructive"
             onClick={() => {
@@ -172,18 +172,14 @@ export default function ExecutionDetailPage() {
               setTerminateOpen(true)
             }}
             disabled={!canTerminate}
-          >
-            Terminate
-          </Button>
+          >{tr('terminate')} </Button>
           <Button
             variant="secondary"
             onClick={() => {
               void q.refetch()
               void capturesQuery.refetch()
             }}
-          >
-            Refresh
-          </Button>
+          >{tr('refresh')} </Button>
           <Button
             variant="secondary"
             onClick={() => {
@@ -193,34 +189,30 @@ export default function ExecutionDetailPage() {
                 block: 'start',
               })
             }}
-          >
-            Captures
-          </Button>
+          >{tr('captures')} </Button>
           <Button
             variant="secondary"
             onClick={() => setLogsOpen(true)}
             disabled={!e?.log_ref}
-          >
-            Logs
-          </Button>
+          >{tr('logs')} </Button>
         </div>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle>Run summary</CardTitle>
+          <CardTitle>{tr('run_summary')}</CardTitle>
         </CardHeader>
         <CardContent>
           {q.isLoading ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Loading…</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('loading')}</div>
           ) : !data ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">No data</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_data')}</div>
           ) : !data.success ? (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">
-              {data.message || 'Failed to load execution'}
+              {data.message || tr('failed_to_load_execution')}
             </div>
           ) : !found ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Not found</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('not_found')}</div>
           ) : (
             <div className="space-y-3">
               <div className="flex items-center gap-2">
@@ -229,13 +221,11 @@ export default function ExecutionDetailPage() {
                   {e!.execution_id}
                 </span>
               </div>
-              <div className="text-sm text-[hsl(var(--muted-foreground))]">
-                A single execution produced by one invocation on one task replica.
-              </div>
+              <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('a_single_execution_produced_by_one_invocation_on_one_task_replica')} </div>
 
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Task</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('task_271')}</div>
                   <div className="font-mono text-xs">
                     <Link to={`/tasks/${encodeURIComponent(e!.task_id)}`} className="hover:underline">
                       {e!.task_id}
@@ -243,7 +233,7 @@ export default function ExecutionDetailPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Replica instance</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('replica_instance')}</div>
                   <div className="font-mono text-xs">
                     <Link
                       to={`/instances/${encodeURIComponent(e!.instance_id)}`}
@@ -254,7 +244,7 @@ export default function ExecutionDetailPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Node</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('node')}</div>
                   <div className="font-mono text-xs">
                     {e!.node_uuid ? (
                       <Link
@@ -269,17 +259,17 @@ export default function ExecutionDetailPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Function</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('function')}</div>
                   <div className="font-mono text-xs">{e!.function_name || '-'}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Started</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('started')}</div>
                   <div className="text-xs text-[hsl(var(--muted-foreground))]">
                     {formatMs(e!.started_at_ms)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Completed</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('completed')}</div>
                   <div className="text-xs text-[hsl(var(--muted-foreground))]">
                     {formatMs(e!.completed_at_ms)}
                   </div>
@@ -287,12 +277,12 @@ export default function ExecutionDetailPage() {
               </div>
 
               <div>
-                <div className="text-xs text-[hsl(var(--muted-foreground))]">Log ref</div>
+                <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('log_ref')}</div>
                 {e!.log_ref ? (
                   <div className="mt-1 rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--secondary))] p-3 text-xs">
                     <div className="font-mono">{e!.log_ref.uri_prefix}</div>
                     <div className="mt-2 grid grid-cols-2 gap-2 text-[hsl(var(--muted-foreground))]">
-                      <div>backend: {e!.log_ref.backend}</div>
+                      <div>{tr('backend')} {e!.log_ref.backend}</div>
                       <div>content_type: {e!.log_ref.content_type}</div>
                       <div>compression: {e!.log_ref.compression || '-'}</div>
                     </div>
@@ -308,19 +298,15 @@ export default function ExecutionDetailPage() {
 
       <Card id="execution-captures">
         <CardHeader>
-          <CardTitle>Captures</CardTitle>
+          <CardTitle>{tr('captures')}</CardTitle>
         </CardHeader>
         <CardContent>
           {capturesQuery.isLoading ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Loading captures…</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('loading_captures')}</div>
           ) : capturesQuery.isError ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">
-              Failed to load captures.
-            </div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('failed_to_load_captures')} </div>
           ) : captures.length === 0 ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">
-              No backend captures recorded for this execution.
-            </div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_backend_captures_recorded_for_this_execution')} </div>
           ) : (
             <div className="space-y-3">
               {captures.map((capture) => {
@@ -341,24 +327,23 @@ export default function ExecutionDetailPage() {
                     >
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-semibold">Capture #{capture.capture_index}</span>
+                          <span className="font-semibold">{tr('capture')}{capture.capture_index}</span>
                           <span
                             className={`rounded px-2 py-0.5 text-xs font-medium ${captureBadgeTone(capture)}`}
                           >
                             {capture.artifacts.some((artifact) => artifact.layer === 'error')
-                              ? 'Error'
-                              : 'OK'}
+                              ? tr('error')
+                              : tr('ok')}
                           </span>
                         </div>
                         <div className="text-sm text-[hsl(var(--muted-foreground))]">
                           {captureSummary(capture)}
                         </div>
-                        <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                          Captured: {formatMs(capture.captured_at_ms)}
+                        <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('captured')} {formatMs(capture.captured_at_ms)}
                         </div>
                       </div>
                       <span className="text-xs text-[hsl(var(--muted-foreground))]">
-                        {expanded ? 'Hide' : 'Show'}
+                        {expanded ? tr('hide') : tr('show')}
                       </span>
                     </button>
                     {expanded ? (
@@ -390,9 +375,7 @@ export default function ExecutionDetailPage() {
                                       variant="secondary"
                                       size="sm"
                                       onClick={() => setPreviewTarget(artifact)}
-                                    >
-                                      Preview
-                                    </Button>
+                                    >{tr('preview')} </Button>
                                   ) : null}
                                   <Button
                                     variant="outline"
@@ -407,16 +390,14 @@ export default function ExecutionDetailPage() {
                                         'noopener,noreferrer',
                                       )
                                     }
-                                  >
-                                    Download
-                                  </Button>
+                                  >{tr('download')} </Button>
                                 </div>
                               </div>
                               <div className="mt-2 grid gap-2 text-xs text-[hsl(var(--muted-foreground))] md:grid-cols-2">
-                                <div>Type: {artifact.content_type || 'application/octet-stream'}</div>
-                                <div>Size: {formatBytes(artifact.size_bytes)}</div>
-                                <div>Created: {formatMs(artifact.created_at_ms)}</div>
-                                <div>Encoding: {artifact.content_encoding || '-'}</div>
+                                <div>{tr('type')} {artifact.content_type || 'application/octet-stream'}</div>
+                                <div>{tr('size')} {formatBytes(artifact.size_bytes)}</div>
+                                <div>{tr('created')} {formatMs(artifact.created_at_ms)}</div>
+                                <div>{tr('encoding')} {artifact.content_encoding || '-'}</div>
                               </div>
                               <div className="mt-3">
                                 <KVTable data={artifact.metadata || {}} />
@@ -436,7 +417,7 @@ export default function ExecutionDetailPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Metadata</CardTitle>
+          <CardTitle>{tr('metadata')}</CardTitle>
         </CardHeader>
         <CardContent>
           {e ? <KVTable data={e.metadata || {}} /> : null}
@@ -459,7 +440,7 @@ export default function ExecutionDetailPage() {
       >
         <DialogContent className="w-[min(1000px,calc(100vw-24px))]">
           <DialogHeader
-            title={previewTarget ? `Artifact preview · ${previewTarget.file_name}` : 'Artifact preview'}
+            title={previewTarget ? i18n.t('executions:format_artifact_preview_v0', { v0: previewTarget.file_name }) : tr('artifact_preview')}
             description={
               previewTarget
                 ? `${previewTarget.layer} · ${previewTarget.path}`
@@ -467,15 +448,12 @@ export default function ExecutionDetailPage() {
             }
           />
           {!previewTarget ? null : previewQuery.isLoading ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Loading preview…</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('loading_preview')}</div>
           ) : previewQuery.isError ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">
-              Failed to load preview.
-            </div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('failed_to_load_preview')} </div>
           ) : (
             <div className="space-y-3">
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                Content type: {previewQuery.data?.contentType || previewTarget.content_type || 'text/plain'}
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('content_type')} {previewQuery.data?.contentType || previewTarget.content_type || 'text/plain'}
               </div>
               <StructuredDataPreview
                 className="max-h-[60vh] p-4"
@@ -496,17 +474,17 @@ export default function ExecutionDetailPage() {
       <ReasonConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Delete execution history"
-        description="This permanently removes the archived execution record, logs, captures, and artifacts."
+        title={tr('delete_execution_history')}
+        description={tr('this_permanently_removes_the_archived_execution_record_logs_captures_and_ar')}
         details={[
-          { label: 'Execution', value: id },
-          { label: 'Task', value: e?.task_id || '-' },
+          { label: i18n.t('executions:message_execution'), value: id },
+          { label: i18n.t('executions:message_task'), value: e?.task_id || '-' },
         ]}
         reason={deleteReason}
         onReasonChange={setDeleteReason}
         error={deleteError}
-        confirmLabel="Delete history"
-        confirmingLabel="Deleting…"
+        confirmLabel={i18n.t('executions:message_delete_history')}
+        confirmingLabel={i18n.t('executions:message_deleting')}
         confirming={deleteLoading}
         onConfirm={async () => {
           setDeleteError('')
@@ -514,14 +492,14 @@ export default function ExecutionDetailPage() {
           try {
             const resp = await deleteExecutionHistory({ execution_id: id })
             if (!resp.success) {
-              setDeleteError(resp.message || 'Delete failed')
+              setDeleteError(resp.message || i18n.t('executions:message_delete_failed'))
               return
             }
             setDeleteOpen(false)
             void navigate('/executions', { replace: true })
           } catch (err) {
             setDeleteError(
-              String((err as { message?: string } | null)?.message || err || 'Delete failed'),
+              String((err as { message?: string } | null)?.message || err || i18n.t('executions:message_delete_failed')),
             )
           } finally {
             setDeleteLoading(false)
@@ -532,14 +510,14 @@ export default function ExecutionDetailPage() {
       <ReasonConfirmDialog
         open={terminateOpen}
         onOpenChange={setTerminateOpen}
-        title="Terminate execution"
-        description="This stops the current execution attempt. It does not remove the task replica itself."
-        details={[{ label: 'Execution', value: id }]}
+        title={tr('terminate_execution')}
+        description={tr('this_stops_the_current_execution_attempt_it_does_not_remove_the_task_replic')}
+        details={[{ label: i18n.t('executions:message_execution'), value: id }]}
         reason={terminateReason}
         onReasonChange={setTerminateReason}
         error={terminateError}
-        confirmLabel="Terminate"
-        confirmingLabel="Terminating…"
+        confirmLabel={i18n.t('executions:message_terminate')}
+        confirmingLabel={i18n.t('executions:message_terminating')}
         confirming={terminateLoading}
         onConfirm={async () => {
           setTerminateError('')
@@ -550,7 +528,7 @@ export default function ExecutionDetailPage() {
               reason: terminateReason.trim() ? terminateReason.trim() : undefined,
             })
             if (!resp.success) {
-              setTerminateError(resp.message || 'Terminate failed')
+              setTerminateError(resp.message || i18n.t('executions:message_terminate_failed'))
               return
             }
             setTerminateOpen(false)
@@ -558,7 +536,7 @@ export default function ExecutionDetailPage() {
             void capturesQuery.refetch()
           } catch (err) {
             setTerminateError(
-              String((err as { message?: string } | null)?.message || err || 'Terminate failed'),
+              String((err as { message?: string } | null)?.message || err || i18n.t('executions:message_terminate_failed')),
             )
           } finally {
             setTerminateLoading(false)

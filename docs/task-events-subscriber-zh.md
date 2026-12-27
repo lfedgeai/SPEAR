@@ -1,89 +1,47 @@
-# 任务事件订阅器
+# Task 状态对账
 
-## 概述
+[English](task-events-subscriber-en.md) · [Assignment 对账](assignment-reconciliation-zh.md)
 
-SPEARlet 内置任务事件订阅器，通过连接 SMS 的 `EventsService` 订阅全局 task 统一事件流，并从中筛选 `TaskEvent` payload。订阅器将游标持久化以保证重启后能继续处理（近似一次性处理），并支持可配置的自动重连与退避。
+## 边界
 
-## 组件
+`TaskStateReconciler` 替代 Spearlet 的 Task 事件订阅器与持久游标。正确清理依赖 SMS 权威 Task 状态，不依赖某一条事件必达。不新增消息中间件、RPC、墓碑存储或兼容订阅器。
 
-- `TaskEventSubscriber`：维护配置与最后处理的事件序号游标。
-- 节点 UUID 推导：当 `node_name` 是合法 UUID 时直接使用；否则基于 `grpc.addr`、`grpc.port` 与 `node_name` 通过 UUIDv5 派生稳定的 UUID。
-- 游标持久化：将 unified event stream 的 `after_seq` 存储在 `storage.data_dir` 下，文件名为 `task_events_cursor_{node_uuid}.json`。
+新 Task 由现有分配和 invocation 路径按需物化，不再广播到每个 Spearlet。本次不新增运行中 Task 配置替换能力。
 
-## 核心行为
+## 查询与清理
 
-- 通过 `sms_grpc_addr` 使用 gRPC 连接 SMS，携带 `ResourceType::Task` selector 与 `after_seq` 调用 `EventsService.SubscribeEvents`。
-- 事件流处理：每收到事件时——
-  - 更新内存中的 `after_seq` 并写入持久化文件。
-  - 仅处理 `ResourceType::Task` 且 payload 为 `sms.TaskEvent` 的统一事件。
-  - 对 `Create` 事件，调用 `GetTask` 获取任务详情并在本地物化 task。
-  - 对 `Update` 事件，重新从 SMS 获取 task snapshot 并刷新本地物化状态。
-  - 对 `Cancel` 事件，触发本地 task runtime 回收与删除确认。
-- 不再按 task 级 `node_uuid` 过滤事件；所有 SPEARlet 都能收到 task 控制面事件，并仅清理自己本地持有的 task/instance。
-- 在连接或流错误时自动重连，等待时间由 `sms_connect_retry_ms` 控制。
+启用 SMS 连接时，现有 `ControllerGroup` 启动生命周期对账：立即执行，之后每 15 秒执行，独立于分配轮询和事件传输。
 
-## 配置
+1. 遍历本地 SMS 所属 Task（`InvocationType::ExistingTask`）；排除临时 `NewTask` 调用。
+2. 调用已有 `TaskService.GetTask`，单次读取超时 5 秒。
+3. RPC 错误、超时、缺失载荷、ID 不匹配、未知状态或矛盾响应均保留本地状态。
+4. 只有合法 `Deleting` 快照或 `found=false, item=None` 响应允许完整运行态清理。
+5. 复用 `delete_task_runtime`：排空并销毁实例，移除本地 Task 及 artifact 关联，清理副本目标，再发送已有的尽力而为删除确认。
 
-相关 `SpearletConfig` 字段：
+单 Task 失败不阻断其他 Task 检查。未完成的清理可在后续轮询重试；生命周期检查不会重新创建本地不存在的 Task。
 
-```toml
-[spearlet]
-node_name = "spearlet-node"
-sms_grpc_addr = "127.0.0.1:50051"
-auto_register = true
-heartbeat_interval = 30
-cleanup_interval = 300
-sms_connect_timeout_ms = 15000
-sms_connect_retry_ms = 500
-reconnect_total_timeout_ms = 300000
+副本为零不等于删除。生命周期查询共享分配同步互斥锁；完整清理共享单 Task 副本锁。正在停止的 Task 不能通过副本对账继续扩容。
 
-[spearlet.grpc]
-addr = "0.0.0.0:50052"
+已有 `ReconcileTaskAssignmentsNow` 提示先检查生命周期，再检查分配状态。生命周期读取失败会使本次提示失败，独立的分配轮询仍继续运行。
 
-[spearlet.http]
-cors_enabled = true
-swagger_enabled = true
+## SMS 收尾
 
-[spearlet.storage]
-backend = "memory"
-data_dir = "./data/spearlet"
-```
+已有 SMS 分配对账循环同时扫描持久 Task 快照中的 `Deleting`，重试 `complete_task_deletion_inner`。活跃实例记录会延迟完成；满足条件后，既有收尾入口释放 Object consumer、删除 Task 快照和运行态、将 mailbox 标为孤立，并移除分配。
 
-支持的环境变量：`SPEARLET_SMS_ADDR`、`SPEARLET_SMS_CONNECT_TIMEOUT_MS`、`SPEARLET_SMS_CONNECT_RETRY_MS`、`SPEARLET_RECONNECT_TOTAL_TIMEOUT_MS`、`SPEARLET_STORAGE_DATA_DIR`。
+持久删除意图可在确认丢失或 SMS 重启后继续处理，不需要单独重试队列。实例注销失败仍依赖已有实例过期和对账机制；本次未引入多节点确认协议。
 
-## 使用方式
+## 限制与部署
 
-在 SPEARlet 初始化阶段启动订阅器：
+- 顺序轮询，15 秒不是收敛 SLA。shutdown 停止后续轮次并允许当前轮完成；同步控制器接口不等待 join。
+- 公共 Task/Instance/Execution 事件发布与订阅已删除，见[公共事件传输退役](event-transport-retirement-zh.md)；索引继续显式原子提交。
+- Spearlet 不再读写 `task_events_cursor_{node_uuid}.json`。不会自动删除已有游标文件、数据库、bucket 或数据卷。
+- SMS 与 Spearlet 配套部署，不保留新旧混跑兼容层。
 
-```rust
-use std::sync::Arc;
-use spear_next::spearlet::{config::SpearletConfig, task_events::TaskEventSubscriber};
+## 代码与测试
 
-let config = Arc::new(SpearletConfig::default());
-let subscriber = TaskEventSubscriber::new(config.clone());
-subscriber.start().await; // 后台运行
-```
-
-订阅器将游标持久化到 `storage.data_dir` 中，SPEARlet 重启后可以从最后处理的事件续订。
-
-## 错误处理与韧性
-
-- 连接失败时按 `sms_connect_retry_ms` 延迟重试。
-- 优雅处理流错误，延迟后重新订阅。
-- 不依赖 task 级 `node_uuid` 路由；本地只对自己已 materialize 的 task/instance 执行回收。
-- 游标文件目录若不存在会自动创建。
-
-## 测试
-
-- 游标读写回路测试：`src/spearlet/task_events_test.rs` 验证 `store_cursor`/`load_cursor` 行为。
-- 建议的集成测试：模拟 SMS 事件流与重连场景。
-
-## 代码引用
-
-- `src/spearlet/task_events.rs:44` — 订阅器启动与重连循环
-- `src/spearlet/task_events.rs:76` — 事件处理与 `Create` 事件任务详情获取
-- `src/spearlet/config.rs:259` — 默认配置值
-
----
-
-本文档与任务事件订阅器的最新实现保持一致，便于后续扩展与维护。
+- [生命周期控制器](../src/spearlet/task_sync.rs)与[控制器测试](../src/spearlet/task_sync/tests.rs)：立即轮询、停止行为、不依赖 EventsService。
+- [权威状态读取](../src/spearlet/execution/manager/task_sync.rs)。
+- [真实 RPC 测试](../src/spearlet/execution/manager/task_sync_tests.rs)：完整清理、已删除与存活零副本 Task 的区分、非法响应/错误/超时保留状态、失败隔离、临时 Task 排除。
+- [物化与清理测试](../src/spearlet/task_sync_materialization_tests.rs)：保留旧订阅测试中的 artifact 身份和移除断言。
+- [SMS 周期收尾测试](../src/sms/task_assignment_rpc/tests.rs)：活跃实例阻止删除，随后无需确认 RPC 即可由周期对账完成。
+- [删除意图重启测试](../src/sms/task_status_test.rs)：重新打开存储后，删除中快照仍不可路由。

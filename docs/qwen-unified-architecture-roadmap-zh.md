@@ -279,8 +279,8 @@
 ```toml
 [[spearlet.ai.backends]]
 name = "qwen-chat"
-provider = "qwen"
-kind = "chat_http"
+provider_name = "qwen"
+api_profile = "chat_http"
 hosting = "remote"
 base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 model = "qwen3.7-plus"

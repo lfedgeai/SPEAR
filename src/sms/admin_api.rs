@@ -91,6 +91,8 @@ pub(crate) struct AdminMcpBudgetsResponse {
 pub(crate) struct AdminMcpServerResponse {
     pub(crate) server_id: String,
     pub(crate) display_name: String,
+    pub(crate) kind: &'static str,
+    pub(crate) is_enabled_by_default: bool,
     pub(crate) transport: i32,
     pub(crate) stdio: Option<AdminMcpStdioResponse>,
     pub(crate) http: Option<AdminMcpHttpResponse>,
@@ -102,6 +104,8 @@ pub(crate) fn mcp_server_to_response(record: McpServerRecord) -> AdminMcpServerR
     AdminMcpServerResponse {
         server_id: record.server_id,
         display_name: record.display_name,
+        kind: "external",
+        is_enabled_by_default: false,
         transport: record.transport,
         stdio: record.stdio.map(|stdio| AdminMcpStdioResponse {
             command: stdio.command,
@@ -121,6 +125,25 @@ pub(crate) fn mcp_server_to_response(record: McpServerRecord) -> AdminMcpServerR
         }),
         updated_at_ms: record.updated_at_ms,
     }
+}
+
+/// Builtin metadata is composed into read views, never persisted as an external server.
+/// 内建元数据仅合并进读取视图，不作为外部 server 持久化。
+pub(crate) fn builtin_mcp_responses() -> Vec<AdminMcpServerResponse> {
+    crate::mcp_catalog::BUILTINS
+        .iter()
+        .map(|provider| AdminMcpServerResponse {
+            server_id: provider.server_id.into(),
+            display_name: provider.display_name.into(),
+            kind: "builtin",
+            is_enabled_by_default: provider.enabled_by_default,
+            transport: 0,
+            stdio: None,
+            http: None,
+            budgets: None,
+            updated_at_ms: 0,
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]

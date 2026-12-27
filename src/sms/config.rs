@@ -45,21 +45,13 @@ pub struct CliArgs {
     #[arg(
         long,
         value_name = "TYPE",
-        help = "Database type (sled, rocksdb) / 数据库类型"
+        help = "Database type (rocksdb, memory) / 数据库类型"
     )]
     pub db_type: Option<String>,
 
     /// Database path / 数据库路径
     #[arg(long, value_name = "PATH", help = "Database path / 数据库路径")]
     pub db_path: Option<String>,
-
-    /// Database pool size / 数据库连接池大小
-    #[arg(
-        long,
-        value_name = "SIZE",
-        help = "Database connection pool size / 数据库连接池大小"
-    )]
-    pub db_pool_size: Option<u32>,
 
     /// Enable Swagger UI / 启用Swagger UI
     #[arg(long, help = "Enable Swagger UI / 启用Swagger UI")]
@@ -193,12 +185,62 @@ pub struct SmsConfig {
     pub max_upload_bytes: u64,
     /// Structured object storage backend configuration / 结构化对象存储后端配置
     pub object_storage: ObjectStorageConfig,
+    /// Independent Project file content and bounded writes / 独立 Project 文件内容及有界写入
+    pub project_fs: crate::sms::project_fs::config::ProjectFsConfig,
     /// Execution logs directory / 执行日志目录
     pub execution_logs_dir: String,
-    /// Optional KV config for task events outbox / 任务事件Outbox的可选KV配置
-    pub event_kv: Option<KvStoreConfig>,
+    /// Optional authoritative Instance/Execution KV config / Instance/Execution 权威索引 KV 配置
+    pub index_kv: Option<KvStoreConfig>,
+    /// Bounded in-memory gateway read-model configuration / gateway 有界内存读模型配置
+    pub gateway_read_model: GatewayReadModelConfig,
 
     pub mcp: McpConfig,
+}
+
+fn index_kv_from_env_override(
+    database_db_type: &str,
+    index_backend: Option<String>,
+    index_path: Option<String>,
+) -> anyhow::Result<Option<KvStoreConfig>> {
+    if index_backend.is_none() && index_path.is_none() {
+        return Ok(None);
+    }
+
+    let backend = match index_backend {
+        Some(backend) => backend,
+        None if !database_db_type.trim().is_empty() && database_db_type != "memory" => {
+            database_db_type.to_string()
+        }
+        None => {
+            anyhow::bail!(
+                "SMS_INDEX_KV_PATH requires SMS_INDEX_KV_BACKEND or a non-memory database backend"
+            );
+        }
+    };
+
+    let mut params = std::collections::HashMap::new();
+    if let Some(path) = index_path {
+        params.insert("path".to_string(), path);
+    }
+
+    Ok(Some(KvStoreConfig { backend, params }))
+}
+
+/// Bounded in-memory gateway read-model configuration / gateway 有界内存读模型配置
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GatewayReadModelConfig {
+    /// Session/trigger read-model retention limits / session/trigger 读模型保留上界
+    pub session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStoreLimits,
+}
+
+impl Default for GatewayReadModelConfig {
+    fn default() -> Self {
+        Self {
+            session_trigger_store:
+                crate::sms::session_trigger_store::SessionTriggerStoreLimits::default(),
+        }
+    }
 }
 
 /// Object storage backend kind / 对象存储后端类型
@@ -310,14 +352,15 @@ impl Default for RustfsObjectStorageConfig {
 
 /// Database configuration / 数据库配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DatabaseConfig {
-    /// Database type (rocksdb, sled) / 数据库类型
+    /// Database type (rocksdb, memory) / 数据库类型
     pub db_type: String,
     /// Database path / 数据库路径
     pub path: String,
-    /// Connection pool size / 连接池大小
-    pub pool_size: Option<u32>,
+    /// Total metadata/index database read cache in MiB, not an RSS limit.
+    /// metadata/index 数据库共享的读缓存总额（MiB），不是进程 RSS 上限。
+    pub max_cache_size_mb: u64,
 }
 
 impl SmsConfig {
@@ -326,6 +369,7 @@ impl SmsConfig {
     pub fn from_toml_str(toml_str: &str) -> anyhow::Result<Self> {
         let mut config: Self = toml::from_str(toml_str)?;
         config.normalize_object_storage_config();
+        config.normalize_gateway_read_model_config();
 
         if config.execution_logs_dir.trim().is_empty() {
             config.execution_logs_dir = "./data/execution_logs".to_string();
@@ -372,12 +416,6 @@ impl SmsConfig {
                 config.database.path = v;
             }
         }
-        if let Ok(v) = std::env::var("SMS_DB_POOL_SIZE") {
-            if let Ok(n) = v.parse::<u32>() {
-                config.database.pool_size = Some(n);
-            }
-        }
-
         if let Ok(v) = std::env::var("SMS_MCP_DIR") {
             if !v.is_empty() {
                 config.mcp.dir = v;
@@ -461,6 +499,11 @@ impl SmsConfig {
                 config.object_storage.rustfs.path_style = b;
             }
         }
+        // ProjectFS has its own namespace; TOML keeps the existing higher priority.
+        // ProjectFS 使用独立命名空间；TOML 保持现有的更高优先级。
+        config
+            .project_fs
+            .apply_storage_env(|name| std::env::var(name).ok())?;
 
         // Try loading from home directory first / 优先从用户主目录加载配置
         // Home path: ~/.sms/config.toml
@@ -527,10 +570,6 @@ impl SmsConfig {
             config.database.path = db_path.clone();
         }
 
-        if let Some(pool_size) = args.db_pool_size {
-            config.database.pool_size = Some(pool_size);
-        }
-
         // Handle Swagger UI flags / 处理Swagger UI标志
         if args.enable_swagger {
             config.enable_swagger = true;
@@ -589,6 +628,38 @@ impl SmsConfig {
                 config.max_upload_bytes = n;
             }
         }
+        if let Ok(v) = std::env::var("SMS_GATEWAY_READ_MODEL_MAX_SESSIONS_PER_TASK") {
+            if let Ok(n) = v.parse::<usize>() {
+                config
+                    .gateway_read_model
+                    .session_trigger_store
+                    .max_sessions_per_task = n;
+            }
+        }
+        if let Ok(v) = std::env::var("SMS_GATEWAY_READ_MODEL_MAX_TRIGGERS_PER_TASK") {
+            if let Ok(n) = v.parse::<usize>() {
+                config
+                    .gateway_read_model
+                    .session_trigger_store
+                    .max_triggers_per_task = n;
+            }
+        }
+        if let Ok(v) = std::env::var("SMS_GATEWAY_READ_MODEL_MAX_SESSIONS_TOTAL") {
+            if let Ok(n) = v.parse::<usize>() {
+                config
+                    .gateway_read_model
+                    .session_trigger_store
+                    .max_sessions_total = n;
+            }
+        }
+        if let Ok(v) = std::env::var("SMS_GATEWAY_READ_MODEL_MAX_TRIGGERS_TOTAL") {
+            if let Ok(n) = v.parse::<usize>() {
+                config
+                    .gateway_read_model
+                    .session_trigger_store
+                    .max_triggers_total = n;
+            }
+        }
         if let Some(n) = args.heartbeat_timeout {
             config.heartbeat_timeout = n;
         }
@@ -607,17 +678,15 @@ impl SmsConfig {
         }
 
         config.normalize_object_storage_config();
+        config.normalize_gateway_read_model_config();
 
-        // Optional: load event KV from environment / 可选：从环境变量加载事件KV
-        let ev_backend = std::env::var("SMS_EVENTS_KV_BACKEND").ok();
-        let ev_path = std::env::var("SMS_EVENTS_KV_PATH").ok();
-        if ev_backend.is_some() || ev_path.is_some() {
-            let backend = ev_backend.unwrap_or_else(|| "memory".to_string());
-            let mut params = std::collections::HashMap::new();
-            if let Some(p) = ev_path {
-                params.insert("path".to_string(), p);
-            }
-            config.event_kv = Some(KvStoreConfig { backend, params });
+        // Optional: load index KV from environment / 可选：从环境变量加载索引 KV
+        let index_backend = std::env::var("SMS_INDEX_KV_BACKEND").ok();
+        let index_path = std::env::var("SMS_INDEX_KV_PATH").ok();
+        if let Some(index_kv) =
+            index_kv_from_env_override(&config.database.db_type, index_backend, index_path)?
+        {
+            config.index_kv = Some(index_kv);
         }
 
         Ok(config)
@@ -629,6 +698,13 @@ impl SmsConfig {
         if self.object_storage.local_fs.root_dir.trim().is_empty() {
             self.object_storage.local_fs.root_dir = LocalFsObjectStorageConfig::default().root_dir;
         }
+    }
+
+    /// Normalize bounded gateway read-model settings after layered overrides.
+    /// 在多层覆盖之后规范化 gateway 有界读模型配置。
+    fn normalize_gateway_read_model_config(&mut self) {
+        self.gateway_read_model.session_trigger_store =
+            self.gateway_read_model.session_trigger_store.normalized();
     }
 }
 
@@ -646,9 +722,9 @@ impl Default for SmsConfig {
             logging: LogConfig::default(),
             enable_swagger: true,
             database: DatabaseConfig {
-                db_type: "sled".to_string(),
+                db_type: "rocksdb".to_string(),
                 path: "./data/sms".to_string(),
-                pool_size: Some(10),
+                max_cache_size_mb: 64,
             },
             enable_web_admin: false,
             enable_console: true,
@@ -661,8 +737,10 @@ impl Default for SmsConfig {
             assignment_reconcile_interval: 60,
             max_upload_bytes: 64 * 1024 * 1024,
             object_storage: ObjectStorageConfig::default(),
+            project_fs: crate::sms::project_fs::config::ProjectFsConfig::default(),
             execution_logs_dir: String::new(),
-            event_kv: None,
+            index_kv: None,
+            gateway_read_model: GatewayReadModelConfig::default(),
             mcp: McpConfig::default(),
         }
     }
@@ -671,9 +749,9 @@ impl Default for SmsConfig {
 impl Default for DatabaseConfig {
     fn default() -> Self {
         Self {
-            db_type: "sled".to_string(),
+            db_type: "rocksdb".to_string(),
             path: "./data".to_string(),
-            pool_size: Some(10),
+            max_cache_size_mb: 64,
         }
     }
 }
@@ -685,3 +763,6 @@ fn parse_object_storage_backend(value: &str) -> Option<ObjectStorageBackend> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

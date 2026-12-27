@@ -3,13 +3,6 @@
 
 import { decodeSsfV1Frame, encodeSsfV1Frame, SsfMsgType } from './ssf'
 
-type StreamSession = {
-  execution_id: string
-  token: string
-  ws_url: string
-  expires_in_ms: number
-}
-
 type AutoOpenStream = {
   streamId: number
   meta: unknown
@@ -43,7 +36,11 @@ export class SpearStreamClient {
   disconnect(): void {
     const ws = this.ws
     this.ws = null
-    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+    if (!ws) return
+    // Release this socket's listeners before close can notify a replacement owner.
+    // 先解绑当前套接字的监听，避免关闭事件通知替代连接。
+    ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null
+    if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
       ws.close()
     }
   }
@@ -55,6 +52,7 @@ export class SpearStreamClient {
     this.ws = ws
 
     ws.onopen = () => {
+      if (this.ws !== ws) return
       this.callbacks.onOpen?.()
       const streams = options?.autoOpenStreams ?? []
       for (const s of streams) {
@@ -66,10 +64,15 @@ export class SpearStreamClient {
         }
       }
     }
-    ws.onclose = (ev) => this.callbacks.onClose?.(ev)
-    ws.onerror = (ev) => this.callbacks.onError?.(ev)
+    ws.onclose = (ev) => {
+      if (this.ws !== ws) return
+      this.disconnect()
+      this.callbacks.onClose?.(ev)
+    }
+    ws.onerror = (ev) => { if (this.ws === ws) this.callbacks.onError?.(ev) }
     ws.onmessage = async (ev) => {
       const data = await toUint8Array(ev.data)
+      if (this.ws !== ws) return
       try {
         const frame = decodeSsfV1Frame(data)
         this.callbacks.onFrame?.({
@@ -141,21 +144,6 @@ export class SpearStreamClient {
     })
     this.ws.send(payload)
   }
-}
-
-export async function createStreamSession(params: {
-  executionId: string
-}): Promise<StreamSession> {
-  const url = new URL(
-    `/api/v1/executions/${encodeURIComponent(params.executionId)}/streams/session`,
-    window.location.origin,
-  )
-  const resp = await fetch(url, { method: 'POST' })
-  if (!resp.ok) {
-    const text = await resp.text().catch(() => '')
-    throw new Error(`create_stream_session failed: ${resp.status} ${text}`)
-  }
-  return (await resp.json()) as StreamSession
 }
 
 async function toUint8Array(data: unknown): Promise<Uint8Array> {

@@ -1,5 +1,7 @@
 # Config Service Refactoring
 
+> Historical refactoring record. The one-time service refactor described here has already landed and is preserved for repository history only.
+
 ## Overview
 This document describes the refactoring of the configuration loading functionality in the `ConfigService` to eliminate code duplication and improve maintainability.
 

@@ -1,5 +1,9 @@
 # RustFS Object Storage Refactoring Design
 
+Historical proposal: implementation names and configuration sketches below are
+not the current runtime contract. Use [Objects storage](objects-storage-en.md)
+and the [metadata design](metadata-storage-cache-design-en.md) for current behavior.
+
 ## Overview
 
 This document redefines the `spearlet` object storage design under a clear assumption: breaking changes are acceptable if they lead to a cleaner and more elegant architecture.
@@ -603,15 +607,16 @@ This is simpler and avoids abstraction for its own sake.
 At the current code state, SMS already includes:
 
 - a `BlobStore` trait
-- `LocalFsBlobStore` as the current local compatibility backend
-- `RustFsBlobStore` backed by an S3-compatible RustFS client
+- one `KvBlobStore` with authoritative KV metadata and atomic indexes
+- shared OpenDAL LocalFS/RustFS content access; no sidecar compatibility path
 - object handlers routed through `BlobStore` instead of embedding filesystem details directly
 - runtime wiring that injects a shared `BlobStore` into gateway and web admin state
 - a structured `object_storage` config with `local_fs` and `rustfs` sections
-- an `sms-rustfs` Cargo feature so RustFS/AWS dependencies are compiled only into SMS-oriented builds; it is intentionally not a default feature while `sms` and `spearlet` still share one crate
+- an `sms-rustfs` Cargo feature for the AWS bucket provisioner; OpenDAL is shared with ProjectFS
 - a local Docker Compose path that uses debug-profile container builds to keep RustFS-enabled local startup practical
 
-That means the remaining RustFS work should focus on deployment hardening, credential management conventions, and end-to-end validation against a real RustFS cluster, rather than rewriting the object API handlers again.
+Objects container acceptance has passed. Deployment hardening and production
+load characterization remain separate from functional acceptance.
 
 ## Testing Strategy
 

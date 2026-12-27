@@ -15,11 +15,7 @@ use tokio::time::timeout;
 use tracing::warn;
 use url::Url;
 
-use crate::ai_backend_types::{BACKEND_FAMILY_CHAT_HTTP, BACKEND_FAMILY_LLAMACPP};
-use crate::proto::sms::{BackendInfo, BackendStatus};
-use crate::spearlet::ai::backend_assembly::{backend_spec_from_parts, BackendSpecParts};
 use crate::spearlet::config::SpearletConfig;
-use crate::spearlet::execution::ai::router::registry::Hosting;
 use crate::spearlet::local_models::DEFAULT_LOCAL_MODELS_DIR;
 
 #[derive(Clone)]
@@ -47,7 +43,7 @@ struct Inner {
 struct ManagedProc {
     spec_key: String,
     child: Child,
-    backend: BackendInfo,
+    base_url: String,
 }
 
 /// llama.cpp readiness probe mode used during process startup.
@@ -137,16 +133,18 @@ impl LlamaCppSupervisor {
         }
     }
 
-    pub async fn get_backend(&self, deployment_id: &str) -> Option<BackendInfo> {
+    pub async fn get_endpoint(&self, deployment_id: &str) -> Option<String> {
         let mut inner = self.inner.lock().await;
         let p = inner.procs.get_mut(deployment_id)?;
         if let Ok(Some(_)) = p.child.try_wait() {
             inner.procs.remove(deployment_id);
             return None;
         }
-        Some(p.backend.clone())
+        Some(p.base_url.clone())
     }
 
+    /// Return only the ready endpoint; assignment owns backend identity and capabilities.
+    /// 仅返回就绪 endpoint，backend 身份和能力由 assignment 管理。
     pub async fn ensure_server(
         &self,
         http: &Client,
@@ -154,7 +152,7 @@ impl LlamaCppSupervisor {
         spec_key: &str,
         model: &str,
         params: &HashMap<String, String>,
-    ) -> Result<BackendInfo, String> {
+    ) -> Result<String, String> {
         {
             let mut inner = self.inner.lock().await;
             if let Some(p) = inner.procs.get_mut(deployment_id) {
@@ -162,7 +160,7 @@ impl LlamaCppSupervisor {
                     if let Ok(Some(_)) = p.child.try_wait() {
                         inner.procs.remove(deployment_id);
                     } else {
-                        return Ok(p.backend.clone());
+                        return Ok(p.base_url.clone());
                     }
                 } else {
                     let _ = terminate_child(&mut p.child).await;
@@ -215,52 +213,23 @@ impl LlamaCppSupervisor {
             wait_ready(http, &base_url, Duration::from_secs(launch.start_timeout_s)).await?;
         }
 
-        let backend = BackendInfo {
-            spec: Some(backend_spec_from_parts(BackendSpecParts {
-                name: format!("managed/llamacpp/{}", sanitize_name(model)),
-                kind: BACKEND_FAMILY_CHAT_HTTP.to_string(),
-                operations: vec!["chat_completions".to_string()],
-                features: Vec::new(),
-                transports: vec!["http".to_string()],
-                weight: 100,
-                priority: 0,
-                base_url: base_url.clone(),
-                provider: Some(BACKEND_FAMILY_LLAMACPP.to_string()),
-                model: Some(model.to_string()),
-                hosting: Hosting::Local,
-                credential_ref: None,
-                origin: crate::proto::sms::BackendOrigin::LocalController,
-                deployment_id: Some(deployment_id.to_string()),
-            })),
-            status: BackendStatus::Available as i32,
-            status_reason: String::new(),
-        };
-
         let mut inner = self.inner.lock().await;
         inner.procs.insert(
             deployment_id.to_string(),
             ManagedProc {
                 spec_key: spec_key.to_string(),
                 child,
-                backend: backend.clone(),
+                base_url: base_url.clone(),
             },
         );
 
-        Ok(backend)
+        Ok(base_url)
     }
 }
 
 async fn allocate_local_port() -> std::io::Result<u16> {
     let l = TcpListener::bind(("127.0.0.1", 0)).await?;
     Ok(l.local_addr()?.port())
-}
-
-fn sanitize_name(model: &str) -> String {
-    model
-        .trim()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect::<String>()
 }
 
 fn split_args(s: &str) -> Vec<String> {

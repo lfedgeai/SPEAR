@@ -115,12 +115,18 @@ async fn start_sms_grpc() -> (tokio::task::JoinHandle<()>, String) {
             backend: "memory".to_string(),
             ..Default::default()
         })
-        .await;
+        .await
+        .unwrap();
 
     let handle = tokio::spawn(async move {
         let svc_node = sms_service.clone();
         let svc_task = sms_service.clone();
         Server::builder()
+            .add_service(
+                spear_next::proto::sms::project_service_server::ProjectServiceServer::new(
+                    sms_service.clone(),
+                ),
+            )
             .add_service(NodeServiceServer::new(svc_node))
             .add_service(TaskServiceServer::new(svc_task))
             .add_service(PlacementServiceServer::new(sms_service))
@@ -140,8 +146,23 @@ async fn test_spearlet_fetches_task_from_sms_when_missing_locally() {
         .await
         .unwrap();
 
+    // Create ownership through the same control plane / 通过同一控制面建立归属
+    let project = spear_next::proto::sms::project_service_client::ProjectServiceClient::connect(
+        format!("http://{}", sms_addr),
+    )
+    .await
+    .unwrap()
+    .create_project(spear_next::proto::sms::CreateProjectRequest {
+        parent_project_id: String::new(),
+        name: "fetch-test".into(),
+        description: String::new(),
+    })
+    .await
+    .unwrap()
+    .into_inner();
     let register = task_client
         .register_task(RegisterTaskRequest {
+            project_id: project.project_id,
             name: "sms-task".to_string(),
             description: "d".to_string(),
             priority: spear_next::proto::sms::TaskPriority::Normal as i32,
@@ -198,8 +219,11 @@ async fn test_spearlet_fetches_task_from_sms_when_missing_locally() {
         .await
         .unwrap();
 
+    let _workers =
+        spear_next::spearlet::execution::manager::ExecutionWorkers::start(manager.clone()).unwrap();
     let resp = manager
-        .submit_invocation(InvokeRequest {
+        .invocation()
+        .submit(InvokeRequest {
             invocation_id: "inv-1".to_string(),
             execution_id: "exec-1".to_string(),
             task_id: task_id.clone(),

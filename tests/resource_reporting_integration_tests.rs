@@ -15,14 +15,21 @@ use tonic::transport::Server;
 async fn start_sms_grpc() -> (tokio::task::JoinHandle<()>, std::net::SocketAddr) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let mut config = spear_next::sms::config::SmsConfig::default();
+    // Integration tests only provision the in-process memory KV backend, so the SMS fixture must
+    // opt into it explicitly instead of inheriting the production default persistent backend.
+    // 集成测试只提供进程内 memory KV backend，因此这里必须显式选择它，不能继承生产默认的
+    // 持久化 backend。
+    config.database.db_type = "memory".to_string();
     let service = SmsServiceImpl::new(
         Arc::new(tokio::sync::RwLock::new(
             spear_next::sms::services::NodeService::new(),
         )),
         Arc::new(spear_next::sms::services::ResourceService::new()),
-        Arc::new(spear_next::sms::config::SmsConfig::default()),
+        Arc::new(config),
     )
-    .await;
+    .await
+    .unwrap();
     let handle = tokio::spawn(async move {
         Server::builder()
             .add_service(NodeServiceServer::new(service.clone()))
@@ -48,8 +55,14 @@ async fn test_spearlet_reports_node_resource_on_heartbeat() {
         node_name: node_name.clone(),
         ..Default::default()
     });
-    let reg = RegistrationService::new(cfg.clone(), sms_channel_lazy(&cfg).ok());
-    reg.start().await.unwrap();
+    let reg = Arc::new(RegistrationService::new(
+        cfg.clone(),
+        sms_channel_lazy(&cfg).ok(),
+    ));
+    reg.connect_to_sms().await.unwrap();
+    let mut group = spear_next::spearlet::controller::ControllerGroup::new();
+    group.register(reg.clone());
+    let owner = group.start();
 
     let mut client = NodeServiceClient::connect(format!("http://{}", addr))
         .await
@@ -77,6 +90,14 @@ async fn test_spearlet_reports_node_resource_on_heartbeat() {
     assert!(last.node.is_some());
     assert!(last.resource.is_some());
 
-    reg.shutdown();
+    owner.shutdown().await.unwrap();
+    reg.disconnect().await;
+    // No retained heartbeat may re-register the node after owner shutdown.
+    // 所有者停机后不应有残留心跳再次注册节点。
+    tokio::time::advance(std::time::Duration::from_secs(10)).await;
+    assert!(matches!(
+        reg.get_state().await,
+        spear_next::spearlet::registration::RegistrationState::NotRegistered
+    ));
     sms_handle.abort();
 }

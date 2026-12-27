@@ -1,5 +1,7 @@
 # SPEAR Release Foundation Phase 1
 
+> Historical phase document. This phase has been completed. The document is retained for rollout context, boundaries, and acceptance evidence only, not as the current implementation or release-operations entry point.
+
 This document defines Phase 1 of the SPEAR release workflow: align the version baseline, artifact naming, and release boundaries first, then implement GitHub Release, Docker image publishing, and Helm OCI distribution in later phases.
 
 ## Goals

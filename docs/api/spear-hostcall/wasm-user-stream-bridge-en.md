@@ -39,13 +39,12 @@ Note: `EAGAIN/EBADF/...` refers to **SPEAR virtual errno constants** (aligned wi
 
 ### 2.1 Data flow
 
-Client (browser/service) connects to the stream gateway and binds to an execution’s stream session:
+Client (browser/service) connects to the endpoint stream gateway, and SMS binds that session to an execution internally:
 
-1. Client → SMS (HTTP): creates a short-lived stream session token via `POST /api/v1/executions/{execution_id}/streams/session`.
-2. Client → SMS (WebSocket): connects to `GET /api/v1/executions/{execution_id}/streams/ws?token=...` and sends SSF frames.
-3. SMS: validates token and proxies the WebSocket to the target spearlet.
-4. Spearlet: routes inbound SSF frames into the execution-local stream hub and exposes them to WASM via fd/epoll hostcalls.
-3. WASM guest: uses `user_stream_*` hostcalls (fd-based) to `read/write` messages and `spear_epoll_*` to wait for readiness.
+1. Client → SMS (WebSocket): connects to `GET /e/{endpoint}/ws` and sends SSF frames.
+2. SMS: resolves the endpoint, selects an available execution, and proxies the WebSocket to the target spearlet.
+3. Spearlet: routes inbound SSF frames into the execution-local stream hub and exposes them to WASM via fd/epoll hostcalls.
+4. WASM guest: uses `user_stream_*` hostcalls (fd-based) to `read/write` messages and `spear_epoll_*` to wait for readiness.
 5. Spearlet → SMS → Client (WebSocket): forwards outbound frames written by WASM.
 
 ### 2.2 Why “fd + epoll” is the recommended WASM side model
@@ -84,9 +83,8 @@ Why WebSocket:
 
 Recommended WebSocket properties:
 
-- Path (gateway, recommended): `GET /api/v1/executions/{execution_id}/streams/ws?token=...`
-- Stream session creation (gateway, recommended): `POST /api/v1/executions/{execution_id}/streams/session`
-- Path (spearlet, internal): `GET /api/v1/executions/{execution_id}/streams/ws`
+- Path (gateway, recommended): `GET /e/{endpoint}/ws`
+- Path (spearlet, internal bridge): `GET /api/v1/executions/{execution_id}/streams/ws`
 - Subprotocol: `Sec-WebSocket-Protocol: spear.stream.v1`
 - Frames: **binary only** for data plane; optional text frames for debugging (not required).
 
@@ -94,7 +92,7 @@ Recommended WebSocket properties:
 
 Best practice:
 
-- Use the same auth mechanism as the existing HTTP/gRPC gateway (token/cookie/mtls), but enforce **execution-level authorization**.
+- Use the same auth mechanism as the existing HTTP/gRPC gateway (token/cookie/mtls), but enforce **endpoint/session-level authorization** on the public entrypoint. Execution-level checks stay inside the SMS bridge.
 - Require a short-lived **stream session token** for the public-facing gateway endpoint.
 
 Handshake options:
@@ -440,7 +438,7 @@ impl ExecutionUserStreamHub {
 
 Recommended integration points:
 
-- `src/spearlet/execution/runtime/wasm_hostcalls.rs`:
+- `src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`:
   - add `user_stream_open/read/write/close`
   - reuse existing linear memory helper conventions (`mem_read`, `mem_write_with_len`)
 

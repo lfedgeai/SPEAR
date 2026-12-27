@@ -34,6 +34,8 @@ pub(crate) struct CreateExecutableBody {
 
 #[derive(serde::Deserialize)]
 pub(crate) struct CreateTaskBody {
+    /// Required project ownership / 必填项目归属
+    pub(crate) project_id: String,
     pub(crate) name: String,
     pub(crate) description: Option<String>,
     pub(crate) priority: Option<String>,
@@ -118,6 +120,7 @@ pub(crate) async fn list_tasks(
     let mut client = state.task_client.clone();
     let resp = client
         .list_tasks(ListTasksRequest {
+            project_id: q.project_id.unwrap_or_default(),
             status_filter: -1,
             priority_filter: -1,
             limit: q.limit.map(|value| value as i32).unwrap_or(0),
@@ -129,12 +132,20 @@ pub(crate) async fn list_tasks(
         .await
         .unwrap()
         .into_inner();
-    let mut list = Vec::with_capacity(resp.tasks.len());
-    for task in resp.tasks {
+    let mut list = Vec::with_capacity(resp.items.len());
+    for item in resp.items {
+        let Some(task) = item.task else {
+            continue;
+        };
         let counts = task_replica_counts(&state, &task.task_id)
             .await
             .unwrap_or((0, 0));
-        list.push(task_to_admin_summary_response(task, counts.0, counts.1));
+        list.push(task_to_admin_summary_response(
+            task,
+            counts.0,
+            counts.1,
+            item.operational_state,
+        ));
     }
 
     Json(AdminTaskListResponse {
@@ -157,6 +168,7 @@ pub(crate) async fn create_task(
         _ => TaskPriority::Normal as i32,
     };
     let request = build_register_task_request(RegisterTaskSpec {
+        project_id: body.project_id,
         name: body.name,
         description: body.description.unwrap_or_default(),
         priority,
@@ -207,10 +219,16 @@ pub(crate) async fn get_task_detail(
     match client.get_task(GetTaskRequest { task_id }).await {
         Ok(response) => {
             let inner = response.into_inner();
-            if let Some(task) = inner.task {
+            if let Some(item) = inner.item {
+                let Some(task) = item.task else {
+                    return Json(AdminTaskDetailEnvelope {
+                        found: false,
+                        task: None,
+                    });
+                };
                 Json(AdminTaskDetailEnvelope {
                     found: true,
-                    task: Some(task_to_admin_detail_response(task)),
+                    task: Some(task_to_admin_detail_response(task, item.operational_state)),
                 })
             } else {
                 Json(AdminTaskDetailEnvelope {

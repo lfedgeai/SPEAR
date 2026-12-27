@@ -30,10 +30,10 @@ enum AiBackendManagementMode {
 message AiBackendRecord {
   string backend_id = 1;
   string display_name = 2;
-  string provider = 3;
+  string provider_name = 3;
   string model = 4;
   AiBackendHosting hosting = 5;
-  string backend_kind = 6;
+  string api_profile = 6;
   AiBackendDesiredState desired_state = 7;
   AiBackendManagementMode management_mode = 8;
   optional string credential_ref = 9;

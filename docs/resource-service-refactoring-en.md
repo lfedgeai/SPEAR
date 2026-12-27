@@ -1,5 +1,7 @@
 # Resource Service Code Refactoring Guide
 
+> Historical refactoring record. The one-time service refactor described here has already landed and is preserved for repository history only.
+
 ## Overview
 This document describes the refactoring of the `ResourceService` to eliminate code duplication in average calculation methods.
 

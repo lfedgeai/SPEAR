@@ -6,6 +6,18 @@
 
 ## 1. 背景与问题
 
+实施更新（2026-12-15）：CONNECT 调度路由与连接初始化后返回，后续失败通过状态和 epoll
+获取，不再同步返回路由错误 errno。收到会话确认后才进入 Connected，启动期间重复 CONNECT
+保持幂等。独立 AI 实时驱动持有两个 I/O future，close 取消整条本地连接。
+会话保留实例生命周期；WasmEdge 停止时等待 host 所有者与 worker 完成清理。
+运行时与预检使用相同的准备/连接/配置/确认实现，各自保留时间和消息大小限制。
+参见[异步重构状态](../../ai-async-invocation-proposal-zh.md)。
+
+WebSocket 发送消费者等待队列/控制/配置通知，不再每 5 ms 轮询。
+检查状态前登记通知，避免丢失唤醒。Client-commit 分段只等待最早可触发的截止时间，
+同时考虑最小 flush 间隔与队列剩余容量；空闲的 manual/server-VAD 会话没有计时器。
+关闭 FD 会唤醒等待。合成事件 stub 的生成机制不变。
+
 当前 WASM hostcall 已采用 syscall-like 抽象与 fd（file descriptor）模型（例如 `cchat_*`），适合 request/response 型交互。但 realtime ASR 属于全双工流式场景：
 
 - 输入侧：持续接收用户语音并发送音频 chunk
@@ -98,7 +110,7 @@ legacy Go 实现中（`legacy/spearlet/stream/rt_asr.go` + `legacy/spearlet/stre
 - `INIT`：`rtasr_create` 后，尚未配置/连接
 - `CONFIGURED`：已设置至少一个参数（可选）
 - `CONNECTING`：`RTASR_CTL_CONNECT` 已触发，正在创建 session / 建连
-- `CONNECTED`：WebSocket 已建立，后台任务运行
+- `CONNECTED`：WebSocket 已建立且收到会话确认，实时驱动已就绪
 - `DRAINING`：已半关闭写端（不再接受音频写入），仍可读事件直到完成
 - `CLOSED`：`rtasr_close` 已调用或对端关闭
 - `ERROR`：发生不可恢复错误（可读 `GET_STATUS.last_error`）
@@ -143,7 +155,7 @@ rtasr_fd 维护两条队列：
   - 增加 epoll host state（epfd 表、watch set、wait 阻塞唤醒）
   - 为 host 异步任务提供可复用的 tokio runtime（避免每次 hostcall new runtime）
 
-- `src/spearlet/execution/runtime/wasm_hostcalls.rs`
+- `src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`
   - 新增 `rtasr_*` 导出函数
   - 新增 `spear_epoll_*` 导出函数
   - 新增通用 errno/返回值约定（见 6）
@@ -168,7 +180,7 @@ rtasr_fd 维护两条队列：
 第一阶段最小改动落地路径：
 
 - 继续在 `host_api.rs` 内新增 `RtAsrHostState` 与 `EpollHostState`
-- 在 `wasm_hostcalls.rs` 内新增 `rtasr_*` 与 `spear_epoll_*` 的 ABI glue
+- 在 `wasmedge_hostcalls_impl.rs` 内新增 `rtasr_*` 与 `spear_epoll_*` 的 ABI glue
 
 ### 5.4 fd 整理的迁移路径（建议分阶段）
 
@@ -241,14 +253,14 @@ rtasr_fd 维护两条队列：
 - 有新的增量输出：`EPOLLIN`
 - 输出完成：可通过事件帧 `completed` 或 status 字段体现
 
-#### 5.5.4 可选：为 chat 增加“真正异步”的 send
+#### 5.5.4 普通 Chat 异步发送
 
-当前 `cchat_send` 是同步计算并直接写入 response。若未来 chat 也要支持 streaming/async，可引入：
+普通 `cchat_send` 现在返回 pending `ChatResponseFd`；MCP 发现和模型 I/O 在后台运行。
+完成设置 `EPOLLIN`，错误还设置 `EPOLLERR`。订阅所需事件后，
+通过 `cchat_recv` 读取缓存结果。不增加独立的 `cchat_send_async` 入口。
 
-- `cchat_send_async(fd) -> response_fd`：立即返回 response_fd，后台任务生成响应
-- 当 response 可读时，将 `ChatResponseFd` 置为 `EPOLLIN` 并唤醒 epoll
-
-这样 guest 可用同一套事件循环同时处理 chat 与 rtasr。
+这样 guest 可以通过同一事件循环处理普通 chat 与 rtasr。AUTO_TOOL_CALL 仍等待
+guest 回调，不属于非阻塞调用。参见[chat 生命周期契约](./chat-completion-zh.md)。
 
 ## 6. ABI 与错误码规范
 

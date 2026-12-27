@@ -1,6 +1,9 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 import type { Dispatch, SetStateAction } from 'react'
 
-import { Input } from '@/components/ui/input'
+import { Input } from '@spear/web-ui/input'
 
 import type { AiBackendEditorFormState } from './AiBackendEditorForm'
 
@@ -8,19 +11,18 @@ export default function LocalLlamaCppFields(props: {
   form: AiBackendEditorFormState
   setForm: Dispatch<SetStateAction<AiBackendEditorFormState>>
 }) {
+  const { t: tr } = useTranslation('ai-backends')
   const { form, setForm } = props
   return (
     <div className="space-y-3 rounded-[var(--radius)] border border-[hsl(var(--border))] p-3">
       <div>
-        <div className="text-sm font-medium">Local llama.cpp Runtime</div>
-        <div className="text-xs text-[hsl(var(--muted-foreground))]">
-          These fields are stored as typed local config and normalized into runtime metadata on save.
-        </div>
+        <div className="text-sm font-medium">{tr('local_llama_cpp_runtime')}</div>
+        <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('these_fields_are_stored_as_typed_local_config_and_normalized_into_runtime_m')} </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1">
-          <div className="text-sm font-medium">Model URL</div>
+          <div className="text-sm font-medium">{tr('model_url')}</div>
           <Input
             value={form.model_url}
             onChange={(event) =>
@@ -29,11 +31,11 @@ export default function LocalLlamaCppFields(props: {
                 model_url: event.target.value,
               }))
             }
-            placeholder="e.g. https://host/path/model.gguf"
+            placeholder={tr('e_g_https_host_path_model_gguf')}
           />
         </div>
         <div className="space-y-1">
-          <div className="text-sm font-medium">Model Path</div>
+          <div className="text-sm font-medium">{tr('model_path')}</div>
           <Input
             value={form.model_path}
             onChange={(event) =>
@@ -42,7 +44,7 @@ export default function LocalLlamaCppFields(props: {
                 model_path: event.target.value,
               }))
             }
-            placeholder="e.g. /models/llama/model.gguf"
+            placeholder={tr('e_g_models_llama_model_gguf')}
           />
         </div>
       </div>
@@ -58,12 +60,12 @@ export default function LocalLlamaCppFields(props: {
             }))
           }
         />
-        <span>Skip Download</span>
+        <span>{tr('skip_download')}</span>
       </label>
 
       <div className="grid grid-cols-3 gap-3">
         <div className="space-y-1">
-          <div className="text-sm font-medium">Download Timeout (s)</div>
+          <div className="text-sm font-medium">{tr('download_timeout_s')}</div>
           <Input
             value={form.download_timeout_s}
             onChange={(event) =>
@@ -76,7 +78,7 @@ export default function LocalLlamaCppFields(props: {
           />
         </div>
         <div className="space-y-1">
-          <div className="text-sm font-medium">Threads</div>
+          <div className="text-sm font-medium">{tr('threads')}</div>
           <Input
             value={form.threads}
             onChange={(event) =>
@@ -89,7 +91,7 @@ export default function LocalLlamaCppFields(props: {
           />
         </div>
         <div className="space-y-1">
-          <div className="text-sm font-medium">Context Size</div>
+          <div className="text-sm font-medium">{tr('context_size')}</div>
           <Input
             value={form.ctx_size}
             onChange={(event) =>
@@ -103,10 +105,7 @@ export default function LocalLlamaCppFields(props: {
         </div>
       </div>
 
-      <div className="text-xs text-[hsl(var(--muted-foreground))]">
-        Provide either Model URL or Model Path. Model URL is downloaded automatically unless Skip
-        Download is enabled.
-      </div>
+      <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('provide_either_model_url_or_model_path_model_url_is_downloaded_automaticall')} </div>
     </div>
   )
 }

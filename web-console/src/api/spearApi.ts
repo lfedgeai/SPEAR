@@ -1,22 +1,65 @@
 export type TaskSummary = { task_id: string; name: string; endpoint?: string }
-export type InstanceSummary = { instance_id: string; status: string; current_execution_id: string }
-export type ExecutionSummary = {
-  execution_id: string
+export type GatewaySessionSnapshot = {
+  session_id: string
+  task_id: string
+  endpoint: string
   status: string
-  started_at_ms: number
-  completed_at_ms: number
-  function_name: string
+  failure_class?: string
+  created_at_ms: number
+  updated_at_ms: number
+  disconnected_at_ms?: number
+  close_code?: number
+  close_reason?: string
+}
+export type GatewayTriggerSnapshot = {
+  trigger_id: string
+  task_id: string
+  endpoint: string
+  session_id?: string
+  execution_id?: string
+  status: string
+  failure_class?: string
+  call_kind?: string
+  target_function?: string
+  created_at_ms: number
+  updated_at_ms: number
+  submitted_at_ms?: number
+  error_message?: string
+}
+export type ListGatewaySessionsResponse = {
+  sessions: GatewaySessionSnapshot[]
+  next_page_token: string
+  has_more: boolean
+  retention_limited: boolean
+  evicted_before_created_at_ms: number
+  retention_limit: number
+}
+export type ListGatewayTriggersResponse = {
+  triggers: GatewayTriggerSnapshot[]
+  next_page_token: string
+  has_more: boolean
+  retention_limited: boolean
+  evicted_before_created_at_ms: number
+  retention_limit: number
+}
+export type GatewaySessionDetailResponse = {
+  session: GatewaySessionSnapshot
+  triggers: GatewayTriggerSnapshot[]
+  next_page_token: string
+  has_more: boolean
+  retention_limited: boolean
+  evicted_before_created_at_ms: number
+  retention_limit: number
+}
+export type TaskRuntimeSummary = {
+  sessions: ListGatewaySessionsResponse
+  triggers: ListGatewayTriggersResponse
 }
 
 type ListTasksResponse = {
   tasks: Array<{ task_id: string; name: string; endpoint?: string }>
   total_count: number
 }
-type ListTaskInstancesResponse = {
-  instances: Array<{ instance_id: string; status: string; current_execution_id: string }>
-  next_page_token: string
-}
-type ListInstanceExecutionsResponse = { executions: ExecutionSummary[]; next_page_token: string }
 
 export async function fetchJson<T>(path: string): Promise<T> {
   const url = new URL(path, window.location.origin)
@@ -37,21 +80,40 @@ export async function fetchTasks(): Promise<TaskSummary[]> {
   }))
 }
 
-export async function fetchTaskInstances(taskId: string): Promise<InstanceSummary[]> {
-  const r = await fetchJson<ListTaskInstancesResponse>(
-    `/api/v1/tasks/${encodeURIComponent(taskId)}/instances?limit=100`,
+export async function fetchTaskRuntimeSummary(
+  taskId: string,
+  endpoint?: string,
+): Promise<TaskRuntimeSummary> {
+  const sessionsPath = new URL(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/gateway-sessions`,
+    window.location.origin,
   )
-  return r.instances.map((i) => ({
-    instance_id: i.instance_id,
-    status: i.status,
-    current_execution_id: i.current_execution_id,
-  }))
+  if (endpoint?.trim()) {
+    sessionsPath.searchParams.set('endpoint', endpoint.trim())
+  }
+  sessionsPath.searchParams.set('limit', '5')
+
+  const triggersPath = new URL(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/gateway-triggers`,
+    window.location.origin,
+  )
+  triggersPath.searchParams.set('limit', '5')
+
+  const [sessions, triggers] = await Promise.all([
+    fetchJson<ListGatewaySessionsResponse>(`${sessionsPath.pathname}${sessionsPath.search}`),
+    fetchJson<ListGatewayTriggersResponse>(`${triggersPath.pathname}${triggersPath.search}`),
+  ])
+  return { sessions, triggers }
 }
 
-export async function fetchInstanceExecutions(instanceId: string): Promise<ExecutionSummary[]> {
-  const r = await fetchJson<ListInstanceExecutionsResponse>(
-    `/api/v1/instances/${encodeURIComponent(instanceId)}/executions?limit=100`,
+export async function fetchTaskSessionDetail(
+  taskId: string,
+  sessionId: string,
+): Promise<GatewaySessionDetailResponse> {
+  const path = new URL(
+    `/api/v1/tasks/${encodeURIComponent(taskId)}/gateway-sessions/${encodeURIComponent(sessionId)}`,
+    window.location.origin,
   )
-  return r.executions
+  path.searchParams.set('trigger_limit', '5')
+  return fetchJson<GatewaySessionDetailResponse>(`${path.pathname}${path.search}`)
 }
-

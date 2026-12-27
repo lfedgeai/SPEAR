@@ -5,9 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import AiBackendsPage from '@/features/ai-backends/AiBackendsPage'
 import {
-  AI_BACKEND_FAMILIES,
-  AI_BACKEND_PROVIDER_FAMILIES,
-} from '@/features/ai-backends/backendFamilyRegistry'
+  AI_BACKEND_API_PROFILES,
+} from '@/features/ai-backends/backendProfiles'
 
 const mockListAiBackends = vi.fn()
 const mockListAiBackendNodeStatuses = vi.fn()
@@ -84,7 +83,10 @@ describe('AiBackendsPage', () => {
     mockUpdateAiBackend.mockReset()
     mockUpdateAiBackend.mockResolvedValue({ success: true })
     mockCreateAiBackend.mockReset()
-    mockCreateAiBackend.mockResolvedValue({ success: true, backend: { backend_id: 'created-backend' } })
+    mockCreateAiBackend.mockResolvedValue({
+      success: true,
+      backend: { backend_id: 'created-backend' },
+    })
     mockPreflightAiBackend.mockReset()
     mockPreflightAiBackend.mockResolvedValue({ success: true, results: [] })
     mockUpsertAiBackendPlacement.mockReset()
@@ -113,10 +115,10 @@ describe('AiBackendsPage', () => {
         {
           backend_id: 'b-1',
           display_name: 'Backend 1',
-          provider: 'openai',
+          provider_name: 'openai',
           model: 'gpt-4o',
           hosting: 'remote',
-          backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+          api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
           desired_state: 'enabled',
           management_mode: 'externally_managed',
           generation: 1,
@@ -200,15 +202,19 @@ describe('AiBackendsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
 
     expect(screen.getByText('Chat')).toBeTruthy()
-    expect(screen.getByText('ASR')).toBeTruthy()
+    expect(screen.queryByText('ASR')).toBeNull()
     expect(screen.getByText('Realtime ASR')).toBeTruthy()
     expect(screen.getByText('Advanced')).toBeTruthy()
     expect(screen.getByRole('button', { name: /OpenAI API/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /DeepSeek API/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /TokenRhythm API/i })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Other OpenAI Compatible/i })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /OpenAI ASR/i })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /Qwen ASR/i })).toBeTruthy()
+    // Only implemented speech protocols are offered, not HTTP file ASR.
+    // 只提供已实现的语音协议，不提供 HTTP 文件 ASR。
+    expect(screen.queryByRole('button', { name: /OpenAI ASR/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Qwen ASR/i })).toBeNull()
+    expect(screen.getByRole('button', { name: /OpenAI Realtime ASR/i })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Qwen Realtime ASR/i })).toBeTruthy()
   })
 
   it('preflights local llamacpp sources before creating the backend', async () => {
@@ -237,9 +243,9 @@ describe('AiBackendsPage', () => {
         expect.objectContaining({
           backend: expect.objectContaining({
             hosting: 'local',
-            provider: 'llamacpp',
+            provider_name: 'llamacpp',
             local: {
-              provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+              runtime: 'llamacpp',
               config: expect.objectContaining({
                 model_url: 'https://models.example.com/llama3.1.gguf',
               }),
@@ -264,9 +270,7 @@ describe('AiBackendsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
     fireEvent.click(screen.getByRole('button', { name: /OpenAI API/i }))
 
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy(),
-    )
+    await waitFor(() => expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy())
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'OpenAI Remote' },
     })
@@ -281,10 +285,9 @@ describe('AiBackendsPage', () => {
         expect.objectContaining({
           backend: expect.objectContaining({
             hosting: 'remote',
-            provider: 'openai',
+            provider_name: 'openai',
             model: 'gpt-4o-mini',
             remote: {
-              provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
               config: expect.objectContaining({
                 base_url: 'https://api.openai.com/v1',
                 features: ['supports_tools'],
@@ -301,15 +304,41 @@ describe('AiBackendsPage', () => {
     expect(mockCreateAiBackend).toHaveBeenCalledTimes(1)
   })
 
+  it('checks Filetrans upload authorization without claiming model execution', async () => {
+    // Filetrans uses native API paths and an authorization-only preflight.
+    // Filetrans 使用原生 API 路径，预检仅验证上传权限。
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
+    fireEvent.click(screen.getByRole('button', { name: /Qwen File ASR/i }))
+    fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
+      target: { value: 'Qwen Filetrans' },
+    })
+    const submit = screen.getByRole('button', { name: 'Create Backend' })
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(submit)
+    await waitFor(() => expect(mockPreflightAiBackend).toHaveBeenCalledWith(
+      expect.objectContaining({
+        backend: expect.objectContaining({
+          api_profile: 'asr_qwen_http',
+          model: 'qwen-audio-3.0-asr-flash-filetrans',
+          remote: { config: expect.objectContaining({
+            base_url: 'https://cn-beijing.maas.qianwenaiapi.com/api/v1',
+            operations: ['speech_to_text'], transports: ['http'],
+          }) },
+        }),
+        requested_checks: ['connectivity', 'auth'],
+      }),
+    ))
+    expect(mockCreateAiBackend).toHaveBeenCalledTimes(1)
+  })
+
   it('preflights remote qwen chat backends before creating the backend', async () => {
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
     fireEvent.click(screen.getByRole('button', { name: /Qwen API/i }))
 
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy(),
-    )
+    await waitFor(() => expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy())
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'Qwen Realtime ASR' },
     })
@@ -321,15 +350,22 @@ describe('AiBackendsPage', () => {
         expect.objectContaining({
           backend: expect.objectContaining({
             hosting: 'remote',
-            provider: 'qwen',
-            model: 'qwen3.7-plus',
-            backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
-            credential_ref: undefined,
+            provider_name: 'qwen',
+            model: 'qwen4-max',
+            api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
+            remote: expect.objectContaining({
+              config: expect.objectContaining({
+                base_url: 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
+                operations: ['chat_completions'],
+                features: ['supports_tools'],
+                transports: ['http'],
+              }),
+            }),
             spec: expect.objectContaining({
-              base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-              operations: ['chat_completions'],
-              features: ['supports_tools'],
-              transports: ['http'],
+              base_url: undefined,
+              operations: [],
+              features: [],
+              transports: [],
             }),
           }),
           node_uuids: ['node-1'],
@@ -341,17 +377,18 @@ describe('AiBackendsPage', () => {
     expect(mockCreateAiBackend).toHaveBeenCalledTimes(1)
   })
 
-  it('preflights Other OpenAI Compatible backends with OpenAI chat tool-calling defaults', async () => {
+  it('preflights compatible gateways with explicit identity and conservative capabilities', async () => {
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
     fireEvent.click(screen.getByRole('button', { name: /Other OpenAI Compatible/i }))
 
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy(),
-    )
+    await waitFor(() => expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy())
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'Internal Gateway' },
+    })
+    fireEvent.change(screen.getByPlaceholderText('e.g. my-company-gateway'), {
+      target: { value: 'internal-gateway' },
     })
     fireEvent.change(screen.getByPlaceholderText('e.g. gpt-4.1'), {
       target: { value: 'gateway-chat' },
@@ -367,13 +404,12 @@ describe('AiBackendsPage', () => {
         expect.objectContaining({
           backend: expect.objectContaining({
             hosting: 'remote',
-            provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+            provider_name: 'internal-gateway',
             model: 'gateway-chat',
             remote: {
-              provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
               config: expect.objectContaining({
                 base_url: 'https://gateway.example.com/v1',
-                features: ['supports_tools'],
+                features: [],
                 operations: ['chat_completions'],
               }),
             },
@@ -393,9 +429,7 @@ describe('AiBackendsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
     fireEvent.click(screen.getByRole('button', { name: /TokenRhythm API/i }))
 
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy(),
-    )
+    await waitFor(() => expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy())
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'TokenRhythm Production' },
     })
@@ -410,10 +444,9 @@ describe('AiBackendsPage', () => {
         expect.objectContaining({
           backend: expect.objectContaining({
             hosting: 'remote',
-            provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+            provider_name: 'tokenrhythm',
             model: 'tokenrhythm-chat',
             remote: {
-              provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
               config: expect.objectContaining({
                 base_url: 'https://tokenrhythm.studio/v1',
                 features: ['supports_tools'],
@@ -430,15 +463,13 @@ describe('AiBackendsPage', () => {
     expect(mockCreateAiBackend).toHaveBeenCalledTimes(1)
   })
 
-  it('preflights openai asr backends with speech-to-text http defaults', async () => {
+  it('preflights openai realtime asr backends with websocket defaults', async () => {
     renderPage()
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
-    fireEvent.click(screen.getByRole('button', { name: /OpenAI ASR/i }))
+    fireEvent.click(screen.getByRole('button', { name: /OpenAI Realtime ASR/i }))
 
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy(),
-    )
+    await waitFor(() => expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy())
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'OpenAI ASR' },
     })
@@ -450,14 +481,14 @@ describe('AiBackendsPage', () => {
         expect.objectContaining({
           backend: expect.objectContaining({
             hosting: 'remote',
-            provider: 'openai',
+            provider_name: 'openai',
             model: 'gpt-4o-mini-transcribe',
-            backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+            api_profile: AI_BACKEND_API_PROFILES.RT_ASR_OPENAI_WS,
             remote: expect.objectContaining({
               config: expect.objectContaining({
                 base_url: 'https://api.openai.com/v1',
                 operations: ['speech_to_text'],
-                transports: ['http'],
+                transports: ['websocket'],
               }),
             }),
             spec: expect.objectContaining({
@@ -480,9 +511,7 @@ describe('AiBackendsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
     fireEvent.click(screen.getByRole('button', { name: /Qwen Realtime ASR/i }))
 
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy(),
-    )
+    await waitFor(() => expect(screen.getByPlaceholderText('e.g. OpenAI Production')).toBeTruthy())
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'Qwen Realtime ASR' },
     })
@@ -494,13 +523,20 @@ describe('AiBackendsPage', () => {
         expect.objectContaining({
           backend: expect.objectContaining({
             hosting: 'remote',
-            provider: 'qwen',
+            provider_name: 'qwen',
             model: 'qwen3-asr-flash-realtime',
-            backend_kind: AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS,
+            api_profile: AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS,
+            remote: expect.objectContaining({
+              config: expect.objectContaining({
+                base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+                operations: ['speech_to_text'],
+                transports: ['websocket'],
+              }),
+            }),
             spec: expect.objectContaining({
-              base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
-              operations: ['speech_to_text'],
-              transports: ['websocket'],
+              base_url: undefined,
+              operations: [],
+              transports: [],
             }),
           }),
           node_uuids: ['node-1'],
@@ -518,10 +554,8 @@ describe('AiBackendsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Backend' }))
     fireEvent.click(screen.getByRole('button', { name: /Custom Backend/i }))
 
-    await waitFor(() =>
-      expect(screen.getByText('Create Custom Backend')).toBeTruthy(),
-    )
-    expect(screen.getByText('Backend family')).toBeTruthy()
+    await waitFor(() => expect(screen.getByText('Create Custom Backend')).toBeTruthy())
+    expect(screen.getByText('API profile')).toBeTruthy()
     expect(screen.getByText('Metadata')).toBeTruthy()
   })
 })

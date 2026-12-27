@@ -23,7 +23,8 @@ async fn start_sms_grpc() -> (tokio::task::JoinHandle<()>, String) {
             backend: "memory".to_string(),
             ..Default::default()
         })
-        .await;
+        .await
+        .unwrap();
 
     let handle = tokio::spawn(async move {
         Server::builder()
@@ -55,6 +56,13 @@ async fn create_admin_test_server(
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        // This fixture exercises only AI APIs, with no object or task writes.
+        // 此夹具仅测试 AI API，不写入对象或任务。
+        object_consumer_repository: Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(
+            Arc::new(spear_next::storage::MemoryKvStore::new()),
+        )),
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
         config: Arc::new(SmsConfig::default()),
         node_client: spear_next::proto::sms::node_service_client::NodeServiceClient::new(
             channel.clone(),
@@ -92,11 +100,11 @@ async fn create_admin_test_server(
             spear_next::proto::sms::admin_credential_service_client::AdminCredentialServiceClient::new(
                 channel.clone(),
             ),
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
 
     let app = create_admin_router(state);
@@ -114,12 +122,12 @@ async fn test_admin_ai_model_views_lists_local_and_remote_models() {
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Local llama.cpp",
-            "provider": "llamacpp",
+            "provider_name": "llamacpp",
             "model": "llama3",
             "hosting": "local",
-            "backend_kind": "llamacpp",
+            "api_profile": "llamacpp",
             "local": {
-                "provider_family": "llamacpp",
+                "runtime": "llamacpp",
                 "config": {
                     "model_path": "/models/llama3.gguf"
                 }
@@ -136,10 +144,7 @@ async fn test_admin_ai_model_views_lists_local_and_remote_models() {
         .await
         .json();
     assert!(local_backend["success"].as_bool().unwrap());
-    assert_eq!(
-        local_backend["backend"]["local"]["provider_family"],
-        "llamacpp"
-    );
+    assert_eq!(local_backend["backend"]["local"]["runtime"], "llamacpp");
     assert_eq!(
         local_backend["backend"]["local"]["config"]["model_path"],
         "/models/llama3.gguf"
@@ -150,12 +155,11 @@ async fn test_admin_ai_model_views_lists_local_and_remote_models() {
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Remote OpenAI",
-            "provider": "openai",
+            "provider_name": "openai",
             "model": "gpt-4o",
             "hosting": "remote",
-            "backend_kind": "chat_http",
+            "api_profile": "chat_http",
             "remote": {
-                "provider_family": "openai",
                 "config": {
                     "base_url": "https://api.openai.com/v1",
                     "operations": ["chat_completions"],
@@ -175,10 +179,7 @@ async fn test_admin_ai_model_views_lists_local_and_remote_models() {
         .await
         .json();
     assert!(remote_backend["success"].as_bool().unwrap());
-    assert_eq!(
-        remote_backend["backend"]["remote"]["provider_family"],
-        "openai"
-    );
+    assert_eq!(remote_backend["backend"]["api_profile"], "chat_http");
     assert_eq!(
         remote_backend["backend"]["remote"]["config"]["base_url"],
         "https://api.openai.com/v1"
@@ -208,12 +209,12 @@ async fn test_admin_ai_model_views_lists_local_and_remote_models() {
     let body: serde_json::Value = server.get("/admin/api/ai-model-views").await.json();
     assert!(body["success"].as_bool().unwrap());
     let views = body["views"].as_array().unwrap();
-    assert!(views
-        .iter()
-        .any(|m| m["provider"] == "llamacpp" && m["model"] == "llama3" && m["hosting"] == "local"));
-    assert!(views
-        .iter()
-        .any(|m| m["provider"] == "openai" && m["model"] == "gpt-4o" && m["hosting"] == "remote"));
+    assert!(views.iter().any(|m| m["provider_name"] == "llamacpp"
+        && m["model"] == "llama3"
+        && m["hosting"] == "local"));
+    assert!(views.iter().any(|m| m["provider_name"] == "openai"
+        && m["model"] == "gpt-4o"
+        && m["hosting"] == "remote"));
 
     handle.abort();
 }
@@ -227,10 +228,10 @@ async fn test_admin_ai_backend_create_normalizes_local_metadata_shape() {
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Local llama.cpp",
-            "provider": "llamacpp",
+            "provider_name": "llamacpp",
             "model": "llama3",
             "hosting": "local",
-            "backend_kind": "llamacpp",
+            "api_profile": "llamacpp",
             "spec": {
                 "base_url": "",
                 "operations": ["chat_completions"],
@@ -240,7 +241,7 @@ async fn test_admin_ai_backend_create_normalizes_local_metadata_shape() {
                 "priority": 0
             },
             "local": {
-                "provider_family": "llamacpp",
+                "runtime": "llamacpp",
                 "config": {
                     "model_url": " https://models.example.com/llama3.gguf ",
                     "skip_download": false,
@@ -264,7 +265,7 @@ async fn test_admin_ai_backend_create_normalizes_local_metadata_shape() {
     assert_eq!(body["backend"]["metadata"]["download_timeout_s"], "60");
     assert_eq!(body["backend"]["metadata"]["threads"], "8");
     assert_eq!(body["backend"]["metadata"]["extra_key"], "preserve-me");
-    assert_eq!(body["backend"]["local"]["provider_family"], "llamacpp");
+    assert_eq!(body["backend"]["local"]["runtime"], "llamacpp");
     assert_eq!(
         body["backend"]["local"]["config"]["model_url"],
         "https://models.example.com/llama3.gguf"
@@ -285,12 +286,11 @@ async fn test_admin_ai_model_views_include_backend_ids_and_instances() {
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Remote OpenAI",
-            "provider": "openai",
+            "provider_name": "openai",
             "model": "gpt-4o",
             "hosting": "remote",
-            "backend_kind": "chat_http",
+            "api_profile": "chat_http",
             "remote": {
-                "provider_family": "openai",
                 "config": {
                     "base_url": "https://api.openai.com/v1",
                     "operations": ["chat_completions"],
@@ -330,7 +330,7 @@ async fn test_admin_ai_model_views_include_backend_ids_and_instances() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["provider"] == "openai" && item["model"] == "gpt-4o")
+        .find(|item| item["provider_name"] == "openai" && item["model"] == "gpt-4o")
         .cloned()
         .expect("view");
     assert_eq!(view["hosting"], "remote");
@@ -357,10 +357,10 @@ async fn test_admin_ai_backend_create_requires_structured_local_input_for_llamac
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Local llama.cpp",
-            "provider": "llamacpp",
+            "provider_name": "llamacpp",
             "model": "llama3",
             "hosting": "local",
-            "backend_kind": "llamacpp",
+            "api_profile": "llamacpp",
             "spec": {
                 "base_url": "http://127.0.0.1:8080/v1",
                 "operations": ["chat_completions"],
@@ -379,7 +379,7 @@ async fn test_admin_ai_backend_create_requires_structured_local_input_for_llamac
     assert!(!body["success"].as_bool().unwrap());
     assert_eq!(
         body["message"],
-        "local provider-specific input is required for backend provider llamacpp"
+        "local.runtime and local.config are required for api_profile llamacpp"
     );
 
     handle.abort();
@@ -394,13 +394,12 @@ async fn test_admin_ai_backend_create_rejects_duplicate_remote_openai_sources() 
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Remote OpenAI",
-            "provider": "openai",
+            "provider_name": "openai",
             "model": "gpt-4o",
             "hosting": "remote",
-            "backend_kind": "chat_http",
+            "api_profile": "chat_http",
             "credential_ref": "legacy-openai",
             "remote": {
-                "provider_family": "openai",
                 "config": {
                     "base_url": "https://api.openai.com/v1",
                     "credential_ref": "openai-prod",
@@ -431,7 +430,7 @@ async fn test_admin_ai_backend_create_rejects_duplicate_remote_openai_sources() 
 }
 
 #[tokio::test]
-async fn test_admin_ai_backend_create_rejects_unsupported_provider() {
+async fn test_admin_ai_backend_create_rejects_unsupported_profile() {
     let (handle, grpc_url) = start_sms_grpc().await;
     let (server, _backend_registry) = create_admin_test_server(&grpc_url).await;
 
@@ -439,10 +438,10 @@ async fn test_admin_ai_backend_create_rejects_unsupported_provider() {
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Custom Remote",
-            "provider": "anthropic-compatible",
+            "provider_name": "anthropic-compatible",
             "model": "claude-compatible",
             "hosting": "remote",
-            "backend_kind": "custom_http",
+            "api_profile": "custom_http",
             "credential_ref": "custom-secret",
             "spec": {
                 "base_url": "https://custom.example.com/v1",
@@ -460,10 +459,7 @@ async fn test_admin_ai_backend_create_rejects_unsupported_provider() {
         .json();
 
     assert!(!body["success"].as_bool().unwrap());
-    assert_eq!(
-        body["message"],
-        "unsupported backend provider: anthropic-compatible"
-    );
+    assert_eq!(body["message"], "unsupported api_profile 'custom_http'");
 
     handle.abort();
 }
@@ -477,12 +473,11 @@ async fn test_admin_ai_backend_update_requires_structured_remote_input_for_opena
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Remote OpenAI",
-            "provider": "openai",
+            "provider_name": "openai",
             "model": "gpt-4o",
             "hosting": "remote",
-            "backend_kind": "chat_http",
+            "api_profile": "chat_http",
             "remote": {
-                "provider_family": "openai",
                 "config": {
                     "base_url": "https://api.openai.com/v1",
                     "operations": ["chat_completions"],
@@ -510,10 +505,10 @@ async fn test_admin_ai_backend_update_requires_structured_remote_input_for_opena
         .put(&format!("/admin/api/ai-backends/{backend_id}"))
         .json(&serde_json::json!({
             "display_name": "Remote OpenAI Updated",
-            "provider": "openai",
+            "provider_name": "openai",
             "model": "gpt-4o-mini",
             "hosting": "remote",
-            "backend_kind": "chat_http",
+            "api_profile": "chat_http",
             "credential_ref": "openai-prod",
             "spec": {
                 "base_url": "https://api.openai.com/v1",
@@ -529,10 +524,7 @@ async fn test_admin_ai_backend_update_requires_structured_remote_input_for_opena
         .json();
 
     assert!(!body["success"].as_bool().unwrap());
-    assert_eq!(
-        body["message"],
-        "remote provider-specific input is required for backend provider openai"
-    );
+    assert_eq!(body["message"], "remote.config is required");
 
     handle.abort();
 }
@@ -545,17 +537,16 @@ async fn test_admin_ai_backend_detail_returns_typed_remote_read_view() {
     let created: serde_json::Value = server
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
-            "display_name": "Remote OpenAI",
-            "provider": "openai",
+            "display_name": "Custom Gateway",
+            "provider_name": "my-company-gateway",
             "model": "gpt-4o-mini",
             "hosting": "remote",
-            "backend_kind": "chat_http",
+            "api_profile": "chat_http",
             "remote": {
-                "provider_family": "openai",
                 "config": {
                     "base_url": "https://api.openai.com/v1",
                     "credential_ref": "openai-prod",
-                    "operations": ["chat_completions", "embeddings"],
+                    "operations": ["chat_completions"],
                     "features": ["stream"],
                     "transports": ["http"]
                 }
@@ -583,7 +574,11 @@ async fn test_admin_ai_backend_detail_returns_typed_remote_read_view() {
 
     assert!(body["success"].as_bool().unwrap());
     assert!(body["found"].as_bool().unwrap());
-    assert_eq!(body["backend"]["remote"]["provider_family"], "openai");
+    // Identity remains open while the profile selects the shared remote read shape.
+    // 身份保持开放，profile 决定共享的远端读取形态。
+    assert_eq!(body["backend"]["api_profile"], "chat_http");
+    assert_eq!(body["backend"]["provider_name"], "my-company-gateway");
+    assert!(body["backend"]["remote"].get("provider_name").is_none());
     assert_eq!(
         body["backend"]["remote"]["config"]["base_url"],
         "https://api.openai.com/v1"
@@ -594,7 +589,7 @@ async fn test_admin_ai_backend_detail_returns_typed_remote_read_view() {
     );
     assert_eq!(
         body["backend"]["remote"]["config"]["operations"],
-        serde_json::json!(["chat_completions", "embeddings"])
+        serde_json::json!(["chat_completions"])
     );
     assert_eq!(
         body["backend"]["remote"]["config"]["features"],
@@ -617,12 +612,12 @@ async fn test_admin_ai_backend_list_returns_typed_local_read_view() {
         .post("/admin/api/ai-backends")
         .json(&serde_json::json!({
             "display_name": "Local llama.cpp",
-            "provider": "llamacpp",
+            "provider_name": "llamacpp",
             "model": "llama3.1",
             "hosting": "local",
-            "backend_kind": "llamacpp",
+            "api_profile": "llamacpp",
             "local": {
-                "provider_family": "llamacpp",
+                "runtime": "llamacpp",
                 "config": {
                     "model_url": "https://models.example.com/llama3.1.gguf",
                     "model_path": "/models/llama3.1.gguf",
@@ -652,10 +647,10 @@ async fn test_admin_ai_backend_list_returns_typed_local_read_view() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["provider"] == "llamacpp" && item["model"] == "llama3.1")
+        .find(|item| item["provider_name"] == "llamacpp" && item["model"] == "llama3.1")
         .cloned()
         .expect("local backend should appear in list");
-    assert_eq!(backend["local"]["provider_family"], "llamacpp");
+    assert_eq!(backend["local"]["runtime"], "llamacpp");
     assert_eq!(
         backend["local"]["config"]["model_url"],
         "https://models.example.com/llama3.1.gguf"
@@ -669,5 +664,186 @@ async fn test_admin_ai_backend_list_returns_typed_local_read_view() {
     assert_eq!(backend["local"]["config"]["threads"], 8);
     assert_eq!(backend["local"]["config"]["ctx_size"], 4096);
 
+    handle.abort();
+}
+
+// Local endpoints retain open identity while unsupported lifecycle requests fail.
+// 本地 endpoint 保留开放身份，不支持的生命周期请求必须失败。
+#[tokio::test]
+async fn test_admin_vllm_requires_an_existing_endpoint_and_preserves_identity() {
+    let (handle, grpc_url) = start_sms_grpc().await;
+    let (server, _) = create_admin_test_server(&grpc_url).await;
+    let mut input = serde_json::json!({
+        "display_name": "My vLLM",
+        "provider_name": "my-company-gateway",
+        "model": "test-model",
+        "hosting": "local",
+        "api_profile": "vllm",
+        "local": { "runtime": "vllm", "config": { "mode": "external_endpoint" } },
+        "spec": {
+            "base_url": "",
+            "operations": ["chat_completions"],
+            "transports": ["http"]
+        }
+    });
+    let rejected: serde_json::Value = server
+        .post("/admin/api/ai-backends")
+        .json(&input)
+        .await
+        .json();
+    assert_eq!(rejected["success"], false);
+    assert!(rejected["message"]
+        .as_str()
+        .unwrap()
+        .contains("existing endpoint"));
+
+    input["spec"]["base_url"] = serde_json::json!("http://127.0.0.1:8000/v1");
+    input["local"]["config"]["mode"] = serde_json::json!("managed");
+    let rejected: serde_json::Value = server
+        .post("/admin/api/ai-backends")
+        .json(&input)
+        .await
+        .json();
+    assert_eq!(rejected["success"], false);
+    assert!(rejected["message"]
+        .as_str()
+        .unwrap()
+        .contains("external_endpoint"));
+
+    input["local"]["config"]["mode"] = serde_json::json!("external_endpoint");
+    let created: serde_json::Value = server
+        .post("/admin/api/ai-backends")
+        .json(&input)
+        .await
+        .json();
+    assert_eq!(created["success"], true, "{created}");
+    let id = created["backend"]["backend_id"].as_str().unwrap();
+    let detail: serde_json::Value = server
+        .get(&format!("/admin/api/ai-backends/{id}"))
+        .await
+        .json();
+    assert_eq!(detail["backend"]["provider_name"], "my-company-gateway");
+    assert_eq!(detail["backend"]["api_profile"], "vllm");
+    assert_eq!(detail["backend"]["local"]["runtime"], "vllm");
+    assert_eq!(
+        detail["backend"]["local"]["config"]["mode"],
+        "external_endpoint"
+    );
+    handle.abort();
+}
+
+// Boundary failures must be explicit, not aliases, defaults or metadata panics.
+// 边界错误必须显式拒绝，不能使用别名、默认回退或触发 metadata panic。
+#[tokio::test]
+async fn test_admin_rejects_invalid_lifecycle_metadata_and_asr_on_chat_profile() {
+    let (handle, grpc_url) = start_sms_grpc().await;
+    let (server, _) = create_admin_test_server(&grpc_url).await;
+    let input = serde_json::json!({
+        "display_name": "Gateway",
+        "provider_name": "my-company-gateway",
+        "model": "test-model",
+        "hosting": "remote",
+        "api_profile": "chat_http",
+        "remote": { "config": {
+            "base_url": "https://example.com/v1",
+            "operations": ["chat_completions"],
+            "transports": ["http"]
+        }},
+        "spec": { "operations": [] }
+    });
+    for (field, value, message) in [
+        ("hosting", serde_json::json!("elsewhere"), "hosting must be"),
+        (
+            "desired_state",
+            serde_json::json!("unknown"),
+            "desired_state must be",
+        ),
+        (
+            "management_mode",
+            serde_json::json!("remote"),
+            "management_mode must be",
+        ),
+        (
+            "metadata",
+            serde_json::json!([]),
+            "metadata must be a JSON object",
+        ),
+    ] {
+        let mut invalid = input.clone();
+        invalid[field] = value;
+        let response: serde_json::Value = server
+            .post("/admin/api/ai-backends")
+            .json(&invalid)
+            .await
+            .json();
+        assert_eq!(response["success"], false, "{field}: {response}");
+        assert!(
+            response["message"].as_str().unwrap().contains(message),
+            "{response}"
+        );
+    }
+    let mut invalid = input;
+    invalid["remote"]["config"]["operations"] = serde_json::json!(["speech_to_text"]);
+    let response: serde_json::Value = server
+        .post("/admin/api/ai-backends")
+        .json(&invalid)
+        .await
+        .json();
+    assert_eq!(response["success"], false);
+    assert!(response["message"].as_str().unwrap().contains("chat_http"));
+    handle.abort();
+}
+
+// File transcription is valid only with an implemented speech-over-HTTP profile.
+// 文件转写仅在已实现的 speech-over-HTTP profile 下合法。
+#[tokio::test]
+async fn test_admin_persists_file_asr_profiles_without_vendor_whitelist() {
+    let (handle, grpc_url) = start_sms_grpc().await;
+    let (server, _) = create_admin_test_server(&grpc_url).await;
+    for profile in ["asr_openai_http", "asr_qwen_http"] {
+        let mut input = serde_json::json!({
+            "display_name": profile, "provider_name": "my-audio-gateway",
+            "model": "custom-asr-model", "hosting": "remote", "api_profile": profile,
+            "remote": {"config": {
+                "base_url": "https://example.com/v1",
+                "operations": ["speech_to_text"], "transports": ["http"]
+            }},
+            "spec": {"operations": []}
+        });
+        let created: serde_json::Value = server
+            .post("/admin/api/ai-backends")
+            .json(&input)
+            .await
+            .json();
+        assert_eq!(created["success"], true, "{created}");
+        let id = created["backend"]["backend_id"].as_str().unwrap();
+        let detail: serde_json::Value = server
+            .get(&format!("/admin/api/ai-backends/{id}"))
+            .await
+            .json();
+        assert_eq!(detail["backend"]["provider_name"], "my-audio-gateway");
+        assert_eq!(detail["backend"]["api_profile"], profile);
+        assert_eq!(
+            detail["backend"]["remote"]["config"]["operations"],
+            serde_json::json!(["speech_to_text"])
+        );
+        input["remote"]["config"]["transports"] = serde_json::json!(["websocket"]);
+        let invalid: serde_json::Value = server
+            .post("/admin/api/ai-backends")
+            .json(&input)
+            .await
+            .json();
+        assert_eq!(invalid["success"], false);
+        // Do not accept the removed long name as a compatibility alias.
+        // 不将已移除的长名称作为兼容别名接受。
+        input["remote"]["config"]["transports"] = serde_json::json!(["http"]);
+        input["api_profile"] = serde_json::json!("asr_qwen_filetrans_http");
+        let removed: serde_json::Value = server
+            .post("/admin/api/ai-backends")
+            .json(&input)
+            .await
+            .json();
+        assert_eq!(removed["success"], false);
+    }
     handle.abort();
 }

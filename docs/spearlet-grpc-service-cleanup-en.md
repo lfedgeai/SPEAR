@@ -1,5 +1,7 @@
 # Spearlet gRPC Service Cleanup
 
+> Historical cleanup note. The cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets the spearlet gRPC service registration path:

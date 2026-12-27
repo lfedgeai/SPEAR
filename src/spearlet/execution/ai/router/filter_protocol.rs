@@ -3,7 +3,7 @@ use crate::proto::spearlet::{
     Operation as ProtoOperation, RequestSignals, Requirements, RoutingHints,
 };
 use crate::spearlet::config::RouterGrpcFilterStreamConfig;
-use crate::spearlet::execution::ai::ir::{CanonicalRequestEnvelope, Operation};
+use crate::spearlet::execution::ai::ir::{AiRequest, Operation};
 use crate::spearlet::execution::ai::router::registry::{BackendInstance, Hosting};
 use std::collections::HashMap;
 
@@ -27,7 +27,7 @@ fn to_operation_name(op: &Operation) -> &'static str {
     }
 }
 
-pub fn requested_model(req: &CanonicalRequestEnvelope) -> Option<&str> {
+pub fn requested_model(req: &AiRequest) -> Option<&str> {
     match &req.payload {
         crate::spearlet::execution::ai::ir::Payload::ChatCompletions(p) => Some(p.model.as_str()),
         crate::spearlet::execution::ai::ir::Payload::Embeddings(p) => p.model.as_deref(),
@@ -37,7 +37,7 @@ pub fn requested_model(req: &CanonicalRequestEnvelope) -> Option<&str> {
     }
 }
 
-fn build_signals(req: &CanonicalRequestEnvelope) -> RequestSignals {
+fn build_signals(req: &AiRequest) -> RequestSignals {
     match &req.payload {
         crate::spearlet::execution::ai::ir::Payload::ChatCompletions(p) => {
             let mut approx: u32 = 0;
@@ -84,7 +84,7 @@ fn build_candidates(candidates: &[&BackendInstance], max_candidates_sent: usize)
             .collect();
         proto_candidates.push(Candidate {
             name: c.spec.name.clone(),
-            kind: c.spec.kind.clone(),
+            api_profile: c.spec.api_profile.clone(),
             base_url: c.spec.base_url.clone(),
             model: c.spec.model.clone(),
             weight: c.spec.weight,
@@ -102,7 +102,7 @@ fn build_candidates(candidates: &[&BackendInstance], max_candidates_sent: usize)
 /// Build the proto filter request from canonical request and runtime candidates.
 /// 基于规范化请求和运行时候选构建 proto filter request。
 pub fn build_filter_request(
-    req: &CanonicalRequestEnvelope,
+    req: &AiRequest,
     candidates: &[&BackendInstance],
     config: &RouterGrpcFilterStreamConfig,
     correlation_id: String,

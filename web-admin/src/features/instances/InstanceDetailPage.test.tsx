@@ -59,6 +59,9 @@ describe('InstanceDetailPage', () => {
         },
       ],
       next_page_token: '',
+      retention_limited: true,
+      evicted_before_started_at_ms: 500,
+      retention_limit: 1000,
     })
     mockGetInstance.mockResolvedValue({
       success: true,
@@ -94,6 +97,14 @@ describe('InstanceDetailPage', () => {
     await screen.findByText('e-1')
     const viewTask = screen.getByRole('button', { name: 'View task' })
     expect(viewTask).not.toBeNull()
+  })
+
+  it('shows retention hint for bounded recent executions view', async () => {
+    renderPage('/instances/i-1')
+
+    await screen.findByText(/bounded hot view/i)
+    await screen.findByText(/Retention limit: 1000/i)
+    await screen.findByRole('link', { name: 'Execution History' })
   })
 
   it('navigates to execution on row click', async () => {

@@ -10,7 +10,7 @@
 - 不包含任何后端协议/选路逻辑
 
 2) **Normalize 层（Adapter Core）**
-- 将 host 侧会话/状态规范化为 `CanonicalRequestEnvelope`
+- 将 host 侧会话/状态规范化为 `AiRequest`
 - 做字段校验、默认值填充、语义对齐
 - 不做网络调用
 

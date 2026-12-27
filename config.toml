@@ -40,6 +40,7 @@ addr = "0.0.0.0:8081"
 enable_tls = false
 
 [database]
-db_type = "sled"
+db_type = "rocksdb"
 path = "./data/sms"
-pool_size = 10
+# Shared admin/event read cache, not an RSS limit / admin/event 共享读缓存，不是 RSS 上限
+max_cache_size_mb = 64

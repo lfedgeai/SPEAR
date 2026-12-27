@@ -9,9 +9,10 @@ use crate::proto::sms::{
     UpsertCredentialRequest,
 };
 use crate::sms::admin_api::{
-    credential_info_to_response, mcp_preview_tool_to_response, mcp_server_to_response,
-    AdminCredentialListResponse, AdminCredentialMutationResponse, AdminMcpPreviewResponse,
-    AdminMcpServerDetailResponse, AdminMcpServerListResponse, AdminRevisionMutationResponse,
+    builtin_mcp_responses, credential_info_to_response, mcp_preview_tool_to_response,
+    mcp_server_to_response, AdminCredentialListResponse, AdminCredentialMutationResponse,
+    AdminMcpPreviewResponse, AdminMcpServerDetailResponse, AdminMcpServerListResponse,
+    AdminRevisionMutationResponse,
 };
 use crate::sms::gateway::GatewayState;
 
@@ -97,7 +98,7 @@ pub(crate) async fn list_credentials_admin(
                     q: String::new(),
                     hosting: String::new(),
                     desired_state: String::new(),
-                    provider: String::new(),
+                    provider_name: String::new(),
                     model: String::new(),
                 })
                 .await
@@ -272,73 +273,77 @@ pub(crate) async fn list_mcp_servers(
 ) -> Json<AdminMcpServerListResponse> {
     let query = query.0;
     let mut client = state.mcp_registry_client.clone();
-    match client
+    let (revision, external, message) = match client
         .list_mcp_servers(crate::proto::sms::ListMcpServersRequest { since_revision: 0 })
         .await
     {
         Ok(response) => {
             let inner = response.into_inner();
-            let mut servers = inner
-                .servers
-                .into_iter()
-                .map(mcp_server_to_response)
-                .collect::<Vec<_>>();
-            if let Some(needle) = query
-                .q
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            {
-                let needle = needle.to_lowercase();
-                servers.retain(|server| {
-                    let transport = match server.transport {
-                        1 => "stdio",
-                        2 => "streamable_http",
-                        _ => "",
-                    };
-                    [
-                        server.server_id.as_str(),
-                        server.display_name.as_str(),
-                        transport,
-                        server
-                            .stdio
-                            .as_ref()
-                            .map(|stdio| stdio.command.as_str())
-                            .unwrap_or(""),
-                        server
-                            .http
-                            .as_ref()
-                            .map(|http| http.url.as_str())
-                            .unwrap_or(""),
-                    ]
-                    .iter()
-                    .any(|value| value.to_lowercase().contains(&needle))
-                });
-            }
-            let total_count = servers.len();
-            let offset = query.offset.unwrap_or(0).min(total_count);
-            let limit = query.limit.unwrap_or(total_count.saturating_sub(offset));
-            let servers = servers
-                .into_iter()
-                .skip(offset)
-                .take(limit)
-                .collect::<Vec<_>>();
-            Json(AdminMcpServerListResponse {
-                success: true,
-                revision: inner.revision,
-                total_count,
-                servers,
-                message: None,
-            })
+            (inner.revision, inner.servers, None)
         }
-        Err(error) => Json(AdminMcpServerListResponse {
-            success: false,
-            revision: 0,
-            total_count: 0,
-            servers: Vec::new(),
-            message: Some(error.to_string()),
-        }),
+        Err(error) => (
+            0,
+            Vec::new(),
+            Some(format!("External MCP registry unavailable: {error}")),
+        ),
+    };
+    // Builtins remain selectable when the external registry is unavailable.
+    // 外部注册表不可用时，内建能力仍可选择。
+    let mut servers = builtin_mcp_responses();
+    servers.extend(
+        external
+            .into_iter()
+            .filter(|server| !crate::mcp_catalog::is_builtin(&server.server_id))
+            .map(mcp_server_to_response),
+    );
+    if let Some(needle) = query
+        .q
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let needle = needle.to_lowercase();
+        servers.retain(|server| {
+            let transport = match server.transport {
+                1 => "stdio",
+                2 => "streamable_http",
+                _ => "",
+            };
+            [
+                server.server_id.as_str(),
+                server.display_name.as_str(),
+                server.kind,
+                transport,
+                server
+                    .stdio
+                    .as_ref()
+                    .map(|stdio| stdio.command.as_str())
+                    .unwrap_or(""),
+                server
+                    .http
+                    .as_ref()
+                    .map(|http| http.url.as_str())
+                    .unwrap_or(""),
+            ]
+            .iter()
+            .any(|value| value.to_lowercase().contains(&needle))
+        });
     }
+    let total_count = servers.len();
+    let offset = query.offset.unwrap_or(0).min(total_count);
+    let limit = query.limit.unwrap_or(total_count.saturating_sub(offset));
+    let servers = servers
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .collect::<Vec<_>>();
+    Json(AdminMcpServerListResponse {
+        success: true,
+        revision,
+        total_count,
+        servers,
+        message,
+    })
 }
 
 pub(crate) async fn get_mcp_server(
@@ -346,6 +351,17 @@ pub(crate) async fn get_mcp_server(
     path: Path<String>,
 ) -> Json<AdminMcpServerDetailResponse> {
     let server_id = path.0;
+    if let Some(server) = builtin_mcp_responses()
+        .into_iter()
+        .find(|server| server.server_id == server_id)
+    {
+        return Json(AdminMcpServerDetailResponse {
+            success: true,
+            found: true,
+            server: Some(server),
+            message: None,
+        });
+    }
     if server_id.trim().is_empty() {
         return Json(AdminMcpServerDetailResponse {
             success: true,

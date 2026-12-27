@@ -70,7 +70,9 @@ pub use communication::{
     RuntimeMessage,
 };
 pub use instance::{InstanceId, InstanceMetrics, InstanceStatus, TaskInstance};
-pub use manager::{ExecutionStatistics, TaskExecutionManager, TaskExecutionManagerConfig};
+pub use manager::{
+    ExecutionStatistics, Invocation, TaskExecutionManager, TaskExecutionManagerConfig,
+};
 pub use pool::{InstancePool, InstancePoolConfig, PoolMetrics, ScalingAction, ScalingDecision};
 pub use runtime::{Runtime, RuntimeConfig, RuntimeType};
 pub use scheduler::{InstanceScheduler, SchedulingDecision, SchedulingMetrics, SchedulingPolicy};

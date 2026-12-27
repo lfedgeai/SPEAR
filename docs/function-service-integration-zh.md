@@ -19,10 +19,7 @@ pub struct FunctionServiceImpl {
 
 ```rust
 pub struct FunctionServiceImpl {
-    start_time: SystemTime,
-    execution_manager: TaskExecutionManager,
-    instance_pool: InstancePool,
-    stats: Arc<RwLock<FunctionServiceStats>>,
+    execution_manager: Arc<TaskExecutionManager>,
 }
 ```
 
@@ -32,7 +29,10 @@ pub struct FunctionServiceImpl {
 - 示例：
 
 ```rust
-let service = FunctionServiceImpl::new(Arc::new(SpearletConfig::default())).await?;
+let service = FunctionServiceImpl::new(Arc::new(SpearletConfig::default()), None).await?;
+let workers = ExecutionWorkers::start(service.get_execution_manager())?;
+// 使用服务句柄的克隆处理请求，然后关闭准入。
+workers.shutdown().await?;
 ```
 
 ## 核心组件集成 / Core Component Integration
@@ -49,23 +49,12 @@ TaskExecutionManager 负责管理任务的生命周期：
 // 创建执行管理器 / Create execution manager
 let runtime_manager = Arc::new(RuntimeManager::new());
 let manager_config = TaskExecutionManagerConfig::default();
-let execution_manager = TaskExecutionManager::new(manager_config, runtime_manager).await?;
+let execution_manager = TaskExecutionManager::new(manager_config, runtime_manager, config, sms_channel).await?;
 ```
 
-### 2. InstancePool 集成
+### 2. 执行工作任务
 
-InstancePool 管理运行时实例：
-
-- **实例调度** / Instance Scheduling: 使用 InstanceScheduler 进行负载均衡
-- **资源管理** / Resource Management: 管理实例的生命周期
-- **性能优化** / Performance Optimization: 实例复用和预热
-
-```rust
-// 创建实例池 / Create instance pool
-let pool_config = InstancePoolConfig::default();
-let scheduler = Arc::new(InstanceScheduler::new(SchedulingPolicy::RoundRobin));
-let instance_pool = InstancePool::new(pool_config, scheduler).await?;
-```
+构造函数服务不会启动 manager 的工作任务。进程保留唯一的 [ExecutionWorkers](../src/spearlet/execution/manager/workers.rs) 所有者，由 manager 的调度器选择已登记实例。统计读取同一个 manager，而不是另建的实例池。启动前、关闭准入后，有效提交都会返回错误，不会留下 pending 记录。
 
 ### 3. 统计信息增强
 
@@ -135,7 +124,7 @@ async fn invoke_function(
         metadata: req.metadata,
     };
 
-    let execution_response = self.execution_manager.submit_invocation(invoke).await?;
+    let execution_response = self.execution_manager.invocation().submit(invoke).await?;
     
     // 3. 转换响应
     let response = self.execution_response_to_proto(execution_response)?;
@@ -161,7 +150,7 @@ pub enum ExecutionError {
 ## 性能优化 / Performance Optimizations
 
 ### 1. 实例复用
-- 实例池维护热实例，减少冷启动时间
+- 调度器复用已登记的实例
 - 智能调度算法优化资源利用率
 
 ### 2. 异步执行
@@ -221,7 +210,6 @@ async fn get_health(&self) -> Result<Response<GetHealthResponse>, Status> {
 
 ### 2. 配置更新
 - 新增 TaskExecutionManagerConfig
-- 新增 InstancePoolConfig
 - 更新 RuntimeConfig，包含 `spearlet_config: Option<SpearletConfig>`，用于传递完整配置
 
 ### 4. WASM 制品下载路径

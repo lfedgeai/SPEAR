@@ -1,5 +1,7 @@
 # Invocation 日志持久化与查看设计
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 背景
 
 目前 Web Admin 触发执行（`POST /admin/api/executions`）会返回 `invocation_id` / `execution_id`，但系统缺少“面向用户”的 invocation 日志持久化与查看能力（例如 stdout/stderr、运行时/系统事件）。这会显著增加排障、审计和复现成本。
@@ -118,7 +120,7 @@
 
 ## 全局 Artifact 上传开关
 
-- SMS 现在会把 execution archive 的全局设置持久化到 admin KV 中的独立 key，默认值仍为 `execution_artifacts_enabled=true`，以保持向后兼容和安全默认行为。
+- SMS 现在会把 execution archive 的全局设置持久化到 metadata KV 中的独立 key，默认值仍为 `execution_artifacts_enabled=true`，以保持向后兼容和安全默认行为。
 - 新增的 [`GlobalSettingsService`](../proto/sms/global_settings.proto) gRPC 合约提供该设置的读取与更新接口，让 SMS、Spearlet 与 Web Admin 共享同一个控制面真相源。
 - Web Admin 现在暴露 `GET` 与 `PUT /admin/api/settings/execution-archive`，并在 Settings 页面提供 `Enable execution artifact uploads` 开关，运维人员无需改节点本地配置即可控制该全局行为。
 - `SmsExecutionArchiveWriter` 会在调用 `put_artifact(...)` 前通过一个短 TTL 缓存向 SMS 刷新该全局设置；当开关关闭时，仅跳过 artifact 上传，execution logs 仍然按原链路继续持久化。

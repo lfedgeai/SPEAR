@@ -18,7 +18,7 @@ use crate::proto::spearlet::FilterResponse;
 use tokio::sync::{mpsc, Semaphore};
 
 use crate::spearlet::config::RouterGrpcFilterStreamConfig;
-use crate::spearlet::execution::ai::ir::{CanonicalError, CanonicalRequestEnvelope};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError};
 use crate::spearlet::execution::ai::router::filter_inflight::InflightRegistry;
 use crate::spearlet::execution::ai::router::filter_protocol::{
     build_filter_request, trace_from_response,
@@ -36,7 +36,7 @@ static GLOBAL_HUB: OnceLock<Arc<RouterFilterStreamHub>> = OnceLock::new();
 /// RouterFilterStreamHub 是进程内的路由过滤调用 broker。
 pub struct RouterFilterStreamHub {
     pub config: RouterGrpcFilterStreamConfig,
-    inflight: Arc<InflightRegistry>,
+    pending_decisions: Arc<InflightRegistry>,
     total_inflight: Arc<Semaphore>,
     job_tx: mpsc::UnboundedSender<FilterJob>,
     job_rx: parking_lot::Mutex<Option<mpsc::UnboundedReceiver<FilterJob>>>,
@@ -66,7 +66,7 @@ impl RouterFilterStreamHub {
         let (job_tx, job_rx) = mpsc::unbounded_channel::<FilterJob>();
         Self {
             config,
-            inflight: Arc::new(InflightRegistry::new()),
+            pending_decisions: Arc::new(InflightRegistry::new()),
             total_inflight: Arc::new(Semaphore::new(max_total)),
             job_tx,
             job_rx: parking_lot::Mutex::new(Some(job_rx)),
@@ -78,12 +78,12 @@ impl RouterFilterStreamHub {
         let Some(rx) = rx else {
             return;
         };
-        start_background_worker(self.config.clone(), self.inflight.clone(), rx);
+        start_background_worker(self.config.clone(), self.pending_decisions.clone(), rx);
     }
 
-    pub fn try_filter_candidates_blocking(
+    pub async fn try_filter_candidates(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         candidates: &mut Vec<&BackendInstance>,
         decision_timeout_ms: u64,
     ) -> Result<(FilterResponse, FilterTrace), CanonicalError> {
@@ -107,7 +107,7 @@ impl RouterFilterStreamHub {
             })?;
 
         let correlation_id = uuid::Uuid::new_v4().to_string();
-        let wait_handle = self.inflight.register(correlation_id.clone());
+        let wait_handle = self.pending_decisions.register(correlation_id.clone());
 
         let filter_req = build_filter_request(
             req,
@@ -118,7 +118,7 @@ impl RouterFilterStreamHub {
         );
 
         if self.job_tx.send(FilterJob { req: filter_req }).is_err() {
-            self.inflight.cancel(&correlation_id);
+            self.pending_decisions.cancel(&correlation_id);
             drop(total_permit);
             return Err(CanonicalError {
                 code: "router_filter_unavailable".to_string(),
@@ -129,8 +129,8 @@ impl RouterFilterStreamHub {
         }
 
         let timeout = Duration::from_millis(decision_timeout_ms.max(1));
-        let resp = wait_handle.wait(timeout, &req.operation)?;
-        self.inflight.cancel(&correlation_id);
+        let resp = wait_handle.wait(timeout, &req.operation).await?;
+        self.pending_decisions.cancel(&correlation_id);
         drop(total_permit);
 
         let trace = trace_from_response(&resp, self.config.max_debug_kv);

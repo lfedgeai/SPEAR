@@ -2,7 +2,14 @@
 
 ## 概述
 
-SPEAR节点服务支持通过命令行参数、配置文件和环境变量进行灵活配置。本指南涵盖所有可用的配置选项及其使用方法。
+SMS 支持通过命令行参数、TOML 配置文件和部分环境变量加载配置。当前数据库配置模型围绕 `database.db_type` 与 `database.path` 展开，对应的 CLI 参数是 `--db-type` 与 `--db-path`。
+
+当前支持的数据库后端只有：
+
+- `rocksdb`：持久化元数据存储
+- `memory`：用于测试或临时开发的易失存储
+
+旧的 `--storage-backend`、`--storage-path`、`KV_STORE_*` 以及 `sled` 示例都属于历史配置方式，不应再用于当前 SMS 部署。
 
 ## 命令行参数
 
@@ -12,224 +19,182 @@ SPEAR节点服务支持通过命令行参数、配置文件和环境变量进行
 cargo run --bin sms -- [选项]
 ```
 
-### 可用选项
+### 常用选项
 
 | 选项 | 类型 | 描述 | 默认值 |
 |------|------|------|--------|
 | `--config <文件>` | String | 配置文件路径 | 无 |
-| `--grpc-addr <地址>` | String | gRPC服务器地址 | 0.0.0.0:50051 |
-| `--http-addr <地址>` | String | HTTP网关地址 | 0.0.0.0:8080 |
-| `--sms-http-addr <地址>` | String | SMS HTTP网关地址（供 spearlet 访问 smsfile） | 127.0.0.1:8080 |
-| `--heartbeat-timeout <秒数>` | u64 | 节点心跳超时时间 | 120 |
-| `--cleanup-interval <秒数>` | u64 | 节点清理间隔 | 300 |
-| `--enable-swagger` | 标志 | 启用Swagger UI | false |
-| `--disable-swagger` | 标志 | 禁用Swagger UI | false |
-| `--enable-console` | 标志 | 启用 SPEAR Console（/console） | false |
-| `--disable-console` | 标志 | 禁用 SPEAR Console（/console） | false |
-| `--enable-web-admin` | 标志 | 启用 Web Admin | false |
-| `--disable-web-admin` | 标志 | 禁用 Web Admin | false |
-| `--log-level <级别>` | String | 日志级别 (trace, debug, info, warn, error) | info |
-| `--storage-backend <后端>` | String | KV存储后端 (memory, sled, rocksdb) | memory |
-| `--storage-path <路径>` | String | 基于文件的后端存储路径 | 无 |
+| `--grpc-addr <地址>` | String | gRPC 监听地址 | `0.0.0.0:50051` |
+| `--http-addr <地址>` | String | HTTP 网关监听地址 | `0.0.0.0:8080` |
+| `--web-admin-addr <地址>` | String | Web Admin 监听地址 | `127.0.0.1:8081` |
+| `--db-type <类型>` | String | 数据库类型：`rocksdb` 或 `memory` | `rocksdb` |
+| `--db-path <路径>` | String | 持久化后端数据库路径 | `./data/sms` |
+| `--log-level <级别>` | String | 日志级别 | `info` |
+| `--heartbeat-timeout <秒数>` | u64 | 心跳超时时间 | `90` |
+| `--cleanup-interval <秒数>` | u64 | 清理间隔 | `30` |
+| `--assignment-reconcile-interval <秒数>` | u64 | task assignment 收敛间隔 | `60` |
+| `--max-upload-bytes <字节数>` | u64 | 内嵌对象存储上传上限 | `67108864` |
+| `--mcp-dir <路径>` | String | MCP 配置目录 | `./config/sms/mcp.d` |
+| `--execution-logs-dir <路径>` | String | 执行日志目录覆盖 | 默认空字符串，表示未启用 |
+| `--enable-swagger` / `--disable-swagger` | 标志 | 开启 / 关闭 Swagger UI | 默认关闭 |
+| `--enable-console` / `--disable-console` | 标志 | 开启 / 关闭 SPEAR Console | 默认开启 |
+| `--enable-web-admin` / `--disable-web-admin` | 标志 | 开启 / 关闭 Web Admin | 默认关闭 |
 
-### 存储后端配置
+### 数据库示例
 
-#### 内存后端（默认）
+#### 默认持久化启动
+
 ```bash
-cargo run --bin sms -- --storage-backend memory
+cargo run --bin sms
 ```
 
-#### Sled后端
+#### 显式指定 RocksDB 路径
+
 ```bash
-# 启用sled特性并指定后端
-cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./data/sled.db
+cargo run --bin sms -- --db-type rocksdb --db-path ./data/sms.db
 ```
 
-#### RocksDB后端
+#### 临时内存模式
+
 ```bash
-# 启用rocksdb特性并指定后端
-cargo run --features rocksdb --bin sms -- --storage-backend rocksdb --storage-path ./data/rocksdb
+cargo run --bin sms -- --db-type memory
 ```
 
 ## 配置文件
 
 ### 文件格式
 
-配置文件使用TOML格式。您可以使用`--config`选项指定配置文件。
+SMS 配置文件使用 TOML，通过 `--config` 指定。
 
-### 配置文件示例
+### 当前 TOML 结构
 
-#### 基本配置 (config.toml)
 ```toml
-[sms]
-grpc_addr = "0.0.0.0:50051"
-http_addr = "0.0.0.0:8080"
-cleanup_interval = 300
-heartbeat_timeout = 120
-enable_swagger = true
-enable_console = true
-enable_web_admin = false
+[grpc]
+addr = "0.0.0.0:50051"
 
-[sms.kv_store]
-backend = "memory"
+[http]
+addr = "0.0.0.0:8080"
+
+[web_admin]
+addr = "127.0.0.1:8081"
+enable_tls = false
+
+[database]
+db_type = "rocksdb"
+path = "./data/sms.db"
+max_cache_size_mb = 64
 ```
 
-#### Sled后端配置 (config-sled.toml)
-```toml
-[sms]
-grpc_addr = "0.0.0.0:50051"
-http_addr = "0.0.0.0:8080"
-cleanup_interval = 300
-heartbeat_timeout = 120
-enable_swagger = true
+### 说明
 
-[sms.kv_store]
-backend = "sled"
-
-[sms.kv_store.params]
-path = "./data/node-service.db"
-cache_capacity = "10000"
-compression = "true"
-flush_every_ms = "5000"
-```
-
-#### RocksDB后端配置 (config-rocksdb.toml)
-```toml
-[sms]
-grpc_addr = "0.0.0.0:50051"
-http_addr = "0.0.0.0:8080"
-cleanup_interval = 300
-heartbeat_timeout = 120
-enable_swagger = true
-
-[sms.kv_store]
-backend = "rocksdb"
-
-[sms.kv_store.params]
-path = "./data/rocksdb-node-service"
-cache_size = "67108864"  # 64MB
-write_buffer_size = "16777216"  # 16MB
-max_write_buffer_number = "3"
-compression = "snappy"
-```
-
-### 加载配置文件
-```bash
-cargo run --bin sms -- --config config.toml
-cargo run --features sled --bin sms -- --config config-sled.toml
-cargo run --features rocksdb --bin sms -- --config config-rocksdb.toml
-```
+- `database.db_type` 只接受 `rocksdb` 和 `memory`
+- `database.path` 用于持久化后端
+- `max_cache_size_mb` 表示 metadata/index 读缓存预算（MiB），不是进程 RSS 上限
+- `index_kv` 可选，用来覆盖 instance/execution 权威索引存储
 
 ## 环境变量
 
-### 通过环境变量配置KV存储
+### 当前数据库相关变量
 
 ```bash
-# 设置后端类型
-export KV_STORE_BACKEND=sled
-
-# 设置存储路径
-export KV_STORE_PATH=./data/env-sled.db
-
-# 设置额外参数
-export KV_STORE_CACHE_SIZE=5000
-export KV_STORE_COMPRESSION=true
-
-# 运行应用程序
-cargo run --features sled --bin sms
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
+cargo run --bin sms
 ```
 
-### 支持的环境变量
+### 支持的变量
 
 | 变量 | 描述 | 示例 |
 |------|------|------|
-| `KV_STORE_BACKEND` | 存储后端类型 | `memory`, `sled`, `rocksdb` |
-| `KV_STORE_PATH` | 存储路径 | `./data/storage.db` |
-| `KV_STORE_*` | 额外参数 | `KV_STORE_CACHE_SIZE=1000` |
-| `SPEARLET_SMS_HTTP_ADDR` | SPEARlet 使用的 SMS HTTP 网关地址 | `127.0.0.1:8080` |
+| `SMS_DB_TYPE` | 数据库类型 | `rocksdb`, `memory` |
+| `SMS_DB_PATH` | 数据库路径 | `./data/sms.db` |
+| `SMS_MCP_DIR` | MCP 配置目录 | `./config/sms/mcp.d` |
+| `SMS_INDEX_KV_BACKEND` | 可选 index KV 后端覆盖 | `rocksdb` |
+| `SMS_INDEX_KV_PATH` | 可选 index KV 路径覆盖 | `./data/sms-index` |
+| `SMS_ENABLE_SWAGGER` | 是否启用 Swagger UI | `true` |
+| `SMS_ENABLE_CONSOLE` | 是否启用 SPEAR Console | `true` |
 
 ## 配置优先级
 
-配置值按以下顺序应用（优先级从高到低）：
+配置按以下顺序生效，优先级从高到低：
 
-1. **命令行参数** - 覆盖所有其他来源
-2. **配置文件** - 通过`--config`选项指定
-3. **环境变量** - 系统环境设置
-4. **默认值** - 内置默认值
-
-### 默认值与空值处理（SPEARlet）
-
-- `sms_http_addr` 默认值为 `127.0.0.1:8080`。
-- 若配置文件或环境变量提供了空字符串，加载时会自动归一化为默认值，避免在 `object://<key>` 下载时出现空基址导致的错误。
+1. 命令行参数
+2. `--config` 指定的配置文件
+3. 支持的环境变量
+4. 内置默认值
 
 ## 示例
 
-### 开发环境设置
+### 开发环境
+
 ```bash
-# 使用内存后端快速启动
+# 默认持久化开发环境
 cargo run --bin sms
 
-# 开发环境使用文件持久化
-cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./dev-data.db
+# 可丢弃的内存模式
+cargo run --bin sms -- --db-type memory
 ```
 
-### 生产环境设置
-```bash
-# 使用配置文件
-cargo run --features sled --bin sms -- --config production-config.toml
+### 类生产启动方式
 
-# 使用自定义地址
-cargo run --features sled --bin sms -- \
+```bash
+# 使用生产配置文件
+cargo run --bin sms -- --config production-config.toml
+
+# 在配置文件之上覆盖监听地址
+cargo run --bin sms -- \
   --config production-config.toml \
   --grpc-addr 0.0.0.0:9090 \
-  --http-addr 0.0.0.0:8090
+  --http-addr 0.0.0.0:8090 \
+  --web-admin-addr 0.0.0.0:8081
 ```
 
-### 测试不同后端
+### 测试当前后端
+
 ```bash
-# 测试内存后端
-cargo run --bin sms -- --storage-backend memory
+# 测试 memory 后端
+cargo run --bin sms -- --db-type memory
 
-# 测试sled后端
-cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./test-sled.db
-
-# 测试rocksdb后端（如果依赖可用）
-cargo run --features rocksdb --bin sms -- --storage-backend rocksdb --storage-path ./test-rocksdb
+# 使用隔离路径测试 RocksDB
+cargo run --bin sms -- --db-type rocksdb --db-path ./test-data/sms.db
 ```
 
 ## 故障排除
 
 ### 常见问题
 
-1. **特性未启用**：确保为您的存储后端启用所需的特性
+1. **变量族用错**：当前应使用 `SMS_DB_TYPE` / `SMS_DB_PATH`，不要再用 `KV_STORE_*`
    ```bash
-   # 错误：cargo run --bin sms -- --storage-backend sled
-   # 正确：cargo run --features sled --bin sms -- --storage-backend sled
+   # 错误
+   export KV_STORE_BACKEND=rocksdb
+
+   # 正确
+   export SMS_DB_TYPE=rocksdb
    ```
 
-2. **缺少存储路径**：基于文件的后端需要存储路径
+2. **持久化模式缺少数据库路径**：请设置 `--db-path` 或 `database.path`
    ```bash
-   cargo run --features sled --bin sms -- --storage-backend sled --storage-path ./data.db
+   cargo run --bin sms -- --db-type rocksdb --db-path ./data/sms.db
    ```
 
-3. **配置文件未找到**：确保配置文件存在
+3. **配置文件不存在**：确认配置文件实际存在
    ```bash
-   # 检查文件是否存在
    ls -la config.toml
    ```
 
 ### 验证
 
-应用程序在启动时验证配置，并会报告以下错误：
-- 不支持的存储后端
-- 无效的文件路径
+SMS 会在启动时校验配置，并对以下问题报错：
+
+- 不支持的数据库后端
 - 格式错误的配置文件
-- 缺少必需参数
+- 非法的持久化数据库路径
+- 非法的 index KV 覆盖组合
 
 ## 最佳实践
 
-1. **生产环境使用配置文件** - 比命令行参数更易维护
-2. **启用适当的特性** - 只编译需要的存储后端
-3. **设置适当的超时时间** - 根据您的环境调整心跳和清理间隔
-4. **使用环境变量存储敏感信息** - 不要在配置文件中放置敏感数据
-5. **测试配置更改** - 在部署到生产环境之前验证配置
+1. 生产环境优先使用配置文件
+2. 除非明确需要临时内存模式，否则保持 `rocksdb` 作为默认持久化元数据后端
+3. 把 `max_cache_size_mb` 当作读缓存预算，而不是完整内存上限
+4. 本地实验和测试使用独立的 `--db-path`
+5. 部署前先验证配置变更

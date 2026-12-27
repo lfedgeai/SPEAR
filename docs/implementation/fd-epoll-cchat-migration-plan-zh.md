@@ -19,7 +19,7 @@
 ### 1.1 现有 cchat hostcalls（Rust）
 
 - hostcall glue：
-  - [wasm_hostcalls.rs](../../src/spearlet/execution/runtime/wasm_hostcalls.rs)
+  - [wasmedge_hostcalls_impl.rs](../../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs)
 - cchat 状态机在 host_api 里是私有 map（`ChatHostState.sessions/responses`），并未进入统一 fd table：
   - [host_api.rs](../../src/spearlet/execution/host_api.rs)
 - 现有错误码为固定 `-1..-5`，并且 C SDK 也写死了这些常量。
@@ -31,7 +31,7 @@
 - C SDK header：
   - [spear.h](../../sdk/c/include/spear.h)
 - wasm-c chat sample：
-  - [chat_completion.c](../../samples/wasm-c/chat_completion.c)
+  - [chat_completion.c](../../examples/guests/c/chat_completion.c)
 
 ### 1.3 破坏性变更允许范围
 
@@ -77,7 +77,7 @@
   - `epoll.rs`
   - `ctl.rs`
   - `errno.rs`
-  - `memory.rs`（如果要复用 wasm_hostcalls 里的 mem_read/mem_write）
+  - `memory.rs`（如果要复用 `wasmedge_hostcalls_impl.rs` 里的 mem_read/mem_write）
 
 第一阶段也可先落在 `host_api.rs` 内部结构，等跑通后再做模块拆分。
 
@@ -103,7 +103,7 @@
 
 改动文件：
 
-- [wasm_hostcalls.rs](../../src/spearlet/execution/runtime/wasm_hostcalls.rs)
+- [wasmedge_hostcalls_impl.rs](../../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs)
   - 新增导出：`spear_epoll_create/ctl/wait/close`
   - 新增导出：`spear_fd_ctl`
   - 在 `build_spear_import*()` 中注册符号
@@ -151,7 +151,7 @@
   - 新增 `spear_epoll_*` 与 `spear_fd_ctl` 的 import（可选，但建议补上）
   - 更新 `sp_cchat_recv_alloc`：由判断 `-3` 改为判断 `-ENOSPC`
 
-- [chat_completion.c](../../samples/wasm-c/chat_completion.c)
+- [chat_completion.c](../../examples/guests/c/chat_completion.c)
   - 若 sample 使用了旧错误码或旧 ctl 语义，必须同步改
 
 验收标准：

@@ -1,15 +1,13 @@
 /**
  * Normalizes raw assistant payloads so the console can surface actionable
- * fallback text when a chat turn stops at tool_calls instead of user-visible text.
- * 标准化 assistant 原始载荷，让 console 在对话停在 tool_calls 而非用户可见文本时，
- * 仍能展示可操作的兜底提示。
+ * fallback text for explicit tool-call-only payloads while letting truly empty
+ * turns be dropped by the caller.
+ * 标准化 assistant 原始载荷，让 console 能为显式的仅 tool-call 载荷展示可操作的
+ * 兜底提示，同时把真正的空 turn 交给调用方静默丢弃。
  */
 
 export const TOOL_CALLS_NOT_EXECUTED_TEXT =
   'Assistant requested tool calls, but this chat path did not execute them.'
-
-export const EMPTY_ASSISTANT_TURN_TEXT =
-  'No assistant text was produced for this turn. The chat path may have stopped after a tool call.'
 
 type OpenAiToolCallPayload = {
   choices?: Array<{
@@ -26,7 +24,7 @@ export function normalizeAssistantChunkText(raw: string): string {
 }
 
 export function finalizeAssistantTurnText(current: string): string {
-  return current.trim() ? current : EMPTY_ASSISTANT_TURN_TEXT
+  return current.trim() ? current : ''
 }
 
 function parseToolCallOnlyPayload(raw: string): string | null {

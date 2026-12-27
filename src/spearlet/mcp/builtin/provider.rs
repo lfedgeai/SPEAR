@@ -173,6 +173,27 @@ impl BuiltinMcpRegistry {
         self.providers.contains_key(server_id)
     }
 
+    /// Discover providers without opening clients or executing tools.
+    /// 发现 provider，不创建客户端或执行工具。
+    pub fn discovery(&self, ctx: &BuiltinToolContext) -> Vec<Value> {
+        self.providers
+            .values()
+            .map(|provider| {
+                let available = !provider.list_tools(ctx).is_empty();
+                serde_json::json!({
+                    "server_id": provider.server_id(),
+                    "display_name": provider.display_name(),
+                    "kind": "builtin",
+                    "transport": "builtin",
+                    "is_available": available,
+                    "unavailable_reason": if available { None } else {
+                        Some("trusted runtime identity unavailable")
+                    },
+                })
+            })
+            .collect()
+    }
+
     /// Present builtin tools in the same format used by external MCP tools.
     /// 以与外部 MCP 工具一致的格式暴露内建工具。
     pub fn present_tools(&self, ctx: &BuiltinToolContext) -> Vec<McpPresentedTool> {

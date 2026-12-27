@@ -1,5 +1,10 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../i18n'
 import { type Conversation } from '../models/conversation'
-import { Button } from '../../../web-admin/src/shared/components/ui/button'
+import { ConsoleButton as Button } from './ConsoleButton'
+import { ActionPopover } from './ActionPopover'
+import { ConsoleIcon } from './ConsoleIcon'
 
 export function ChatSidebar(props: {
   mode: 'expanded' | 'collapsed'
@@ -13,105 +18,84 @@ export function ChatSidebar(props: {
   onRename: (id: string, title: string) => void
   onDelete: (id: string) => void
 }) {
+  const { t: tr } = useTranslation('console')
   const collapsed = props.mode === 'collapsed'
   return (
     <aside className={collapsed ? 'cw-sidebar cw-sidebarCollapsed' : 'cw-sidebar'}>
       <div className="cw-brand">
         <div className="cw-panelHeader">
           <div className="cw-brandBlock">
-            {!collapsed ? <div className="cw-brandEyebrow">Workspace</div> : null}
-            {collapsed ? <div className="cw-brandTitle" title={props.appTitle}>SC</div> : <div className="cw-brandTitle">{props.appTitle}</div>}
-            {!collapsed ? <div className="cw-brandMeta">Live console sessions and targets</div> : null}
+            <div className="cw-brandMark" title={props.appTitle}>SP</div>
+            {!collapsed ? <div><div className="cw-brandTitle">SPEAR</div><div className="cw-brandMeta">Console</div></div> : null}
           </div>
           <Button
             variant="ghost"
-            size="icon"
-            className="h-8 w-8 rounded-md border border-[hsl(var(--border))] bg-[hsl(var(--secondary))]"
+            size="icon-sm"
             onClick={props.onToggle}
-            title={collapsed ? 'Expand chats' : 'Collapse chats'}
-            aria-label={collapsed ? 'Expand chats' : 'Collapse chats'}
+            title={collapsed ? tr('expand_chats') : tr('collapse_chats')}
+            aria-label={collapsed ? tr('expand_chats') : tr('collapse_chats')}
           >
-            {collapsed ? '»' : '«'}
+            <ConsoleIcon name="panel" />
           </Button>
         </div>
         <Button
-          size="sm"
-          className="justify-center"
+          variant="outline"
+          className="cw-newChat"
           onClick={props.onNewChat}
-          title="New chat"
+          title={tr('new_chat')}
+          aria-label={tr('new_chat')}
         >
-          <span className="cw-btnGlyph">+</span>
-          {!collapsed ? <span className="cw-btnText">New chat</span> : null}
+          <ConsoleIcon name="plus" />
+          {!collapsed ? <span className="cw-btnText">{tr('new_chat')}</span> : null}
         </Button>
       </div>
 
-      {!collapsed ? <div className="cw-listSectionTitle">Recent chats</div> : null}
+      {!collapsed ? <div className="cw-listSectionTitle">{tr('recent_chats')}</div> : null}
       <div className="cw-list">
         {props.conversations.map((c) => (
-          <button
+          <div
             key={c.id}
             className={c.id === props.activeId ? 'cw-conv cw-convActive' : 'cw-conv'}
-            onClick={() => props.onSwitch(c.id)}
-            title={c.title.trim() ? c.title : '(untitled)'}
           >
+            <button className="cw-convSelect" onClick={() => props.onSwitch(c.id)}
+              aria-current={c.id === props.activeId ? 'true' : undefined}
+              title={c.title.trim() ? c.title : tr('untitled')}>
             {collapsed ? (
               <div className="cw-convMini">
                 {(c.title.trim() ? c.title : 'C').slice(0, 1).toUpperCase()}
               </div>
             ) : (
               <>
-                <div className="cw-convTitle">{c.title.trim() ? c.title : '(untitled)'}</div>
+                <ConsoleIcon name="chat" />
+                <div className="cw-convText"><div className="cw-convTitle">{c.title.trim() ? c.title : tr('untitled')}</div>
                 <div className="cw-convMeta">
-                  {c.connect_kind === 'endpoint' && c.gatewayEndpoint
-                    ? `endpoint: ${c.gatewayEndpoint}`
-                    : c.executionId
-                      ? `execution: ${c.executionId}`
-                      : 'no target'}
-                </div>
-                <div className="cw-convActions">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 px-2"
-                    onClick={(e) => {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      props.onRename(c.id, c.title)
-                    }}
-                  >
-                    <span className="cw-btnGlyph">✎</span>
-                    <span className="cw-btnText">Rename</span>
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    className="h-7 px-2"
-                    onClick={(e) => {
-                      e.preventDefault()
-                      e.stopPropagation()
-                      props.onDelete(c.id)
-                    }}
-                  >
-                    <span className="cw-btnGlyph">⌫</span>
-                    <span className="cw-btnText">Delete</span>
-                  </Button>
-                </div>
+                  {c.gatewayEndpoint || tr('no_endpoint')}
+                </div></div>
               </>
             )}
-          </button>
+            </button>
+            <ActionPopover className="cw-convMenu" panelClassName="cw-convActions" iconOnly
+              label={tr('redesign.chat_actions', { title: c.title || tr('untitled') })}
+              trigger={<ConsoleIcon name="more" />}
+              actions={[
+                { label: tr('rename'), icon: <ConsoleIcon name="edit" />, onSelect: () => props.onRename(c.id, c.title) },
+                { label: tr('delete'), icon: <ConsoleIcon name="close" />, destructive: true, onSelect: () => props.onDelete(c.id) },
+              ]}
+            />
+          </div>
         ))}
       </div>
       <div className="cw-sidebarFooter">
-        {!collapsed ? <div className="cw-sidebarFooterLabel">Preferences</div> : null}
+        {!collapsed ? <div className="cw-sidebarFooterLabel">{tr('redesign.local_chats')}</div> : null}
         <Button
           variant="secondary"
-          size="sm"
           className="cw-btnSidebarSettings justify-center"
           onClick={props.onOpenSettings}
-          title="Settings"
+          title={tr('settings')}
+          aria-label={tr('settings')}
         >
-          <span className="cw-btnGlyph cw-btnGlyphLarge">⚙</span>
-          {!collapsed ? <span className="cw-btnText">Settings</span> : null}
+          <ConsoleIcon name="settings" />
+          {!collapsed ? <span className="cw-btnText">{tr('settings')}</span> : null}
         </Button>
       </div>
     </aside>

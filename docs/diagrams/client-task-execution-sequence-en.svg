@@ -1,0 +1,592 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title desc" width="1840" height="3248" viewBox="0 0 1840 3248">
+<title id="title">Client to task execution: the lifetime of one connection</title><desc id="desc">Two handshakes, asynchronous execution, a frame round trip and two alternative endings.</desc>
+<style>text{font-family:Arial,"PingFang SC",sans-serif;fill:#182f44}.cap{font-weight:bold;letter-spacing:1px}.step{font-size:15px}.wire{font: bold 14px Menlo,monospace;paint-order:stroke;stroke:white;stroke-width:5;stroke-linejoin:round}</style>
+<rect x="0" y="0" width="1840" height="3248" fill="#fff"/>
+<rect x="0" y="0" width="1840" height="132" fill="#142f44"/>
+<text x="36" y="32" font-size="15" class="cap" style="fill:#95e6d3">SPEAR   /   ENDPOINT GATEWAY     •     SEQUENCE 01</text>
+<text x="36" y="78" font-size="34" style="fill:white;font-weight:bold">Client to task execution: the lifetime of one connection</text>
+<text x="36" y="112" font-size="17" style="fill:#dcebf2">S = session_id     T = trigger_id     E = execution_id     C = client_id     u = upstream logical stream ID, not a file descriptor</text>
+<text x="36" y="167" font-size="18" >Read down: dots mark senders, arrows point to receivers, and bent arrows mark local work. Lane headers repeat.</text>
+<text x="36" y="197" font-size="16" >01–03 Setup    /    04 One round trip    /    05 or 06 Normal shutdown    /    Startup failures at the foot</text>
+<rect x="0" y="216" width="1840" height="42" fill="#244965"/>
+<text x="32" y="244" font-size="20" style="fill:white;font-weight:bold">01   /   Resolve the task and upgrade the client socket</text>
+<rect x="0" y="258" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="295" font-size="17" class="cap">Step and state change</text>
+<text x="774" y="280" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="303" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="280" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="303" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="280" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="303" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="280" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="303" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="280" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="303" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="280" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="303" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="280" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="303" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 320v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="354" font-size="15" style="fill:#21767c;font-weight:bold">01</text>
+<text x="68" y="354" font-size="15" class="step">Client requests an upgrade, optionally offering ssf.v1.</text>
+<path d="M774 363H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="774" cy="363" r="3" fill="#244965"/><path d="M934 363l-8 -4v8z" fill="#244965"/>
+<text x="854.0" y="342" font-size="14" class="wire" text-anchor="middle">GET /e/{endpoint}/ws</text>
+<rect x="0" y="378" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 378v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="412" font-size="15" style="fill:#21767c;font-weight:bold">02</text>
+<text x="68" y="412" font-size="15" class="step">Normalize the endpoint and resolve a routable task via TaskService.</text>
+<path d="M934 421H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="421" r="3" fill="#244965"/><path d="M1094 421l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="400" font-size="14" class="wire" text-anchor="middle">resolve_endpoint</text>
+<path d="M774 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 436v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="470" font-size="15" style="fill:#21767c;font-weight:bold">03</text>
+<text x="68" y="470" font-size="15" class="step">Check idle instances and ready nodes. HTTP rejection creates no S.</text>
+<path d="M1094 479H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1094" cy="479" r="3" fill="#244965"/><path d="M934 479l8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="458" font-size="14" class="wire" text-anchor="middle">task + admission</text>
+<rect x="0" y="494" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 494v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="528" font-size="15" style="fill:#21767c;font-weight:bold">04</text>
+<text x="68" y="528" font-size="15" class="step">The client socket is open. There is no upstream socket yet.</text>
+<path d="M934 537H774" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="537" r="3" fill="#244965"/><path d="M774 537l8 -4v8z" fill="#244965"/>
+<text x="854.0" y="516" font-size="14" class="wire" text-anchor="middle">101 Switching Protocols</text>
+<path d="M774 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 552v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="586" font-size="15" style="fill:#21767c;font-weight:bold">05</text>
+<text x="68" y="586" font-size="15" class="step">OpenSession creates S with task_id, endpoint and open status.</text>
+<path d="M934 595H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="595" r="3" fill="#244965"/><path d="M1094 595l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="574" font-size="14" class="wire" text-anchor="middle">create_session</text>
+<rect x="0" y="610" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 610v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="644" font-size="15" style="fill:#21767c;font-weight:bold">06</text>
+<text x="68" y="644" font-size="15" class="step">Split the socket; start the client_out_rx writer before calling connect.</text>
+<path d="M934 643h34v10h-34" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="643" r="3" fill="#244965"/><path d="M934 653l8 -4v8z" fill="#244965"/>
+<text x="934.0" y="632" font-size="14" class="wire" text-anchor="middle">split + spawn</text>
+<rect x="0" y="668" width="1840" height="42" fill="#244965"/>
+<text x="32" y="696" font-size="20" style="fill:white;font-weight:bold">02   /   Submit an async invocation and wait for visibility</text>
+<rect x="0" y="710" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="747" font-size="17" class="cap">Step and state change</text>
+<text x="774" y="732" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="755" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="732" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="755" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="732" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="755" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="732" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="755" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="732" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="755" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="732" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="755" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="732" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="755" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 772v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="806" font-size="15" style="fill:#21767c;font-weight:bold">07</text>
+<text x="68" y="806" font-size="15" class="step">Allocate request_id and E; create T with S, Pending and an empty E field.</text>
+<path d="M934 815H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="815" r="3" fill="#244965"/><path d="M1094 815l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="794" font-size="14" class="wire" text-anchor="middle">create_trigger</text>
+<rect x="0" y="830" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 830v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="864" font-size="15" style="fill:#21767c;font-weight:bold">08</text>
+<text x="68" y="864" font-size="15" class="step">Recompute eligible nodes. The pre-upgrade check reserved no instance.</text>
+<path d="M934 873H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="873" r="3" fill="#244965"/><path d="M1094 873l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="852" font-size="14" class="wire" text-anchor="middle">admission again</text>
+<path d="M774 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 888v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="922" font-size="15" style="fill:#21767c;font-weight:bold">09</text>
+<text x="68" y="912" font-size="15" class="step">Invoke the default entry asynchronously with empty input; try eligible nodes</text>
+<text x="68" y="932" font-size="15" class="step">in turn.</text>
+<path d="M934 931H1414" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="931" r="3" fill="#244965"/><path d="M1414 931l-8 -4v8z" fill="#244965"/>
+<text x="1174.0" y="910" font-size="14" class="wire" text-anchor="middle">Invoke(task, S, T, E) · gRPC</text>
+<rect x="0" y="946" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 946v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="980" font-size="15" style="fill:#21767c;font-weight:bold">10</text>
+<text x="68" y="980" font-size="15" class="step">Record pending, enqueue an ExecutionWorkItem and await the worker response.</text>
+<path d="M1414 979h34v10h-34" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="979" r="3" fill="#244965"/><path d="M1414 989l8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="968" font-size="14" class="wire" text-anchor="middle">admit → enqueue</text>
+<path d="M774 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1004v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1038" font-size="15" style="fill:#21767c;font-weight:bold">11</text>
+<text x="68" y="1038" font-size="15" class="step">Dispatch to the task instance. Guest execution can overlap later setup.</text>
+<path d="M1414 1047H1734" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="1047" r="3" fill="#244965"/><path d="M1734 1047l-8 -4v8z" fill="#244965"/>
+<text x="1574.0" y="1026" font-size="14" class="wire" text-anchor="middle">runtime.execute</text>
+<rect x="0" y="1062" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1062v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1096" font-size="15" style="fill:#21767c;font-weight:bold">12</text>
+<text x="68" y="1096" font-size="15" class="step">The async response is neither the guest result nor a ready stream socket.</text>
+<path d="M1414 1105H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="1105" r="3" fill="#244965"/><path d="M934 1105l8 -4v8z" fill="#244965"/>
+<text x="1174.0" y="1084" font-size="14" class="wire" text-anchor="middle">Invoke response</text>
+<path d="M774 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1120v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1154" font-size="15" style="fill:#21767c;font-weight:bold">13</text>
+<text x="68" y="1154" font-size="15" class="step">Poll every 200 ms while not found (10 s budget). Failure marks T Failed.</text>
+<path d="M934 1163H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="1163" r="3" fill="#244965"/><path d="M1094 1163l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="1142" font-size="14" class="wire" text-anchor="middle">get_execution(E)</text>
+<rect x="0" y="1178" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1178v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1212" font-size="15" style="fill:#21767c;font-weight:bold">14</text>
+<text x="68" y="1212" font-size="15" class="step">Once visible, store E on T, mark Submitted and return {T,E}.</text>
+<path d="M934 1221H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="1221" r="3" fill="#244965"/><path d="M1094 1221l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="1200" font-size="14" class="wire" text-anchor="middle">mark_submitted</text>
+<rect x="0" y="1236" width="1840" height="42" fill="#244965"/>
+<text x="32" y="1264" font-size="20" style="fill:white;font-weight:bold">03   /   Bind the upstream socket exclusively to E</text>
+<rect x="0" y="1278" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="1315" font-size="17" class="cap">Step and state change</text>
+<text x="774" y="1300" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="1323" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="1300" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="1323" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="1300" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="1323" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="1300" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="1323" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="1300" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="1323" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="1300" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="1323" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="1300" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="1323" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1340v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1374" font-size="15" style="fill:#21767c;font-weight:bold">15</text>
+<text x="68" y="1364" font-size="15" class="step">Require a vacant registry.hubs[E]; a conflict replaces nothing and leaves T</text>
+<text x="68" y="1384" font-size="15" class="step">submitted.</text>
+<path d="M934 1383H1254" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="1383" r="3" fill="#244965"/><path d="M1254 1383l-8 -4v8z" fill="#244965"/>
+<text x="1094.0" y="1362" font-size="14" class="wire" text-anchor="middle">reserve(E)</text>
+<rect x="0" y="1398" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1398v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1432" font-size="15" style="fill:#21767c;font-weight:bold">16</text>
+<text x="68" y="1422" font-size="15" class="step">Create hub and C; store client_out_tx at clients[C] and register the same</text>
+<text x="68" y="1442" font-size="15" class="step">Arc.</text>
+<path d="M1254 1431h34v10h-34" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1431" r="3" fill="#244965"/><path d="M1254 1441l8 -4v8z" fill="#244965"/>
+<text x="1254.0" y="1420" font-size="14" class="wire" text-anchor="middle">hub + C</text>
+<path d="M774 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1456v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1490" font-size="15" style="fill:#21767c;font-weight:bold">17</text>
+<text x="68" y="1480" font-size="15" class="step">Construct the binding with registry, hub, C and an empty stream set, not S/T</text>
+<text x="68" y="1500" font-size="15" class="step">records.</text>
+<path d="M1254 1499H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1499" r="3" fill="#244965"/><path d="M934 1499l8 -4v8z" fill="#244965"/>
+<text x="1094.0" y="1478" font-size="14" class="wire" text-anchor="middle">SessionBinding</text>
+<rect x="0" y="1514" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1514v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1548" font-size="15" style="fill:#21767c;font-weight:bold">18</text>
+<text x="68" y="1548" font-size="15" class="step">Resolve the node WS URL for E and upgrade within a shared 2 s budget.</text>
+<path d="M1254 1557H1574" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1557" r="3" fill="#244965"/><path d="M1574 1557l-8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="1536" font-size="14" class="wire" text-anchor="middle">GET /api/v1/executions/{E}/streams/ws</text>
+<path d="M774 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1572v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1606" font-size="15" style="fill:#21767c;font-weight:bold">19</text>
+<text x="68" y="1596" font-size="15" class="step">Node accepts the internal WS and starts its loop; no guest hub is required</text>
+<text x="68" y="1616" font-size="15" class="step">yet.</text>
+<path d="M1574 1615H1254" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1574" cy="1615" r="3" fill="#244965"/><path d="M1254 1615l8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="1594" font-size="14" class="wire" text-anchor="middle">101 · upstream</text>
+<rect x="0" y="1630" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1630v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1664" font-size="15" style="fill:#21767c;font-weight:bold">20</text>
+<text x="68" y="1654" font-size="15" class="step">SMS splits upstream, starts I/O and stores write_tx. Client reads begin after</text>
+<text x="68" y="1674" font-size="15" class="step">connect returns.</text>
+<path d="M1254 1673H934" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="1673" r="3" fill="#244965"/><path d="M934 1673l8 -4v8z" fill="#244965"/>
+<text x="1094.0" y="1652" font-size="14" class="wire" text-anchor="middle">Ok(binding)</text>
+<rect x="0" y="1688" width="1840" height="42" fill="#125d64"/>
+<text x="32" y="1716" font-size="20" style="fill:white;font-weight:bold">04   /   Follow one frame: client stream 7 to a guest FD and back</text>
+<rect x="0" y="1730" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="1767" font-size="17" class="cap">Step and state change</text>
+<text x="774" y="1752" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="1775" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="1752" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="1775" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="1752" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="1775" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="1752" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="1775" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="1752" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="1775" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="1752" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="1775" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="1752" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="1775" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1792v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1826" font-size="15" style="fill:#21767c;font-weight:bold">21</text>
+<text x="68" y="1816" font-size="15" class="step">Example guest opens a control FD, creating or reusing the hub for E; it may</text>
+<text x="68" y="1836" font-size="15" class="step">do this earlier.</text>
+<path d="M1734 1835H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1734" cy="1835" r="3" fill="#125d64"/><path d="M1574 1835l8 -4v8z" fill="#125d64"/>
+<text x="1654.0" y="1814" font-size="14" class="wire" text-anchor="middle">ctl_open()</text>
+<rect x="0" y="1850" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1850v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1884" font-size="15" style="fill:#21767c;font-weight:bold">22</text>
+<text x="68" y="1884" font-size="15" class="step">Client sends binary SSF; gateway checks size, header and active-stream quota.</text>
+<path d="M774 1893H934" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="774" cy="1893" r="3" fill="#125d64"/><path d="M934 1893l-8 -4v8z" fill="#125d64"/>
+<text x="854.0" y="1872" font-size="14" class="wire" text-anchor="middle">SSF(7, data)</text>
+<path d="M774 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1908v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="1942" font-size="15" style="fill:#21767c;font-weight:bold">23</text>
+<text x="68" y="1942" font-size="15" class="step">Admit 7; map (C,7) to upstream u, rewrite the header and enqueue on write_tx.</text>
+<path d="M934 1951H1254" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="1951" r="3" fill="#125d64"/><path d="M1254 1951l-8 -4v8z" fill="#125d64"/>
+<text x="1094.0" y="1930" font-size="14" class="wire" text-anchor="middle">forward(C, 7)</text>
+<rect x="0" y="1966" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 1966v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2000" font-size="15" style="fill:#21767c;font-weight:bold">24</text>
+<text x="68" y="1990" font-size="15" class="step">Upstream writer sends the frame. A missing node hub gets a 500 ms grace</text>
+<text x="68" y="2010" font-size="15" class="step">period, polled every 10 ms.</text>
+<path d="M1254 2009H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1254" cy="2009" r="3" fill="#125d64"/><path d="M1574 2009l-8 -4v8z" fill="#125d64"/>
+<text x="1414.0" y="1988" font-size="14" class="wire" text-anchor="middle">SSF(u, data)</text>
+<path d="M774 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2024v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2058" font-size="15" style="fill:#21767c;font-weight:bold">25</text>
+<text x="68" y="2048" font-size="15" class="step">Mark connected, notify control FDs, queue the whole frame inbound and signal</text>
+<text x="68" y="2068" font-size="15" class="step">readable FDs.</text>
+<path d="M1574 2057h34v10h-34" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1574" cy="2057" r="3" fill="#125d64"/><path d="M1574 2067l8 -4v8z" fill="#125d64"/>
+<text x="1574.0" y="2046" font-size="14" class="wire" text-anchor="middle">hub[E] → channel[u]</text>
+<rect x="0" y="2082" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2082v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2116" font-size="15" style="fill:#21767c;font-weight:bold">26</text>
+<text x="68" y="2106" font-size="15" class="step">Read the 8-byte (u, kind) event and open a data FD for u; it shares the</text>
+<text x="68" y="2126" font-size="15" class="step">channel queues.</text>
+<path d="M1734 2125H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1734" cy="2125" r="3" fill="#125d64"/><path d="M1574 2125l8 -4v8z" fill="#125d64"/>
+<text x="1654.0" y="2104" font-size="14" class="wire" text-anchor="middle">ctl_read → open(u)</text>
+<path d="M774 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2140v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2174" font-size="15" style="fill:#21767c;font-weight:bold">27</text>
+<text x="68" y="2164" font-size="15" class="step">Read removes one frame. Guest handles it and writes a reply to outbound,</text>
+<text x="68" y="2184" font-size="15" class="step">waking the bridge.</text>
+<path d="M1734 2183H1574" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1734" cy="2183" r="3" fill="#125d64"/><path d="M1574 2183l8 -4v8z" fill="#125d64"/>
+<text x="1654.0" y="2162" font-size="14" class="wire" text-anchor="middle">read(fd) / write(fd)</text>
+<rect x="0" y="2198" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2198v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2232" font-size="15" style="fill:#21767c;font-weight:bold">28</text>
+<text x="68" y="2232" font-size="15" class="step">Node drains outbound via out_tx and its WS writer to the SMS upstream reader.</text>
+<path d="M1574 2241H1254" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1574" cy="2241" r="3" fill="#125d64"/><path d="M1254 2241l8 -4v8z" fill="#125d64"/>
+<text x="1414.0" y="2220" font-size="14" class="wire" text-anchor="middle">SSF(u, reply)</text>
+<path d="M774 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2256v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2290" font-size="15" style="fill:#21767c;font-weight:bold">29</text>
+<text x="68" y="2290" font-size="15" class="step">Reverse-map u, restore stream 7 and enqueue the frame via clients[C].</text>
+<path d="M1254 2299H934" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1254" cy="2299" r="3" fill="#125d64"/><path d="M934 2299l8 -4v8z" fill="#125d64"/>
+<text x="1094.0" y="2278" font-size="14" class="wire" text-anchor="middle">u → (C,7)</text>
+<rect x="0" y="2314" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2314v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2348" font-size="15" style="fill:#21767c;font-weight:bold">30</text>
+<text x="68" y="2338" font-size="15" class="step">Client writer returns stream 7. Other streams can reuse S, E and both</text>
+<text x="68" y="2358" font-size="15" class="step">sockets.</text>
+<path d="M934 2357H774" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="2357" r="3" fill="#125d64"/><path d="M774 2357l8 -4v8z" fill="#125d64"/>
+<text x="854.0" y="2336" font-size="14" class="wire" text-anchor="middle">SSF(7, reply)</text>
+<rect x="0" y="2372" width="1840" height="42" fill="#125d64"/>
+<text x="32" y="2400" font-size="20" style="fill:white;font-weight:bold">05   /   Ending A: the client closes its WebSocket first</text>
+<rect x="0" y="2414" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="2451" font-size="17" class="cap">Step and state change</text>
+<text x="774" y="2436" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="2459" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="2436" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="2459" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="2436" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="2459" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="2436" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="2459" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="2436" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="2459" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="2436" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="2459" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="2436" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="2459" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2476v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2510" font-size="15" style="fill:#21767c;font-weight:bold">31</text>
+<text x="68" y="2510" font-size="15" class="step">WS Close or end of reads exits the loop. An SSF stream close alone does not.</text>
+<path d="M774 2519H934" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="774" cy="2519" r="3" fill="#125d64"/><path d="M934 2519l-8 -4v8z" fill="#125d64"/>
+<text x="854.0" y="2498" font-size="14" class="wire" text-anchor="middle">WS Close / EOF</text>
+<rect x="0" y="2534" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2534v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2568" font-size="15" style="fill:#21767c;font-weight:bold">32</text>
+<text x="68" y="2558" font-size="15" class="step">Remove clients[C], cancel hub I/O and remove registry.hubs[E]. No execution-</text>
+<text x="68" y="2578" font-size="15" class="step">cancel RPC.</text>
+<path d="M934 2577H1254" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="2577" r="3" fill="#125d64"/><path d="M1254 2577l-8 -4v8z" fill="#125d64"/>
+<text x="1094.0" y="2556" font-size="14" class="wire" text-anchor="middle">drop(binding)</text>
+<path d="M774 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2592v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2626" font-size="15" style="fill:#21767c;font-weight:bold">33</text>
+<text x="68" y="2616" font-size="15" class="step">Close S, drop client_out_tx and await the client writer. T retains the</text>
+<text x="68" y="2636" font-size="15" class="step">submission result.</text>
+<path d="M934 2635H1094" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="934" cy="2635" r="3" fill="#125d64"/><path d="M1094 2635l-8 -4v8z" fill="#125d64"/>
+<text x="1014.0" y="2614" font-size="14" class="wire" text-anchor="middle">drop(OpenSession)</text>
+<rect x="0" y="2650" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2650v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2684" font-size="15" style="fill:#21767c;font-weight:bold">34</text>
+<text x="68" y="2674" font-size="15" class="step">Independently, node sees disconnect, awaits its writer, closes channels,</text>
+<text x="68" y="2694" font-size="15" class="step">notifies FDs and removes the hub.</text>
+<path d="M1574 2683h34v10h-34" fill="none" stroke="#125d64" stroke-width="2"/><circle cx="1574" cy="2683" r="3" fill="#125d64"/><path d="M1574 2693l8 -4v8z" fill="#125d64"/>
+<text x="1574.0" y="2672" font-size="14" class="wire" text-anchor="middle">upstream EOF</text>
+<rect x="0" y="2708" width="1840" height="42" fill="#244965"/>
+<text x="32" y="2736" font-size="20" style="fill:white;font-weight:bold">06   /   Ending B: async execution finishes first (alternative to A)</text>
+<rect x="0" y="2750" width="1840" height="62" fill="#edf4f7"/>
+<text x="34" y="2787" font-size="17" class="cap">Step and state change</text>
+<text x="774" y="2772" font-size="11" class="cap" text-anchor="middle">CLIENT</text>
+<text x="774" y="2795" font-size="15" text-anchor="middle">WebSocket</text>
+<text x="934" y="2772" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="934" y="2795" font-size="15" text-anchor="middle">Gateway</text>
+<text x="1094" y="2772" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1094" y="2795" font-size="15" text-anchor="middle">Store / Index¹</text>
+<text x="1254" y="2772" font-size="11" class="cap" text-anchor="middle">SMS</text>
+<text x="1254" y="2795" font-size="15" text-anchor="middle">Binding / Hub</text>
+<text x="1414" y="2772" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1414" y="2795" font-size="15" text-anchor="middle">Invoke / Worker</text>
+<text x="1574" y="2772" font-size="11" class="cap" text-anchor="middle">SPEARLET</text>
+<text x="1574" y="2795" font-size="15" text-anchor="middle">WS / Host API</text>
+<text x="1734" y="2772" font-size="11" class="cap" text-anchor="middle">EXECUTION</text>
+<text x="1734" y="2795" font-size="15" text-anchor="middle">WASM guest</text>
+<path d="M774 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2812v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2846" font-size="15" style="fill:#21767c;font-weight:bold">35</text>
+<text x="68" y="2836" font-size="15" class="step">Runtime reports completion. The completion worker settles E and releases</text>
+<text x="68" y="2856" font-size="15" class="step">runtime resources.</text>
+<path d="M1734 2855H1414" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1734" cy="2855" r="3" fill="#244965"/><path d="M1414 2855l8 -4v8z" fill="#244965"/>
+<text x="1574.0" y="2834" font-size="14" class="wire" text-anchor="middle">completion event</text>
+<rect x="0" y="2870" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2870v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2904" font-size="15" style="fill:#21767c;font-weight:bold">36</text>
+<text x="68" y="2894" font-size="15" class="step">Close registered channels and notify waiters; unbind the instance and publish</text>
+<text x="68" y="2914" font-size="15" class="step">final execution state.</text>
+<path d="M1414 2913H1574" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1414" cy="2913" r="3" fill="#244965"/><path d="M1574 2913l-8 -4v8z" fill="#244965"/>
+<text x="1494.0" y="2892" font-size="14" class="wire" text-anchor="middle">close channels(E)</text>
+<path d="M774 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2928v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="2962" font-size="15" style="fill:#21767c;font-weight:bold">37</text>
+<text x="68" y="2952" font-size="15" class="step">If the node WS loop previously observed the hub, its disappearance triggers</text>
+<text x="68" y="2972" font-size="15" class="step">Close to SMS.</text>
+<path d="M1574 2971H1254" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1574" cy="2971" r="3" fill="#244965"/><path d="M1254 2971l8 -4v8z" fill="#244965"/>
+<text x="1414.0" y="2950" font-size="14" class="wire" text-anchor="middle">WS Close</text>
+<rect x="0" y="2986" width="1840" height="58" fill="#f6f9fa"/>
+<path d="M774 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 2986v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="3020" font-size="15" style="fill:#21767c;font-weight:bold">38</text>
+<text x="68" y="3010" font-size="15" class="step">SMS reader marks the hub unhealthy, queues Close for the client writer and</text>
+<text x="68" y="3030" font-size="15" class="step">cancels the hub.</text>
+<path d="M1254 3029H774" fill="none" stroke="#244965" stroke-width="2"/><circle cx="1254" cy="3029" r="3" fill="#244965"/><path d="M774 3029l8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="3008" font-size="14" class="wire" text-anchor="middle">Close via clients[C]</text>
+<path d="M774 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M934 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1094 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1254 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1414 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1574 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<path d="M1734 3044v58" stroke="#afbdc8" stroke-dasharray="3 4"/>
+<text x="28" y="3078" font-size="15" style="fill:#21767c;font-weight:bold">39</text>
+<text x="68" y="3068" font-size="15" class="step">When the outer loop exits, release the binding and close S. Cleanup is not</text>
+<text x="68" y="3088" font-size="15" class="step">atomic across processes.</text>
+<path d="M934 3087H1094" fill="none" stroke="#244965" stroke-width="2"/><circle cx="934" cy="3087" r="3" fill="#244965"/><path d="M1094 3087l-8 -4v8z" fill="#244965"/>
+<text x="1014.0" y="3066" font-size="14" class="wire" text-anchor="middle">close_session(S)</text>
+<rect x="0" y="3102" width="1840" height="146" fill="#fdf4e6"/>
+<text x="32" y="3134" font-size="20" style="font-weight:bold">Startup failure: what already exists?</text>
+<text x="32" y="3166" font-size="16" >Before upgrade: HTTP error, no S/T. After upgrade: failed submission marks an existing T Failed; no reserve. If handshake fails after reserve, the temporary binding drops; T can remain Submitted.</text>
+<text x="32" y="3196" font-size="16" >Failed connect: SMS queues Close 1013, marks S Closed / UpstreamUnavailable, drops its sender and waits for the writer. This does not establish that E has ended.</text>
+<text x="32" y="3226" font-size="14" >¹ The SMS services lane groups TaskService, admission queries, SessionTriggerStore and Execution Index for readability; they are not a single store.</text>
+</svg>

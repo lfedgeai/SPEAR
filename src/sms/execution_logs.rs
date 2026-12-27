@@ -351,6 +351,7 @@ pub async fn finalize_execution_logs(execution_id: &str) -> Result<LogMeta, std:
     meta.completed = true;
     meta.updated_at_ms = now_ms();
     let _ = save_meta(&meta).await;
+    let _ = execution_locks().remove(execution_id);
     Ok(meta)
 }
 
@@ -476,7 +477,10 @@ pub async fn delete_execution_logs(execution_id: &str) -> Result<bool, std::io::
             let _ = execution_locks().remove(execution_id);
             Ok(true)
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let _ = execution_locks().remove(execution_id);
+            Ok(false)
+        }
         Err(error) => Err(error),
     }
 }
@@ -542,5 +546,28 @@ mod tests {
         assert!(Path::new(test_logs_dir()).join(execution_id).exists());
         assert!(delete_execution_logs(execution_id).await.unwrap());
         assert!(!Path::new(test_logs_dir()).join(execution_id).exists());
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn finalize_execution_logs_releases_execution_lock_entry() {
+        init_execution_logs_dir(test_logs_dir());
+
+        let execution_id = "exec-test-finalize-lock";
+        let _ = append_logs(
+            execution_id,
+            vec![AppendLogLine {
+                ts_ms: Some(3),
+                stream: Some("stdout".to_string()),
+                level: Some("info".to_string()),
+                message: "done".to_string(),
+            }],
+        )
+        .await
+        .unwrap();
+
+        assert!(execution_locks().contains_key(execution_id));
+        let _ = finalize_execution_logs(execution_id).await.unwrap();
+        assert!(!execution_locks().contains_key(execution_id));
     }
 }

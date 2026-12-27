@@ -1,5 +1,46 @@
 # WASM Terminate/Destroy Guard Design
 
+## Runtime Implementation Update
+
+Wasmi checks both termination registries before starting or resuming each fuel quantum.
+With fuel enabled (the default), this also stops pure-compute loops without further hostcalls.
+Dropping or timing out an invocation waiter signals cancellation and closes host waits;
+its blocking worker retains the execution lock until host tasks drain and termination/running
+state is cleared. Drop itself never waits for async cleanup.
+
+Stop signals instance termination before waiting for the worker. Wasmi then waits on its
+execution lock; WasmEdge joins its retained worker task. The WasmEdge host owner survives VM
+unwind and drains execution/instance work after stop, startup error, channel loss or caught
+panic. Stop acknowledgement follows cleanup, and running state is reset by the worker.
+Lifecycle reporting retains only a weak instance reference: dropping the instance and its
+handle closes the worker request channel instead of creating an instance/worker reference cycle.
+Async spawned cleanup has a three-second grace per scope before its future is dropped;
+borrowed inline cleanup must still unwind on its caller thread.
+
+`WasmInstanceHandle.worker_task` and its initialization are compiled only with the
+`wasmedge` Cargo feature. Wasmi builds do not allocate an unused join-handle slot;
+their per-invocation worker cleanup continues to synchronize through `exec_lock`.
+This is a compile-time engine distinction, not a runtime configuration switch.
+Execution-scoped termination cleanup now also goes through the shared
+`clear_execution_termination_request(...)` helper on both engines, so Wasmi and
+WasmEdge clear the same registry entry through one contract.
+The registry's raw mutation helpers stay internal to the termination module;
+runtime code uses the semantic `register_*` / `clear_*` entry points instead of
+directly mutating registry state.
+Shared cancellation tests retain socket-close, lock-release and state-reset assertions
+for both engines; only the retained-worker-handle assertion is WasmEdge-specific.
+
+Feature-isolation validation: `cargo check --no-default-features --features wasmi --lib --bins`
+and the corresponding `wasmedge` command passed. Both runtime unit-test commands were
+blocked during compilation by unrelated `cchat_write_fn` calls in
+[host API tests](../src/spearlet/execution/host_api/tests.rs); these tests were not disabled
+or changed as part of the worker-field isolation. This is not a passing unit-test result.
+
+Disabling fuel removes the Wasmi guest interruption boundary. Arbitrary blocking synchronous
+host code and noncooperative WasmEdge guest code remain outside this guarantee.
+See the [async lifecycle status](./ai-async-invocation-proposal-en.md) for current boundaries.
+The original proposal below does not override these implemented runtime boundaries.
+
 ## Background
 
 The current WASM runtime executes guest code on a dedicated worker thread and exposes synchronous hostcalls via the `spear` import object.
@@ -20,12 +61,12 @@ Problem: When an execution must be terminated (timeout, manual terminate) or an 
 
 ## Non-goals
 
-- Preempting guest CPU-bound loops that do not call hostcalls.
+- Arbitrary guest preemption outside Wasmi's enabled fuel-quantum checks.
 - Implementing arbitrary interruption of external blocking syscalls inside host code beyond what hostcalls can cooperate with.
 
 ## Current Code Touchpoints
 
-- Hostcall registrations: `src/spearlet/execution/runtime/wasm_hostcalls.rs` (`build_spear_import_with_api`).
+- Hostcall registrations: `src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs` (`build_spear_import_with_api`).
 - Execution context: `src/spearlet/execution/host_api/core.rs` (`CURRENT_WASM_EXECUTION_ID`).
 - WASM worker invoke loop: `src/spearlet/execution/runtime/wasm.rs` (sets execution id before `vm.run_func*`).
 
@@ -105,6 +146,8 @@ Implement destroy-instance in spearlet with a deterministic, idempotent sequence
    - Call `runtime.stop_instance(instance)` (WASM: `WasmRuntime::stop_instance`).
 4) **Reject future executions**
    - With the instance stopped and `instance_termination` still set, any future execution attempts must be rejected or immediately terminated.
+5) **Clear instance-scoped termination state after removal**
+   - `instance_termination` is auxiliary cooperative-stop state, so once the instance is fully stopped and removed the matching registry entry must be cleared; otherwise the global termination map grows with historical instances for no runtime value.
 
 #### B4. Important limitation
 
@@ -150,7 +193,7 @@ The `WasmTerminationRegistry` is a thin wrapper:
 
 ### 3) Hostcall Guard Helper
 
-In `wasm_hostcalls.rs`, define a single helper used by all hostcalls:
+In `wasmedge_hostcalls_impl.rs`, define a single helper used by all hostcalls:
 
 - Resolve `execution_id` via `current_wasm_execution_id()` (thread-local).
 - Check execution-scope termination via `host_data.exec_termination`.
@@ -224,7 +267,7 @@ When `vm.run_func*` returns an error due to the termination trap:
 
 1) Add termination registry + state types (new module under `src/spearlet/execution/host_api/` or `runtime/`).
 2) Add `termination_registry` field into `DefaultHostApi`.
-3) Add a guard helper in `wasm_hostcalls.rs` and call it at the top of each hostcall.
+3) Add a guard helper in `wasmedge_hostcalls_impl.rs` and call it at the top of each hostcall.
 4) Wire marking/clearing at execution lifecycle boundaries (invoke start/end; terminate/timeout/destroy paths).
 5) Add tests:
    - Unit test: mark terminated; verify hostcall returns termination error immediately.

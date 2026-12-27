@@ -14,7 +14,7 @@ use spear_next::proto::spearlet::{
 use spear_next::spearlet::config::RouterGrpcFilterStreamConfig;
 use spear_next::spearlet::execution::ai::backends::stub::StubBackendAdapter;
 use spear_next::spearlet::execution::ai::ir::{
-    CanonicalRequestEnvelope, ChatCompletionsPayload, ChatMessage, Operation, Payload, RoutingHints,
+    AiRequest, ChatCompletionsPayload, ChatMessage, Operation, Payload, RoutingHints,
 };
 use spear_next::spearlet::execution::ai::router::capabilities::Capabilities;
 use spear_next::spearlet::execution::ai::router::grpc_filter_stream::RouterFilterStreamHub;
@@ -117,14 +117,14 @@ async fn protocol_keyword_filter_server_drops_remote_candidates() {
     let local = BackendInstance {
         spec: spear_next::proto::sms::BackendSpec {
             name: "stub".to_string(),
-            kind: "stub".to_string(),
+            api_profile: "stub".to_string(),
             operations: vec!["chat_completions".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 100,
             priority: 0,
             base_url: String::new(),
-            provider: "internal".to_string(),
+            provider_name: "internal".to_string(),
             model: "gpt".to_string(),
             hosting: spear_next::proto::sms::BackendHosting::NodeLocal as i32,
             credential_ref: String::new(),
@@ -142,14 +142,14 @@ async fn protocol_keyword_filter_server_drops_remote_candidates() {
     let remote = BackendInstance {
         spec: spear_next::proto::sms::BackendSpec {
             name: "openai".to_string(),
-            kind: "stub".to_string(),
+            api_profile: "stub".to_string(),
             operations: vec!["chat_completions".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 100,
             priority: 0,
             base_url: "https://api.openai.com/v1".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt".to_string(),
             hosting: spear_next::proto::sms::BackendHosting::Remote as i32,
             credential_ref: String::new(),
@@ -171,7 +171,7 @@ async fn protocol_keyword_filter_server_drops_remote_candidates() {
         Some(hub),
     );
 
-    let req = CanonicalRequestEnvelope {
+    let req = AiRequest {
         version: 1,
         request_id: "req-1".to_string(),
         operation: Operation::ChatCompletions,
@@ -194,13 +194,7 @@ async fn protocol_keyword_filter_server_drops_remote_candidates() {
         extra: std::collections::HashMap::new(),
     };
 
-    let router = Arc::new(router);
-    let req_cloned = req.clone();
-    let router_cloned = router.clone();
-    let inst = tokio::task::spawn_blocking(move || router_cloned.route(&req_cloned))
-        .await
-        .unwrap()
-        .unwrap();
+    let inst = router.route(&req).await.unwrap();
     assert_eq!(inst.spec.name, local.spec.name);
 
     server.abort();

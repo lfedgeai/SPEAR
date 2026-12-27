@@ -20,6 +20,7 @@ pub(crate) struct AdminTaskInstanceRow {
     pub(crate) updated_at_ms: i64,
     pub(crate) last_seen_ms: i64,
     pub(crate) current_execution_id: String,
+    pub(crate) bootstrapped: bool,
 }
 
 pub(crate) fn task_instance_row(
@@ -42,6 +43,9 @@ pub(crate) fn task_instance_row(
         current_execution_id: detail
             .map(|inst| inst.current_execution_id.clone())
             .unwrap_or(summary.current_execution_id),
+        bootstrapped: detail
+            .map(|inst| inst.bootstrapped)
+            .unwrap_or(summary.bootstrapped),
     }
 }
 
@@ -63,6 +67,7 @@ pub(crate) struct AdminInstanceDetail {
     pub(crate) updated_at_ms: i64,
     pub(crate) last_seen_ms: i64,
     pub(crate) current_execution_id: String,
+    pub(crate) bootstrapped: bool,
     pub(crate) metadata: HashMap<String, String>,
 }
 
@@ -76,6 +81,7 @@ pub(crate) fn instance_to_detail(instance: Instance) -> AdminInstanceDetail {
         updated_at_ms: instance.updated_at_ms,
         last_seen_ms: instance.last_seen_ms,
         current_execution_id: instance.current_execution_id,
+        bootstrapped: instance.bootstrapped,
         metadata: instance.metadata,
     }
 }
@@ -115,6 +121,9 @@ pub(crate) struct AdminExecutionSummaryListResponse {
     pub(crate) success: bool,
     pub(crate) executions: Vec<AdminExecutionSummaryRow>,
     pub(crate) next_page_token: String,
+    pub(crate) retention_limited: bool,
+    pub(crate) evicted_before_started_at_ms: i64,
+    pub(crate) retention_limit: i32,
     pub(crate) message: Option<String>,
 }
 
@@ -242,6 +251,7 @@ mod tests {
             status: 0,
             last_seen_ms: 11,
             current_execution_id: "from-summary".to_string(),
+            bootstrapped: false,
         };
         let detail = Instance {
             instance_id: "inst-1".to_string(),
@@ -252,6 +262,7 @@ mod tests {
             updated_at_ms: 30,
             last_seen_ms: 40,
             current_execution_id: "from-detail".to_string(),
+            bootstrapped: true,
             metadata: HashMap::from([("owner".to_string(), "team-a".to_string())]),
         };
 

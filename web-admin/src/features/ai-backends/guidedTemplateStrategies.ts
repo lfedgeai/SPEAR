@@ -1,3 +1,6 @@
+// Resolve local UI messages at invocation time, not module initialization.
+// 本地界面文案在调用时解析，不在模块初始化时固化。
+import { i18n } from '../../i18n'
 /**
  * Guided-template validation and payload strategy registry.
  * Guided template 的校验、payload 与 placement 策略注册表。
@@ -7,11 +10,8 @@ import type { WriteAiBackendInput } from '@/api/ai-backends'
 import type { NodeSummary } from '@/api/types'
 
 import type { PlacementPolicyInput } from './AiBackendEditorForm'
-import { defaultsForKind } from './AiBackendEditorForm'
-import {
-  AI_BACKEND_PROVIDER_FAMILIES,
-  canonicalizeProviderFamily,
-} from './backendFamilyRegistry'
+import { defaultsForProfile } from './AiBackendEditorForm'
+import { AI_BACKEND_PROVIDERS, validateProfileCapabilities } from './backendProfiles'
 import {
   isGuidedTemplateFieldRequired,
   isGuidedTemplateFieldVisible,
@@ -39,7 +39,7 @@ type GuidedTemplateStrategy = {
 }
 
 function buildTemplateDefaults(template: GuidedAiBackendTemplatePreset) {
-  const defaults = defaultsForKind(template.hosting, template.provider, template.backend_kind)
+  const defaults = defaultsForProfile(template.hosting, template.provider_name, template.api_profile)
   return {
     operations: template.defaults_override?.operations ?? defaults.operations,
     features:
@@ -72,22 +72,30 @@ function validateGuidedTemplateForm(
     }
   }
 
-  requireField('display_name', 'Display name is required')
-  requireField('model', 'Model is required')
-  requireField('base_url', 'Base URL is required')
-  requireField('node_uuid', 'Target node is required')
+  requireField('display_name', i18n.t('ai-backends:message_display_name_is_required'))
+  requireField('provider_name', i18n.t('ai-backends:message_provider_name_is_required'))
+  requireField('model', i18n.t('ai-backends:message_model_is_required'))
+  requireField('base_url', i18n.t('ai-backends:message_base_url_is_required'))
+  requireField('node_uuid', i18n.t('ai-backends:message_target_node_is_required'))
+  if (isGuidedTemplateFieldVisible(template, 'provider_name') &&
+      form.provider_name.trim() &&
+      !/^[a-z0-9][a-z0-9._-]*$/.test(form.provider_name.trim())) {
+    errors.push(i18n.t('ai-backends:message_provider_must_be_a_lowercase_identifier'))
+  }
+  const defaults = buildTemplateDefaults(template)
+  errors.push(...validateProfileCapabilities(template.api_profile, defaults.operations, defaults.transports))
 
   if (isGuidedTemplateFieldVisible(template, 'base_url') && form.base_url.trim()) {
     if (!isValidHttpUrl(form.base_url.trim())) {
-      errors.push('Base URL must be a valid http(s) URL')
+      errors.push(i18n.t('ai-backends:message_base_url_must_be_a_valid_http_s_url'))
     }
   }
   if (nodes.length === 0) {
-    errors.push('At least one node is required to create placement')
+    errors.push(i18n.t('ai-backends:message_at_least_one_node_is_required_to_create_placement'))
   }
   if (isGuidedTemplateFieldVisible(template, 'model_url') && form.model_url.trim()) {
     if (!isValidHttpUrl(form.model_url.trim())) {
-      errors.push('Model URL must be a valid http(s) URL')
+      errors.push(i18n.t('ai-backends:message_model_url_must_be_a_valid_http_s_url'))
     }
   }
   if (
@@ -95,7 +103,7 @@ function validateGuidedTemplateForm(
     !form.model_url.trim() &&
     !form.model_path.trim()
   ) {
-    errors.push('Model URL or Model Path is required for llama.cpp')
+    errors.push(i18n.t('ai-backends:message_model_url_or_model_path_is_required_for_llama_cpp'))
   }
 
   return errors
@@ -108,10 +116,10 @@ function buildGuidedTemplateBasePayload(
   const defaults = buildTemplateDefaults(template)
   return {
     display_name: form.display_name.trim(),
-    provider: canonicalizeProviderFamily(template.provider, template.hosting),
+    provider_name: (form.provider_name || template.provider_name).trim(),
     model: form.model.trim(),
     hosting: template.hosting,
-    backend_kind: template.backend_kind,
+    api_profile: template.api_profile,
     desired_state: 'enabled',
     spec: {
       base_url: form.base_url.trim() || undefined,
@@ -142,8 +150,11 @@ function buildSingleNodePlacementPolicy(form: GuidedTemplateFormState): Placemen
   }
 }
 
-const GUIDED_TEMPLATE_STRATEGIES: Record<GuidedAiBackendTemplatePreset['strategy_id'], GuidedTemplateStrategy> = {
-  structured_openai_remote: {
+const GUIDED_TEMPLATE_STRATEGIES: Record<
+  GuidedAiBackendTemplatePreset['strategy_id'],
+  GuidedTemplateStrategy
+> = {
+  structured_remote: {
     validate: validateGuidedTemplateForm,
     buildPayload: (template, form) => {
       const defaults = buildTemplateDefaults(template)
@@ -151,7 +162,6 @@ const GUIDED_TEMPLATE_STRATEGIES: Record<GuidedAiBackendTemplatePreset['strategy
       return {
         ...basePayload,
         remote: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
           config: {
             base_url: form.base_url.trim() || undefined,
             credential_ref: form.credential_ref.trim() || undefined,
@@ -161,42 +171,8 @@ const GUIDED_TEMPLATE_STRATEGIES: Record<GuidedAiBackendTemplatePreset['strategy
           },
         },
         spec: {
-          operations: [],
-          features: [],
-          transports: [],
-        },
-      }
-    },
-    buildPlacementPolicy: (_template, _form, nodes) => buildAllNodesPlacementPolicy(nodes),
-  },
-  top_level_remote: {
-    validate: validateGuidedTemplateForm,
-    buildPayload: (template, form) => {
-      const basePayload = buildGuidedTemplateBasePayload(template, form)
-      return {
-        ...basePayload,
-        credential_ref: form.credential_ref.trim() || undefined,
-      }
-    },
-    buildPlacementPolicy: (_template, _form, nodes) => buildAllNodesPlacementPolicy(nodes),
-  },
-  structured_ollama_remote: {
-    validate: validateGuidedTemplateForm,
-    buildPayload: (template, form) => {
-      const defaults = buildTemplateDefaults(template)
-      const basePayload = buildGuidedTemplateBasePayload(template, form)
-      return {
-        ...basePayload,
-        remote: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.OLLAMA,
-          config: {
-            base_url: form.base_url.trim() || undefined,
-            operations: defaults.operations,
-            features: defaults.features,
-            transports: defaults.transports,
-          },
-        },
-        spec: {
+          ...basePayload.spec,
+          base_url: undefined,
           operations: [],
           features: [],
           transports: [],
@@ -212,7 +188,7 @@ const GUIDED_TEMPLATE_STRATEGIES: Record<GuidedAiBackendTemplatePreset['strategy
       return {
         ...basePayload,
         local: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+          runtime: AI_BACKEND_PROVIDERS.LLAMACPP,
           config: {
             model_url: form.model_url.trim() || undefined,
             model_path: form.model_path.trim() || undefined,
@@ -229,8 +205,8 @@ const GUIDED_TEMPLATE_STRATEGIES: Record<GuidedAiBackendTemplatePreset['strategy
       return {
         ...basePayload,
         local: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.VLLM,
-          config: {},
+          runtime: AI_BACKEND_PROVIDERS.VLLM,
+          config: { mode: 'external_endpoint' },
         },
       }
     },
@@ -250,7 +226,11 @@ export function buildGuidedTemplatePlacementPolicy(
   form: GuidedTemplateFormState,
   nodes: NodeSummary[],
 ): PlacementPolicyInput {
-  return GUIDED_TEMPLATE_STRATEGIES[template.strategy_id].buildPlacementPolicy(template, form, nodes)
+  return GUIDED_TEMPLATE_STRATEGIES[template.strategy_id].buildPlacementPolicy(
+    template,
+    form,
+    nodes,
+  )
 }
 
 export function resolveGuidedTemplateValidationErrors(

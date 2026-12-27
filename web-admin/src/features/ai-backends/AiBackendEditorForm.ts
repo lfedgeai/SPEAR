@@ -1,3 +1,6 @@
+// Resolve local UI messages at invocation time, not module initialization.
+// 本地界面文案在调用时解析，不在模块初始化时固化。
+import { i18n } from '../../i18n'
 /**
  * AI backend editor form state, defaults, and serialization helpers.
  * AI backend 编辑表单的状态、默认值与序列化辅助逻辑。
@@ -7,23 +10,20 @@ import type {
   AiBackendSummary,
   AiBackendDesiredState,
   AiBackendHosting,
-  AiBackendRemoteInput,
   WriteAiBackendInput,
 } from '@/api/ai-backends'
 import type { NodeSummary } from '@/api/types'
 import {
-  AI_BACKEND_PROVIDER_FAMILIES,
-  BACKEND_FAMILY_BASE_DEFAULTS,
-  BACKEND_FAMILY_OPTIONS,
-  BACKEND_FAMILY_PROVIDER_DEFAULTS,
-  canonicalizeProviderFamily,
-  LOCAL_PROVIDER_FAMILY_OPTIONS,
-  OPENAI_COMPATIBLE_REMOTE_PROVIDER_FAMILIES,
-  REMOTE_PROVIDER_FAMILY_OPTIONS,
-  resolveCanonicalProviderFamily,
-  STRUCTURED_REMOTE_PROVIDER_FAMILIES,
-  type BackendKindDefaults,
-} from './backendFamilyRegistry'
+  AI_BACKEND_PROVIDERS,
+  AI_BACKEND_API_PROFILES,
+  API_PROFILE_BASE_DEFAULTS,
+  API_PROFILE_OPTIONS,
+  API_PROFILE_PROVIDER_DEFAULTS,
+  validateProfileCapabilities,
+  LOCAL_PROVIDER_OPTIONS,
+  REMOTE_PROVIDER_OPTIONS,
+  type BackendProfileDefaults,
+} from './backendProfiles'
 
 export type PlacementScope = 'all_nodes' | 'single_node' | 'selected_nodes'
 
@@ -37,10 +37,10 @@ export type PlacementPolicyInput = {
 
 export type AiBackendEditorFormState = {
   display_name: string
-  provider: string
+  provider_name: string
   model: string
   hosting: AiBackendHosting
-  backend_kind: string
+  api_profile: string
   credential_ref: string
   desired_state: AiBackendDesiredState
   base_url: string
@@ -76,9 +76,8 @@ export const OPERATION_OPTIONS: string[] = [
 ]
 
 export function providerOptionsForHosting(hosting: AiBackendHosting, currentProvider?: string) {
-  const base =
-    hosting === 'local' ? [...LOCAL_PROVIDER_FAMILY_OPTIONS] : [...REMOTE_PROVIDER_FAMILY_OPTIONS]
-  const normalizedCurrent = canonicalizeProviderFamily(currentProvider || '', hosting)
+  const base = hosting === 'local' ? [...LOCAL_PROVIDER_OPTIONS] : [...REMOTE_PROVIDER_OPTIONS]
+  const normalizedCurrent = (currentProvider || '').trim()
   if (normalizedCurrent && !base.includes(normalizedCurrent)) {
     return [normalizedCurrent, ...base]
   }
@@ -86,42 +85,41 @@ export function providerOptionsForHosting(hosting: AiBackendHosting, currentProv
 }
 
 export function defaultProviderForHosting(hosting: AiBackendHosting): string {
-  return hosting === 'local'
-    ? AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-    : AI_BACKEND_PROVIDER_FAMILIES.OPENAI
+  return hosting === 'local' ? AI_BACKEND_PROVIDERS.LLAMACPP : AI_BACKEND_PROVIDERS.OPENAI
 }
 
-export function backendKindOptionsFor(
-  hosting: AiBackendHosting,
-  provider: string,
-  currentKind?: string,
-) {
-  const canonicalProvider = canonicalizeProviderFamily(provider, hosting)
-  const options: string[] = [...(BACKEND_FAMILY_OPTIONS[hosting][canonicalProvider] || [])]
-  const normalizedCurrent = (currentKind || '').trim()
+export function apiProfileOptionsFor(hosting: AiBackendHosting, currentProfile?: string) {
+  const options: string[] = [...API_PROFILE_OPTIONS[hosting]]
+  const normalizedCurrent = (currentProfile || '').trim()
   if (normalizedCurrent && !options.includes(normalizedCurrent)) {
     return [normalizedCurrent, ...options]
   }
   return options
 }
 
-export function defaultBackendKindFor(hosting: AiBackendHosting, provider: string) {
-  return backendKindOptionsFor(hosting, provider)[0] || ''
+export function defaultApiProfileFor(hosting: AiBackendHosting, provider: string) {
+  const preset = API_PROFILE_PROVIDER_DEFAULTS[hosting]?.[provider]
+  // Profile priority is explicit; adding preset data must not change the default operation.
+  // Profile 优先级显式定义，新增预设数据不能改变默认操作类型。
+  const profiles = API_PROFILE_OPTIONS[hosting]
+  return profiles.find((profile) => preset?.[profile]) || profiles[0] || ''
 }
 
-export function defaultsForKind(
+export function defaultsForProfile(
   hosting: AiBackendHosting,
   provider: string,
-  kind: string,
-): BackendKindDefaults {
-  const canonicalProvider = canonicalizeProviderFamily(provider, hosting)
-  const base = BACKEND_FAMILY_BASE_DEFAULTS[kind as keyof typeof BACKEND_FAMILY_BASE_DEFAULTS]
+  apiProfile: string,
+): BackendProfileDefaults {
+  const providerName = provider.trim()
+  const base = API_PROFILE_BASE_DEFAULTS[apiProfile as keyof typeof API_PROFILE_BASE_DEFAULTS]
   const providerDefaults =
-    BACKEND_FAMILY_PROVIDER_DEFAULTS[hosting]?.[canonicalProvider]?.[
-      kind as keyof (typeof BACKEND_FAMILY_PROVIDER_DEFAULTS)[AiBackendHosting][string]
+    API_PROFILE_PROVIDER_DEFAULTS[hosting]?.[providerName]?.[
+      apiProfile as keyof (typeof API_PROFILE_PROVIDER_DEFAULTS)[AiBackendHosting][string]
     ]
-  if (base && providerDefaults) {
+  if (base) {
     return {
+      base_url: '',
+      model: '',
       ...base,
       ...providerDefaults,
     }
@@ -164,61 +162,16 @@ function optionalNumberString(value?: number | null): string {
   return value === undefined || value === null ? '' : String(value)
 }
 
-function isOpenAiRemoteInput(
-  value?: AiBackendRemoteInput,
-): value is Extract<
-  AiBackendRemoteInput,
-  { provider_family: typeof AI_BACKEND_PROVIDER_FAMILIES.OPENAI }
-> {
-  return value?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.OPENAI
-}
-
-function isOllamaRemoteInput(
-  value?: AiBackendRemoteInput,
-): value is Extract<
-  AiBackendRemoteInput,
-  { provider_family: typeof AI_BACKEND_PROVIDER_FAMILIES.OLLAMA }
-> {
-  return value?.provider_family === AI_BACKEND_PROVIDER_FAMILIES.OLLAMA
-}
-
-function usesStructuredRemoteProviderInput(provider: string): boolean {
-  return STRUCTURED_REMOTE_PROVIDER_FAMILIES.has(canonicalizeProviderFamily(provider, 'remote'))
-}
-
-function usesOpenAiCompatibleRemoteProviderInput(provider: string): boolean {
-  return OPENAI_COMPATIBLE_REMOTE_PROVIDER_FAMILIES.has(
-    canonicalizeProviderFamily(provider, 'remote'),
-  )
-}
-
-function isSupportedProviderForHosting(hosting: AiBackendHosting, provider: string): boolean {
-  const normalizedProvider = canonicalizeProviderFamily(provider, hosting)
-  const supportedProviders =
-    hosting === 'local' ? LOCAL_PROVIDER_FAMILY_OPTIONS : REMOTE_PROVIDER_FAMILY_OPTIONS
-  return supportedProviders.includes(normalizedProvider)
-}
-
-function isSupportedKindForProvider(
-  hosting: AiBackendHosting,
-  provider: string,
-  backendKind: string,
-): boolean {
-  const normalizedProvider = canonicalizeProviderFamily(provider, hosting)
-  const normalizedKind = backendKind.trim()
-  return backendKindOptionsFor(hosting, normalizedProvider).includes(normalizedKind)
-}
-
 export function emptyForm(hosting: AiBackendHosting = 'remote'): AiBackendEditorFormState {
   const provider = defaultProviderForHosting(hosting)
-  const backendKind = defaultBackendKindFor(hosting, provider)
-  const defaults = defaultsForKind(hosting, provider, backendKind)
+  const apiProfile = defaultApiProfileFor(hosting, provider)
+  const defaults = defaultsForProfile(hosting, provider, apiProfile)
   return {
     display_name: '',
-    provider,
+    provider_name: provider,
     model: '',
     hosting,
-    backend_kind: backendKind,
+    api_profile: apiProfile,
     credential_ref: '',
     desired_state: 'enabled',
     base_url: defaults.base_url,
@@ -248,64 +201,29 @@ export function formFromBackend(backend?: AiBackendSummary | null): AiBackendEdi
   if (!backend) return emptyForm()
   const metadata = JSON.stringify(backend.metadata || {}, null, 2)
   const resolvedHosting = backend.hosting === 'local' ? 'local' : 'remote'
-  const normalizedProvider = resolveCanonicalProviderFamily({
-    hosting: resolvedHosting,
-    provider: backend.provider,
-    remote_provider_family: backend.remote?.provider_family,
-    local_provider_family: backend.local?.provider_family,
-  })
-  const localProvider =
-    backend.local && backend.local.provider_family === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-      ? backend.local
-      : undefined
-  const remoteOpenAi = isOpenAiRemoteInput(backend.remote) ? backend.remote : undefined
-  const remoteOllama = isOllamaRemoteInput(backend.remote) ? backend.remote : undefined
-  const resolvedCredentialRef = usesStructuredRemoteProviderInput(normalizedProvider)
-    ? remoteOpenAi?.config.credential_ref || ''
-    : backend.credential_ref || backend.spec?.credential_ref || ''
-  const resolvedBaseUrl = usesStructuredRemoteProviderInput(normalizedProvider)
-    ? remoteOpenAi?.config.base_url || remoteOllama?.config.base_url || ''
-    : backend.spec?.base_url || ''
-  const resolvedOperations = usesStructuredRemoteProviderInput(normalizedProvider)
-    ? remoteOpenAi?.config.operations || remoteOllama?.config.operations
-    : backend.spec?.operations
-  const resolvedFeatures = usesStructuredRemoteProviderInput(normalizedProvider)
-    ? remoteOpenAi?.config.features || remoteOllama?.config.features
-    : backend.spec?.features
-  const resolvedTransports = usesStructuredRemoteProviderInput(normalizedProvider)
-    ? remoteOpenAi?.config.transports || remoteOllama?.config.transports
-    : backend.spec?.transports
-  const resolvedModelUrl =
-    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-      ? optionalString(localProvider?.config.model_url)
-      : ''
-  const resolvedModelPath =
-    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-      ? optionalString(localProvider?.config.model_path)
-      : ''
-  const resolvedSkipDownload =
-    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-      ? (localProvider?.config.skip_download ?? false)
-      : false
-  const resolvedDownloadTimeout =
-    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-      ? optionalNumberString(localProvider?.config.download_timeout_s)
-      : ''
-  const resolvedThreads =
-    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-      ? optionalNumberString(localProvider?.config.threads)
-      : ''
-  const resolvedCtxSize =
-    normalizedProvider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
-      ? optionalNumberString(localProvider?.config.ctx_size)
-      : ''
+  const remote = backend.remote?.config
+  const local = backend.local?.runtime === 'llamacpp' ? backend.local.config : undefined
+  const normalizedProvider = backend.provider_name
+  const resolvedCredentialRef = optionalString(remote?.credential_ref ?? backend.credential_ref)
+  const resolvedBaseUrl = optionalString(remote?.base_url ?? backend.spec?.base_url)
+  const resolvedOperations = remote?.operations ?? backend.spec?.operations
+  const resolvedFeatures = remote?.features ?? backend.spec?.features
+  const resolvedTransports = remote?.transports ?? backend.spec?.transports
+  const resolvedModelUrl = optionalString(local?.model_url)
+  const resolvedModelPath = optionalString(local?.model_path)
+  const resolvedSkipDownload = local?.skip_download ?? false
+  const resolvedDownloadTimeout = optionalNumberString(local?.download_timeout_s)
+  const resolvedThreads = optionalNumberString(local?.threads)
+  const resolvedCtxSize = optionalNumberString(local?.ctx_size)
   return {
     display_name: backend.display_name || '',
-    provider: normalizedProvider,
+    provider_name: normalizedProvider,
     model: backend.model || '',
     hosting: resolvedHosting,
-    backend_kind:
-      backend.backend_kind || backend.spec?.kind || defaultBackendKindFor(resolvedHosting, normalizedProvider),
+    api_profile:
+      backend.api_profile ||
+      backend.spec?.api_profile ||
+      defaultApiProfileFor(resolvedHosting, normalizedProvider),
     credential_ref: resolvedCredentialRef,
     desired_state: backend.desired_state === 'disabled' ? 'disabled' : 'enabled',
     base_url: resolvedBaseUrl,
@@ -355,12 +273,12 @@ export function parseLabels(value: string): Record<string, string> {
     if (!trimmed) continue
     const sep = trimmed.indexOf('=')
     if (sep <= 0) {
-      throw new Error(`Invalid label line: ${trimmed}`)
+      throw new Error(i18n.t('ai-backends:format_invalid_label_line_v0', { v0: trimmed }))
     }
     const key = trimmed.slice(0, sep).trim()
     const labelValue = trimmed.slice(sep + 1).trim()
     if (!key) {
-      throw new Error(`Invalid label line: ${trimmed}`)
+      throw new Error(i18n.t('ai-backends:format_invalid_label_line_v0', { v0: trimmed }))
     }
     labels[key] = labelValue
   }
@@ -372,14 +290,14 @@ export function parseMetadata(value: string): Record<string, unknown> {
   if (!trimmed) return {}
   const parsed = JSON.parse(trimmed) as unknown
   if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
-    throw new Error('Metadata must be a JSON object')
+    throw new Error(i18n.t('ai-backends:message_metadata_must_be_a_json_object'))
   }
   return parsed as Record<string, unknown>
 }
 
 export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInput {
-  if (!isSupportedProviderForHosting(form.hosting, form.provider)) {
-    throw new Error(`Unsupported provider for ${form.hosting} backends: ${form.provider.trim()}`)
+  if (!isValidProviderName(form.provider_name)) {
+    throw new Error(i18n.t('ai-backends:message_provider_must_be_a_lowercase_identifier'))
   }
   const metadata = parseMetadata(form.metadata)
   const deleteMetadataKeys = (keys: string[]) => {
@@ -389,10 +307,10 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
   }
   const basePayload: WriteAiBackendInput = {
     display_name: form.display_name.trim(),
-    provider: canonicalizeProviderFamily(form.provider.trim(), form.hosting),
+    provider_name: form.provider_name.trim(),
     model: form.model.trim(),
     hosting: form.hosting,
-    backend_kind: form.backend_kind.trim(),
+    api_profile: form.api_profile.trim(),
     credential_ref: form.credential_ref.trim() || undefined,
     desired_state: form.desired_state,
     spec: {
@@ -407,7 +325,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
     metadata,
   }
 
-  if (form.hosting === 'local' && form.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP) {
+  if (form.hosting === 'local' && form.api_profile === AI_BACKEND_API_PROFILES.LLAMACPP) {
     deleteMetadataKeys([
       'model_url',
       'model_path',
@@ -424,7 +342,7 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
     return {
       ...basePayload,
       local: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+        runtime: 'llamacpp',
         config: {
           model_url: form.model_url.trim() || undefined,
           model_path: form.model_path.trim() || undefined,
@@ -439,18 +357,18 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
     }
   }
 
-  if (form.hosting === 'local' && form.provider === AI_BACKEND_PROVIDER_FAMILIES.VLLM) {
+  if (form.hosting === 'local' && form.api_profile === AI_BACKEND_API_PROFILES.VLLM) {
     deleteMetadataKeys(['mode', 'managed_externally'])
     return {
       ...basePayload,
       local: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.VLLM,
-        config: {},
+        runtime: 'vllm',
+        config: { mode: 'external_endpoint' },
       },
     }
   }
 
-  if (form.hosting === 'remote' && usesOpenAiCompatibleRemoteProviderInput(form.provider)) {
+  if (form.hosting === 'remote') {
     return {
       ...basePayload,
       credential_ref: undefined,
@@ -462,33 +380,9 @@ export function buildPayload(form: AiBackendEditorFormState): WriteAiBackendInpu
         transports: [],
       },
       remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: {
           base_url: form.base_url.trim() || undefined,
           credential_ref: form.credential_ref.trim() || undefined,
-          operations: splitCsv(form.operations),
-          features: splitCsv(form.features),
-          transports: splitCsv(form.transports),
-        },
-      },
-    }
-  }
-
-  if (form.hosting === 'remote' && form.provider === AI_BACKEND_PROVIDER_FAMILIES.OLLAMA) {
-    return {
-      ...basePayload,
-      credential_ref: undefined,
-      spec: {
-        ...basePayload.spec,
-        base_url: undefined,
-        operations: [],
-        features: [],
-        transports: [],
-      },
-      remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OLLAMA,
-        config: {
-          base_url: form.base_url.trim() || undefined,
           operations: splitCsv(form.operations),
           features: splitCsv(form.features),
           transports: splitCsv(form.transports),
@@ -509,6 +403,12 @@ function isValidHttpUrl(value: string): boolean {
   }
 }
 
+// Match the backend identity grammar without maintaining a vendor whitelist.
+// 与后端身份格式保持一致，不维护厂商白名单。
+function isValidProviderName(value: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]*$/.test(value.trim())
+}
+
 export function validateForm(
   form: AiBackendEditorFormState,
   options?: { isEditing?: boolean; nodes?: NodeSummary[] },
@@ -516,68 +416,75 @@ export function validateForm(
   const errors: string[] = []
   const isEditing = !!options?.isEditing
   const nodes = options?.nodes || []
-  if (!form.display_name.trim()) errors.push('Display name is required')
-  if (!form.provider.trim()) errors.push('Provider is required')
-  if (form.provider.trim() && !isSupportedProviderForHosting(form.hosting, form.provider)) {
-    errors.push(`Provider ${form.provider.trim()} is not supported for ${form.hosting} backends`)
+  if (!form.display_name.trim()) errors.push(i18n.t('ai-backends:message_display_name_is_required'))
+  if (!form.provider_name.trim()) errors.push(i18n.t('ai-backends:message_provider_is_required'))
+  if (form.provider_name.trim() && !isValidProviderName(form.provider_name)) {
+    errors.push(i18n.t('ai-backends:message_provider_must_be_a_lowercase_identifier'))
   }
-  if (!form.model.trim()) errors.push('Model is required')
-  if (!form.backend_kind.trim()) errors.push('Backend family is required')
+  if (!form.model.trim()) errors.push(i18n.t('ai-backends:message_model_is_required'))
+  if (!form.api_profile.trim()) errors.push(i18n.t('ai-backends:message_api_profile_is_required'))
   if (
-    form.provider.trim() &&
-    form.backend_kind.trim() &&
-    isSupportedProviderForHosting(form.hosting, form.provider) &&
-    !isSupportedKindForProvider(form.hosting, form.provider, form.backend_kind)
+    form.api_profile.trim() &&
+    !API_PROFILE_OPTIONS[form.hosting].some((profile) => profile === form.api_profile)
   ) {
     errors.push(
-      `Backend family ${form.backend_kind.trim()} is not supported for provider ${form.provider.trim()}`,
+      i18n.t('ai-backends:format_api_profile_v0_is_not_supported_for_v1_hosting', { v0: form.api_profile.trim(), v1: form.hosting }),
     )
   }
-if (form.hosting === 'local' &&
-    form.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP &&
+  if (
+    form.hosting === 'local' &&
+    form.api_profile === AI_BACKEND_API_PROFILES.LLAMACPP &&
     !form.model_url.trim() &&
     !form.model_path.trim()
   ) {
-    errors.push('Model URL or Model Path is required for local llamacpp backends')
+    errors.push(i18n.t('ai-backends:message_model_url_or_model_path_is_required_for_local_llamacpp_backends'))
   }
-  if (splitCsv(form.operations).length === 0) errors.push('At least one operation is required')
-  if (splitCsv(form.transports).length === 0) errors.push('At least one transport is required')
+  errors.push(...validateProfileCapabilities(
+    form.api_profile, splitCsv(form.operations), splitCsv(form.transports),
+  ))
 
   const baseUrl = form.base_url.trim()
   if (form.hosting === 'remote' && !baseUrl) {
-    errors.push('Base URL is required for remote backends')
+    errors.push(i18n.t('ai-backends:message_base_url_is_required_for_remote_backends'))
+  } else if (form.api_profile === AI_BACKEND_API_PROFILES.VLLM && !baseUrl) {
+    errors.push(i18n.t('ai-backends:message_existing_endpoint_is_required_for_vllm_managed_process_launch_is_not_supported'))
   } else if (baseUrl && !isValidHttpUrl(baseUrl)) {
-    errors.push('Base URL must be a valid http(s) URL')
+    errors.push(i18n.t('ai-backends:message_base_url_must_be_a_valid_http_s_url'))
   }
   if (form.model_url.trim() && !isValidHttpUrl(form.model_url.trim())) {
-    errors.push('Model URL must be a valid http(s) URL')
+    errors.push(i18n.t('ai-backends:message_model_url_must_be_a_valid_http_s_url'))
   }
-  const integerFields: Array<{ label: string; value: string; nonNegative?: boolean; positive?: boolean }> = [
-    { label: 'Download timeout', value: form.download_timeout_s, positive: true },
-    { label: 'Threads', value: form.threads, positive: true },
-    { label: 'Context size', value: form.ctx_size, positive: true },
+  const integerFields: Array<{
+    label: string
+    value: string
+    nonNegative?: boolean
+    positive?: boolean
+  }> = [
+    { label: i18n.t('ai-backends:message_download_timeout'), value: form.download_timeout_s, positive: true },
+    { label: i18n.t('ai-backends:message_threads'), value: form.threads, positive: true },
+    { label: i18n.t('ai-backends:message_context_size'), value: form.ctx_size, positive: true },
   ]
   for (const field of integerFields) {
     const trimmed = field.value.trim()
     if (!trimmed) continue
     const parsed = Number(trimmed)
     if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
-      errors.push(`${field.label} must be an integer`)
+      errors.push(i18n.t('ai-backends:format_v0_must_be_an_integer', { v0: field.label }))
       continue
     }
     if (field.positive && parsed <= 0) {
-      errors.push(`${field.label} must be greater than 0`)
+      errors.push(i18n.t('ai-backends:format_v0_must_be_greater_than_0', { v0: field.label }))
     }
   }
 
   const weight = Number(form.weight)
   if (!Number.isFinite(weight) || !Number.isInteger(weight) || weight < 0) {
-    errors.push('Weight must be a non-negative integer')
+    errors.push(i18n.t('ai-backends:message_weight_must_be_a_non_negative_integer'))
   }
 
   const priority = Number(form.priority)
   if (!Number.isFinite(priority) || !Number.isInteger(priority)) {
-    errors.push('Priority must be an integer')
+    errors.push(i18n.t('ai-backends:message_priority_must_be_an_integer'))
   }
 
   try {
@@ -594,21 +501,25 @@ if (form.hosting === 'local' &&
 
   if (!isEditing) {
     if (nodes.length === 0) {
-      errors.push('At least one node is required to create placement')
+      errors.push(i18n.t('ai-backends:message_at_least_one_node_is_required_to_create_placement'))
     } else if (form.placement_scope === 'single_node' && !form.placement_node_uuid.trim()) {
-      errors.push('Single node placement requires a selected node')
+      errors.push(i18n.t('ai-backends:message_single_node_placement_requires_a_selected_node'))
     } else if (
       form.placement_scope === 'selected_nodes' &&
       splitCsv(form.placement_node_uuids).length === 0
     ) {
-      errors.push('Selected nodes placement requires at least one node')
+      errors.push(i18n.t('ai-backends:message_selected_nodes_placement_requires_at_least_one_node'))
     }
 
     const placementWeight = form.placement_weight_override.trim()
     if (placementWeight) {
       const weightOverride = Number(placementWeight)
-      if (!Number.isFinite(weightOverride) || !Number.isInteger(weightOverride) || weightOverride < 0) {
-        errors.push('Placement weight override must be a non-negative integer')
+      if (
+        !Number.isFinite(weightOverride) ||
+        !Number.isInteger(weightOverride) ||
+        weightOverride < 0
+      ) {
+        errors.push(i18n.t('ai-backends:message_placement_weight_override_must_be_a_non_negative_integer'))
       }
     }
 
@@ -616,7 +527,7 @@ if (form.hosting === 'local' &&
     if (placementPriority) {
       const priorityOverride = Number(placementPriority)
       if (!Number.isFinite(priorityOverride) || !Number.isInteger(priorityOverride)) {
-        errors.push('Placement priority override must be an integer')
+        errors.push(i18n.t('ai-backends:message_placement_priority_override_must_be_an_integer'))
       }
     }
   }

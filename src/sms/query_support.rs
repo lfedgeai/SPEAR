@@ -1,11 +1,11 @@
+use std::collections::HashSet;
+
 use crate::proto::sms::{
     execution_index_service_client::ExecutionIndexServiceClient,
-    task_service_client::TaskServiceClient, GetTaskRequest, InstanceSummary,
+    task_service_client::TaskServiceClient, GetTaskRequest, GetTaskResponse, InstanceSummary,
     ListTaskInstancesRequest,
 };
 use crate::sms::config::SmsConfig;
-
-pub(crate) const MAX_TASK_INSTANCE_SCAN_PAGES: usize = 10;
 
 pub(crate) fn instance_projection_stale_after_ms(config: &SmsConfig) -> i64 {
     (config.heartbeat_timeout as i64)
@@ -27,9 +27,17 @@ pub(crate) fn instance_is_active_and_fresh(
     )
 }
 
-// Several admin/runtime paths need a bounded scan across the task instance pages.
-// Keep the pagination guard and token handling in one place so callers focus on
+/// Check whether a `GetTask` read model actually carries a task snapshot.
+/// 检查 `GetTask` 读模型里是否真的携带了 task 快照。
+fn get_task_response_contains_task(resp: GetTaskResponse) -> bool {
+    resp.found && resp.item.and_then(|item| item.task).is_some()
+}
+
+// Several admin/runtime paths need a complete scan across the task instance pages.
+// Keep the pagination loop and token-progress guard in one place so callers focus on
 // filtering/aggregation rather than reimplementing the scan loop.
+// 多个管理面/运行时路径需要完整扫描 task 实例分页；这里统一维护翻页循环和 token 前进保护，
+// 避免调用方重复实现并静默漏读数据。
 pub(crate) async fn collect_task_instances_bounded(
     client: &mut ExecutionIndexServiceClient<tonic::transport::Channel>,
     task_id: &str,
@@ -37,8 +45,9 @@ pub(crate) async fn collect_task_instances_bounded(
 ) -> Result<Vec<InstanceSummary>, tonic::Status> {
     let mut page_token = String::new();
     let mut out = Vec::new();
+    let mut seen_page_tokens = HashSet::new();
 
-    for _ in 0..MAX_TASK_INSTANCE_SCAN_PAGES {
+    loop {
         let resp = client
             .list_task_instances(tonic::Request::new(ListTaskInstancesRequest {
                 task_id: task_id.to_string(),
@@ -51,6 +60,12 @@ pub(crate) async fn collect_task_instances_bounded(
         out.extend(resp.instances);
         if resp.next_page_token.is_empty() {
             break;
+        }
+        if !seen_page_tokens.insert(resp.next_page_token.clone()) {
+            return Err(tonic::Status::internal(format!(
+                "non-progressing task instance pagination for task {}",
+                task_id
+            )));
         }
         page_token = resp.next_page_token;
     }
@@ -74,7 +89,7 @@ pub(crate) async fn collect_existing_task_instances_bounded(
         }))
         .await?
         .into_inner();
-    if !resp.found || resp.task.is_none() {
+    if !get_task_response_contains_task(resp) {
         return Ok(Vec::new());
     }
     collect_task_instances_bounded(instance_client, task_id, page_size).await
@@ -97,7 +112,7 @@ pub(crate) async fn list_task_instances_page_if_task_exists(
         }))
         .await?
         .into_inner();
-    if !resp.found || resp.task.is_none() {
+    if !get_task_response_contains_task(resp) {
         return Ok((Vec::new(), String::new()));
     }
 

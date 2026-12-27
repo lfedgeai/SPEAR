@@ -1,5 +1,7 @@
 # 类型转换修复文档
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 概述 / Overview
 
 本文档记录了在 spear-next 项目中修复的类型转换问题，主要涉及 `ArtifactSpec` 到 `TaskSpec` 的转换。

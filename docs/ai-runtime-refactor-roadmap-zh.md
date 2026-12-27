@@ -275,7 +275,7 @@ Phase 5 的第一步拆分已经落地。
 - 让 execution terminate、instance destroy、direct-node invocation、placement spillback 路径复用同一套 node RPC helper
 - 将共用的 invocation request 构造、结果归一化、placement outcome 分类提取到 `sms/web_admin/invocation_flow.rs`
 - 将 backend/model snapshot 聚合逻辑提取到 `sms/web_admin/backend_catalog.rs`
-- 将 instance/execution index projector 生命周期提取到 `sms/projectors.rs`
+- 历史上曾提取索引 projector 生命周期；现已删除 projector，改为[显式原子提交](instance-execution-index-commits-zh.md)
 - 将 placement penalty state 提取到 `sms/placement/state.rs`
 - 将 placement 候选过滤/打分/选择 helper 提取到 `sms/placement/policy.rs`
 - 将 placement outcome 解析/分类/request 构造 helper 提取到 `sms/placement/outcome.rs`

@@ -12,6 +12,7 @@ mod tests {
 
     fn sample_task(status: i32) -> Task {
         Task {
+            project_id: "00000000-0000-4000-8000-000000000001".to_string(),
             task_id: "task-1".to_string(),
             name: "demo".to_string(),
             description: String::new(),

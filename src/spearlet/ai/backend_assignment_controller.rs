@@ -1,14 +1,12 @@
 //! Assignment-driven AI backend controller.
 //! 基于 assignment 的 AI backend 控制器。
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
 use prost_types::value::Kind as ProstValueKind;
 use reqwest::Client;
-use tokio::sync::oneshot;
 use tokio::time::{interval, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
@@ -19,7 +17,9 @@ use crate::proto::sms::{
     ListAiBackendAssignmentsRequest, ReportAiBackendNodeStatusesRequest,
     ResolvedAiBackendAssignment,
 };
-use crate::spearlet::ai::backend_assembly::{apply_runtime_overrides, available_backend_info};
+use crate::spearlet::ai::backend_assembly::{
+    apply_runtime_overrides, available_backend_info, verify_backend_spec_for_runtime,
+};
 use crate::spearlet::ai::credential_resolver::CredentialResolver;
 use crate::spearlet::ai::dynamic_backend_registry::{
     global_dynamic_backends, DynamicBackendSource,
@@ -29,9 +29,7 @@ use crate::spearlet::backend_reporter::BackendReportTrigger;
 use crate::spearlet::config::SpearletConfig;
 use crate::spearlet::controller::Controller;
 use crate::spearlet::local_models::llamacpp::LlamaCppSupervisor;
-use crate::spearlet::local_models::provider::{
-    resolve_local_provider_kind_for_assignment, LocalProviderKind,
-};
+use crate::spearlet::local_models::runtime::LocalRuntimeKind;
 use crate::spearlet::local_models::vllm::{VllmPreparedAssignment, VllmSupervisor};
 
 /// Controller that materializes control-plane assignments into runtime backends.
@@ -45,39 +43,29 @@ pub struct BackendAssignmentController {
     vllm: VllmSupervisor,
     cancel: CancellationToken,
     backend_report_trigger: BackendReportTrigger,
-    started: AtomicBool,
-    self_weak: Weak<BackendAssignmentController>,
 }
 
-/// Typed local runtime family derived from one local assignment.
-/// 从单个 local assignment 推导出的强类型运行时家族。
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum LocalAssignmentRuntimeFamily {
-    /// llama.cpp managed local runtime / llama.cpp 托管本地运行时
-    LlamaCpp,
-    /// vLLM local runtime family / vLLM 本地运行时家族
-    Vllm,
-    /// Unsupported local runtime family / 不支持的本地运行时家族
-    Unsupported(String),
-}
-
-impl LocalAssignmentRuntimeFamily {
-    /// Classify one local assignment into a runtime family.
-    /// 将一个 local assignment 分类为运行时家族。
-    fn from_assignment(
-        backend: &crate::proto::sms::AiBackendRecord,
-        spec: &crate::proto::sms::BackendSpec,
-    ) -> Self {
-        match resolve_local_provider_kind_for_assignment(
-            &backend.backend_kind,
-            &spec.kind,
-            &spec.provider,
-        ) {
-            LocalProviderKind::LlamaCpp => Self::LlamaCpp,
-            LocalProviderKind::Vllm => Self::Vllm,
-            LocalProviderKind::Unsupported(kind) => Self::Unsupported(kind),
-        }
+/// Verify that control-plane assignment identity matches the attached runtime spec.
+/// 校验控制面 assignment 身份与附带的运行时 spec 是否一致。
+fn verify_assignment_identity(
+    backend: &crate::proto::sms::AiBackendRecord,
+    spec: &crate::proto::sms::BackendSpec,
+) -> Result<(), String> {
+    if backend.api_profile.trim() != spec.api_profile.trim() {
+        return Err(format!(
+            "assignment api_profile '{}' does not match spec.api_profile '{}'",
+            backend.api_profile.trim(),
+            spec.api_profile.trim()
+        ));
     }
+    if backend.provider_name.trim() != spec.provider_name.trim() {
+        return Err(format!(
+            "assignment provider_name '{}' does not match spec.provider_name '{}'",
+            backend.provider_name.trim(),
+            spec.provider_name.trim()
+        ));
+    }
+    verify_backend_spec_for_runtime(spec)
 }
 
 /// Typed llama.cpp assignment params derived from backend metadata.
@@ -144,7 +132,7 @@ impl BackendAssignmentController {
         poll_interval: Duration,
         backend_report_trigger: BackendReportTrigger,
     ) -> Arc<Self> {
-        Arc::new_cyclic(|weak| Self {
+        Arc::new(Self {
             http: Client::builder()
                 .connect_timeout(Duration::from_secs(15))
                 .danger_accept_invalid_certs(config.ai.insecure_skip_verify)
@@ -157,56 +145,10 @@ impl BackendAssignmentController {
             poll_interval: poll_interval.max(Duration::from_secs(1)),
             cancel: CancellationToken::new(),
             backend_report_trigger,
-            started: AtomicBool::new(false),
-            self_weak: weak.clone(),
         })
     }
 
-    /// Start the controller if it is not already running.
-    /// 如果控制器尚未运行，则启动它。
-    pub fn start(&self) {
-        if self.started.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        if let Some(controller) = self.self_weak.upgrade() {
-            controller.spawn();
-        }
-    }
-
-    /// Stop the controller and clear its runtime contribution.
-    /// 停止控制器并清理它写入的运行时 backend。
-    pub fn shutdown(&self) {
-        self.cancel.cancel();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let supervisor = self.llamacpp.clone();
-            handle.spawn(async move {
-                supervisor.stop_all().await;
-            });
-        }
-        global_dynamic_backends().clear(DynamicBackendSource::AiControlPlane);
-    }
-
-    fn spawn(self: &Arc<Self>) {
-        let controller = self.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move { controller.run_loop().await });
-        } else {
-            std::thread::spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("build backend assignment runtime");
-                let (tx, rx) = oneshot::channel::<()>();
-                let _ = tx;
-                runtime.block_on(async move {
-                    let _ = rx;
-                    controller.run_loop().await;
-                });
-            });
-        }
-    }
-
-    async fn run_loop(self: Arc<Self>) {
+    async fn run_loop(&self) {
         let node_uuid = self.config.compute_node_uuid();
         let mut ticker = interval(self.poll_interval);
         let mut backoff_ms: u64 = 200;
@@ -220,11 +162,11 @@ impl BackendAssignmentController {
             match self.sync_once(&mut client, &node_uuid).await {
                 Ok(()) => {
                     backoff_ms = 200;
-                    ticker.tick().await;
+                    tokio::select! { _ = self.cancel.cancelled() => return, _ = ticker.tick() => {} }
                 }
                 Err(error) => {
                     tracing::warn!(error = %error, node_uuid = %node_uuid, "AI backend assignment sync failed");
-                    tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+                    tokio::select! { _ = self.cancel.cancelled() => return, _ = tokio::time::sleep(Duration::from_millis(backoff_ms)) => {} }
                     backoff_ms = (backoff_ms * 2).min(10_000);
                 }
             }
@@ -291,6 +233,12 @@ impl BackendAssignmentController {
         let spec = backend.spec.as_ref()?;
         let now_ms = Utc::now().timestamp_millis();
 
+        if let Err(error) = verify_assignment_identity(backend, spec) {
+            return Some(error_status_for_backend(
+                backend, spec, node_uuid, now_ms, error,
+            ));
+        }
+
         let hosting =
             AiBackendHosting::try_from(backend.hosting).unwrap_or(AiBackendHosting::Unspecified);
 
@@ -301,6 +249,15 @@ impl BackendAssignmentController {
                 placement.weight_override,
                 placement.priority_override,
             );
+            if let Err(error) = verify_assignment_identity(backend, &runtime_spec) {
+                return Some(error_status_for_backend(
+                    backend,
+                    &runtime_spec,
+                    node_uuid,
+                    now_ms,
+                    error,
+                ));
+            }
             let resolver = crate::spearlet::ai::credential_resolver::global()
                 .unwrap_or_else(|| CredentialResolver::from_config(self.config.as_ref()));
             let requested_checks = default_requested_checks(&runtime_spec);
@@ -339,7 +296,7 @@ impl BackendAssignmentController {
         live_local_ids.insert(deployment_id.clone());
 
         self.reconcile_local_assignment(
-            LocalAssignmentRuntimeFamily::from_assignment(backend, spec),
+            LocalRuntimeKind::from_api_profile(&spec.api_profile),
             client,
             backend,
             placement,
@@ -355,7 +312,7 @@ impl BackendAssignmentController {
     /// 通过强类型运行时家族选择器收敛单个 local assignment。
     async fn reconcile_local_assignment(
         &self,
-        family: LocalAssignmentRuntimeFamily,
+        runtime: LocalRuntimeKind,
         client: &mut AiBackendControlPlaneServiceClient<Channel>,
         backend: &crate::proto::sms::AiBackendRecord,
         placement: &crate::proto::sms::AiBackendPlacementRecord,
@@ -364,8 +321,8 @@ impl BackendAssignmentController {
         node_uuid: &str,
         now_ms: i64,
     ) -> Option<AiBackendNodeStatusRecord> {
-        match family {
-            LocalAssignmentRuntimeFamily::LlamaCpp => {
+        match runtime {
+            LocalRuntimeKind::LlamaCpp => {
                 self.reconcile_llamacpp_assignment(
                     client,
                     backend,
@@ -377,22 +334,22 @@ impl BackendAssignmentController {
                 )
                 .await
             }
-            LocalAssignmentRuntimeFamily::Vllm => self.reconcile_vllm_assignment(
+            LocalRuntimeKind::Vllm => self.reconcile_vllm_assignment(
                 backend,
                 placement,
                 spec,
                 runtime_backends,
                 node_uuid,
                 now_ms,
-            ),
-            LocalAssignmentRuntimeFamily::Unsupported(kind) => Some(pending_status_for_backend(
+            ).await,
+            LocalRuntimeKind::Unsupported(profile) => Some(pending_status_for_backend(
                 backend,
                 spec,
                 node_uuid,
                 now_ms,
                 format!(
-                    "local ai backend kind/provider {} is not implemented in backend_assignment_controller yet",
-                    kind
+                    "local runtime for api_profile {} is not implemented in backend_assignment_controller yet",
+                    profile
                 ),
             )),
         }
@@ -446,30 +403,32 @@ impl BackendAssignmentController {
         loop {
             tokio::select! {
                 res = &mut fut => match res {
-            Ok(mut runtime_backend) => {
-                if let Some(runtime_spec) = runtime_backend.spec.as_mut() {
+            Ok(endpoint) => {
+                    // Supervisor owns process readiness, not backend identity.
+                    // Supervisor 负责进程就绪，不负责 backend 身份。
+                    let mut runtime_spec = spec.clone();
+                    runtime_spec.base_url = endpoint;
                     apply_runtime_overrides(
-                        runtime_spec,
+                        &mut runtime_spec,
                         placement.weight_override,
                         placement.priority_override,
                     );
-                    let runtime_spec = runtime_spec.clone();
-                    runtime_backends.push(runtime_backend);
+                    if let Err(error) = verify_assignment_identity(backend, &runtime_spec) {
+                        break Some(error_status_for_backend(
+                            backend,
+                            &runtime_spec,
+                            node_uuid,
+                            now_ms,
+                            error,
+                        ));
+                    }
+                    runtime_backends.push(available_backend_info(runtime_spec.clone()));
                     break Some(ready_status_for_runtime_spec(
                         backend,
                         &runtime_spec,
                         node_uuid,
                         now_ms,
                     ));
-                } else {
-                    break Some(error_status_for_backend(
-                        backend,
-                        spec,
-                        node_uuid,
-                        now_ms,
-                        "llamacpp supervisor returned backend without spec".to_string(),
-                    ));
-                }
             }
             Err(error) => break Some(error_status_for_backend(
                 backend,
@@ -499,7 +458,7 @@ impl BackendAssignmentController {
 
     /// Reconcile one vLLM local assignment.
     /// 收敛单个 vLLM local assignment。
-    fn reconcile_vllm_assignment(
+    async fn reconcile_vllm_assignment(
         &self,
         backend: &crate::proto::sms::AiBackendRecord,
         placement: &crate::proto::sms::AiBackendPlacementRecord,
@@ -518,6 +477,35 @@ impl BackendAssignmentController {
                     placement.weight_override,
                     placement.priority_override,
                 );
+                if let Err(error) = verify_assignment_identity(backend, &runtime_spec) {
+                    return Some(error_status_for_backend(
+                        backend,
+                        &runtime_spec,
+                        node_uuid,
+                        now_ms,
+                        error,
+                    ));
+                }
+                // An endpoint declaration alone cannot make a local service Ready.
+                // 仅声明 endpoint 不足以让本地服务进入 Ready。
+                let resolver = crate::spearlet::ai::credential_resolver::global()
+                    .unwrap_or_else(|| CredentialResolver::from_config(self.config.as_ref()));
+                let report = preflight_remote_backend(
+                    &self.http,
+                    &resolver,
+                    &runtime_spec,
+                    &default_requested_checks(&runtime_spec),
+                )
+                .await;
+                if !report.success {
+                    return Some(error_status_for_backend(
+                        backend,
+                        &runtime_spec,
+                        node_uuid,
+                        now_ms,
+                        report.message,
+                    ));
+                }
                 runtime_backends.push(available_backend_info(runtime_spec.clone()));
                 Some(ready_status_for_runtime_spec(
                     backend,
@@ -526,7 +514,7 @@ impl BackendAssignmentController {
                     now_ms,
                 ))
             }
-            VllmPreparedAssignment::Placeholder { reason } => Some(pending_status_for_backend(
+            VllmPreparedAssignment::Unsupported { reason } => Some(error_status_for_backend(
                 backend, spec, node_uuid, now_ms, reason,
             )),
         }
@@ -552,17 +540,23 @@ impl BackendAssignmentController {
     }
 }
 
+#[async_trait::async_trait]
 impl Controller for BackendAssignmentController {
     fn name(&self) -> &'static str {
         "backend_assignment_controller"
     }
 
-    fn start(&self) {
-        BackendAssignmentController::start(self)
+    async fn serve(&self) -> std::io::Result<()> {
+        self.run_loop().await;
+        // No reconciliation can republish a backend after cleanup.
+        // 清理开始后，不再有对账操作重新发布 backend。
+        self.llamacpp.stop_all().await;
+        global_dynamic_backends().clear(DynamicBackendSource::AiControlPlane);
+        Ok(())
     }
 
     fn shutdown(&self) {
-        BackendAssignmentController::shutdown(self)
+        self.cancel.cancel();
     }
 }
 
@@ -745,8 +739,9 @@ fn local_assignment_spec_key(
 mod tests {
     use super::*;
     use crate::ai_backend_types::{
-        BACKEND_FAMILY_LLAMACPP, BACKEND_FAMILY_OLLAMA_CHAT, BACKEND_FAMILY_VLLM,
-        BACKEND_FAMILY_VLLM_OPENAI_COMPATIBLE, BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI,
+        API_PROFILE_LLAMACPP_LOCAL_HTTP, API_PROFILE_OLLAMA_CHAT_HTTP,
+        API_PROFILE_QWEN_REALTIME_ASR_WS, API_PROFILE_VLLM_LOCAL_HTTP,
+        API_PROFILE_VLLM_OPENAI_COMPATIBLE_HTTP, BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI,
         BACKEND_PROVIDER_VLLM,
     };
     use crate::proto::sms::{
@@ -760,31 +755,71 @@ mod tests {
 
     fn sample_assignment(
         hosting: AiBackendHosting,
-        backend_kind: &str,
+        api_profile: &str,
     ) -> ResolvedAiBackendAssignment {
+        let (provider_name, model, operations, transports, base_url) = match api_profile {
+            API_PROFILE_OLLAMA_CHAT_HTTP => (
+                BACKEND_PROVIDER_OLLAMA.to_string(),
+                "gpt-4.1".to_string(),
+                vec!["chat_completions".to_string()],
+                vec!["http".to_string()],
+                "https://example.com".to_string(),
+            ),
+            API_PROFILE_LLAMACPP_LOCAL_HTTP => (
+                crate::ai_backend_types::BACKEND_PROVIDER_LLAMACPP.to_string(),
+                "qwen".to_string(),
+                vec!["chat_completions".to_string()],
+                vec!["http".to_string()],
+                String::new(),
+            ),
+            API_PROFILE_VLLM_LOCAL_HTTP | API_PROFILE_VLLM_OPENAI_COMPATIBLE_HTTP => (
+                BACKEND_PROVIDER_VLLM.to_string(),
+                "gpt-4.1".to_string(),
+                vec!["chat_completions".to_string()],
+                vec!["http".to_string()],
+                "https://example.com".to_string(),
+            ),
+            _ => (
+                BACKEND_PROVIDER_OPENAI.to_string(),
+                "gpt-4.1".to_string(),
+                vec!["chat_completions".to_string()],
+                vec!["http".to_string()],
+                "https://example.com".to_string(),
+            ),
+        };
         ResolvedAiBackendAssignment {
             backend: Some(AiBackendRecord {
                 backend_id: "backend-1".to_string(),
                 display_name: "Backend 1".to_string(),
-                provider: BACKEND_PROVIDER_OPENAI.to_string(),
-                model: "gpt-4.1".to_string(),
+                provider_name: provider_name.clone(),
+                model: model.clone(),
                 hosting: hosting as i32,
-                backend_kind: backend_kind.to_string(),
+                api_profile: api_profile.to_string(),
                 desired_state: AiBackendDesiredState::Enabled as i32,
                 management_mode: AiBackendManagementMode::SmsRemote as i32,
                 credential_ref: Some("cred-1".to_string()),
                 spec: Some(BackendSpec {
                     name: "backend-backend-1".to_string(),
-                    kind: "openai-compatible".to_string(),
-                    operations: vec!["chat".to_string()],
+                    api_profile: api_profile.to_string(),
+                    operations,
                     features: vec!["stream".to_string()],
-                    transports: vec!["http".to_string()],
+                    transports,
                     weight: 100,
                     priority: 0,
-                    base_url: "https://example.com".to_string(),
-                    provider: BACKEND_PROVIDER_OPENAI.to_string(),
-                    model: "gpt-4.1".to_string(),
-                    hosting: crate::proto::sms::BackendHosting::Remote as i32,
+                    base_url,
+                    provider_name: provider_name,
+                    model,
+                    hosting: match hosting {
+                        AiBackendHosting::Local => {
+                            crate::proto::sms::BackendHosting::NodeLocal as i32
+                        }
+                        AiBackendHosting::Remote => {
+                            crate::proto::sms::BackendHosting::Remote as i32
+                        }
+                        AiBackendHosting::Unspecified => {
+                            crate::proto::sms::BackendHosting::Unspecified as i32
+                        }
+                    },
                     credential_ref: "cred-1".to_string(),
                     origin: BackendOrigin::Sms as i32,
                     deployment_id: String::new(),
@@ -878,13 +913,13 @@ mod tests {
         let mut runtime_backends = Vec::new();
         let mut live_local_ids = std::collections::HashSet::new();
         let mut assignment =
-            sample_assignment(AiBackendHosting::Remote, BACKEND_FAMILY_OLLAMA_CHAT);
+            sample_assignment(AiBackendHosting::Remote, API_PROFILE_OLLAMA_CHAT_HTTP);
         let backend = assignment.backend.as_mut().expect("backend");
-        backend.provider = BACKEND_PROVIDER_OLLAMA.to_string();
+        backend.provider_name = BACKEND_PROVIDER_OLLAMA.to_string();
         backend.credential_ref = None;
         let spec = backend.spec.as_mut().expect("spec");
-        spec.kind = BACKEND_FAMILY_OLLAMA_CHAT.to_string();
-        spec.provider = BACKEND_PROVIDER_OLLAMA.to_string();
+        spec.api_profile = API_PROFILE_OLLAMA_CHAT_HTTP.to_string();
+        spec.provider_name = BACKEND_PROVIDER_OLLAMA.to_string();
         spec.base_url = base_url;
         spec.credential_ref.clear();
         let status = controller
@@ -907,6 +942,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_assignment_with_record_spec_identity_mismatch_before_reconcile() {
+        let controller = test_controller();
+        let mut client = test_client();
+        let mut runtime_backends = Vec::new();
+        let mut live_local_ids = std::collections::HashSet::new();
+        let mut assignment =
+            sample_assignment(AiBackendHosting::Remote, API_PROFILE_QWEN_REALTIME_ASR_WS);
+        let backend = assignment.backend.as_mut().expect("backend");
+        backend.provider_name = BACKEND_PROVIDER_OPENAI.to_string();
+        let spec = backend.spec.as_mut().expect("spec");
+        spec.provider_name = "different-provider".to_string();
+        spec.model = "qwen3-asr-flash-realtime".to_string();
+        spec.operations = vec!["speech_to_text".to_string()];
+        spec.transports = vec!["websocket".to_string()];
+
+        let status = controller
+            .materialize_assignment(
+                &mut client,
+                &assignment,
+                &mut runtime_backends,
+                &mut live_local_ids,
+                "node-1",
+            )
+            .await
+            .expect("status");
+
+        assert!(runtime_backends.is_empty());
+        assert_eq!(status.status, AiBackendNodeStatus::Error as i32);
+        assert!(status.status_reason.contains(
+            "assignment provider_name 'openai' does not match spec.provider_name 'different-provider'"
+        ));
+    }
+
+    #[tokio::test]
     async fn keeps_unsupported_local_assignment_out_of_runtime_registry_for_now() {
         let controller = test_controller();
         let mut client = test_client();
@@ -917,7 +986,7 @@ mod tests {
                 &mut client,
                 &clear_assignment_base_url(sample_assignment(
                     AiBackendHosting::Local,
-                    BACKEND_FAMILY_VLLM,
+                    API_PROFILE_VLLM_LOCAL_HTTP,
                 )),
                 &mut runtime_backends,
                 &mut live_local_ids,
@@ -927,12 +996,12 @@ mod tests {
             .expect("status");
 
         assert!(runtime_backends.is_empty());
-        assert_eq!(status.status, AiBackendNodeStatus::Pending as i32);
+        assert_eq!(status.status, AiBackendNodeStatus::Error as i32);
         assert!(!status.available);
     }
 
     #[tokio::test]
-    async fn returns_vllm_placeholder_status_for_vllm_assignments() {
+    async fn reports_unsupported_vllm_process_launch_as_error() {
         let controller = test_controller();
         let mut client = test_client();
         let mut runtime_backends = Vec::new();
@@ -942,7 +1011,7 @@ mod tests {
                 &mut client,
                 &clear_assignment_base_url(sample_assignment(
                     AiBackendHosting::Local,
-                    BACKEND_FAMILY_VLLM,
+                    API_PROFILE_VLLM_LOCAL_HTTP,
                 )),
                 &mut runtime_backends,
                 &mut live_local_ids,
@@ -952,12 +1021,14 @@ mod tests {
             .expect("status");
 
         assert!(runtime_backends.is_empty());
-        assert_eq!(status.status, AiBackendNodeStatus::Pending as i32);
+        assert_eq!(status.status, AiBackendNodeStatus::Error as i32);
         assert!(status.status_reason.contains("vLLM"));
     }
 
     #[tokio::test]
     async fn materializes_vllm_external_endpoint_assignments_into_runtime_backend() {
+        let (server, base_url) =
+            start_json_server("/v1/models", json!({"data": [{"id": "gpt-4.1"}]})).await;
         let controller = test_controller();
         let mut client = test_client();
         let mut runtime_backends = Vec::new();
@@ -972,14 +1043,36 @@ mod tests {
             .into_iter()
             .collect(),
         };
-        let mut assignment =
-            sample_assignment_with_metadata(AiBackendHosting::Local, BACKEND_FAMILY_VLLM, metadata);
+        let mut assignment = sample_assignment_with_metadata(
+            AiBackendHosting::Local,
+            API_PROFILE_VLLM_LOCAL_HTTP,
+            metadata,
+        );
+        assignment.backend.as_mut().unwrap().credential_ref = None;
+        assignment
+            .backend
+            .as_mut()
+            .unwrap()
+            .spec
+            .as_mut()
+            .unwrap()
+            .credential_ref
+            .clear();
+        assignment.backend.as_mut().unwrap().provider_name = "custom-vllm-gateway".into();
+        assignment
+            .backend
+            .as_mut()
+            .unwrap()
+            .spec
+            .as_mut()
+            .unwrap()
+            .provider_name = "custom-vllm-gateway".into();
         assignment
             .backend
             .as_mut()
             .and_then(|backend| backend.spec.as_mut())
             .expect("backend spec")
-            .base_url = "http://127.0.0.1:8000/v1".to_string();
+            .base_url = format!("{base_url}/v1");
         let status = controller
             .materialize_assignment(
                 &mut client,
@@ -998,10 +1091,47 @@ mod tests {
                 .as_ref()
                 .expect("runtime spec")
                 .base_url,
-            "http://127.0.0.1:8000/v1"
+            format!("{base_url}/v1")
         );
         assert_eq!(status.status, AiBackendNodeStatus::Ready as i32);
         assert!(status.available);
+        assert_eq!(
+            runtime_backends[0].spec.as_ref().unwrap().provider_name,
+            "custom-vllm-gateway"
+        );
+        assert_eq!(
+            runtime_backends[0].spec.as_ref().unwrap().api_profile,
+            API_PROFILE_VLLM_LOCAL_HTTP
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn vllm_missing_model_never_becomes_ready() {
+        let (server, base_url) = start_json_server("/v1/models", json!({"data": []})).await;
+        let controller = test_controller();
+        let mut assignment =
+            sample_assignment(AiBackendHosting::Local, API_PROFILE_VLLM_LOCAL_HTTP);
+        let backend = assignment.backend.as_mut().unwrap();
+        backend.credential_ref = None;
+        let spec = backend.spec.as_mut().unwrap();
+        spec.credential_ref.clear();
+        spec.base_url = format!("{base_url}/v1");
+        let mut runtime_backends = Vec::new();
+        let status = controller
+            .materialize_assignment(
+                &mut test_client(),
+                &assignment,
+                &mut runtime_backends,
+                &mut std::collections::HashSet::new(),
+                "node-1",
+            )
+            .await
+            .unwrap();
+        assert!(runtime_backends.is_empty());
+        assert_eq!(status.status, AiBackendNodeStatus::Error as i32);
+        assert!(!status.available);
+        server.abort();
     }
 
     #[test]
@@ -1057,14 +1187,14 @@ mod tests {
     fn vllm_assignment_params_preserve_metadata_scalars() {
         let spec = BackendSpec {
             name: String::new(),
-            kind: BACKEND_FAMILY_VLLM_OPENAI_COMPATIBLE.to_string(),
+            api_profile: API_PROFILE_VLLM_OPENAI_COMPATIBLE_HTTP.to_string(),
             operations: vec!["chat".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 1,
             priority: 0,
             base_url: String::new(),
-            provider: BACKEND_PROVIDER_VLLM.to_string(),
+            provider_name: BACKEND_PROVIDER_VLLM.to_string(),
             model: "foo".to_string(),
             hosting: crate::proto::sms::BackendHosting::NodeLocal as i32,
             credential_ref: String::new(),
@@ -1090,34 +1220,17 @@ mod tests {
     }
 
     #[test]
-    fn resolves_local_assignment_runtime_family_from_backend_kind_and_spec_fields() {
-        let backend = AiBackendRecord {
-            backend_id: "backend-1".to_string(),
-            display_name: "Backend 1".to_string(),
-            provider: BACKEND_PROVIDER_VLLM.to_string(),
-            model: "foo".to_string(),
-            hosting: AiBackendHosting::Local as i32,
-            backend_kind: "custom".to_string(),
-            desired_state: AiBackendDesiredState::Enabled as i32,
-            management_mode: AiBackendManagementMode::SmsLocal as i32,
-            credential_ref: None,
-            spec: None,
-            labels: Default::default(),
-            metadata: None,
-            generation: 1,
-            created_at_ms: 1,
-            updated_at_ms: 1,
-        };
+    fn selects_local_runtime_from_profile_with_custom_identity() {
         let spec = BackendSpec {
             name: String::new(),
-            kind: BACKEND_FAMILY_VLLM_OPENAI_COMPATIBLE.to_string(),
+            api_profile: API_PROFILE_VLLM_OPENAI_COMPATIBLE_HTTP.to_string(),
             operations: vec!["chat".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 1,
             priority: 0,
             base_url: String::new(),
-            provider: BACKEND_PROVIDER_VLLM.to_string(),
+            provider_name: "custom-runtime-provider".to_string(),
             model: "foo".to_string(),
             hosting: crate::proto::sms::BackendHosting::NodeLocal as i32,
             credential_ref: String::new(),
@@ -1125,15 +1238,15 @@ mod tests {
             deployment_id: String::new(),
         };
 
-        let mut llamacpp_backend = backend.clone();
-        llamacpp_backend.backend_kind = BACKEND_FAMILY_LLAMACPP.to_string();
+        let mut llamacpp_spec = spec.clone();
+        llamacpp_spec.api_profile = API_PROFILE_LLAMACPP_LOCAL_HTTP.to_string();
         assert_eq!(
-            LocalAssignmentRuntimeFamily::from_assignment(&llamacpp_backend, &spec),
-            LocalAssignmentRuntimeFamily::LlamaCpp
+            LocalRuntimeKind::from_api_profile(&llamacpp_spec.api_profile),
+            LocalRuntimeKind::LlamaCpp
         );
         assert_eq!(
-            LocalAssignmentRuntimeFamily::from_assignment(&backend, &spec),
-            LocalAssignmentRuntimeFamily::Vllm
+            LocalRuntimeKind::from_api_profile(&spec.api_profile),
+            LocalRuntimeKind::Vllm
         );
     }
 
@@ -1152,7 +1265,8 @@ mod tests {
 
     #[test]
     fn reconciling_status_uses_reconciling_enum_and_reason() {
-        let assignment = sample_assignment(AiBackendHosting::Local, BACKEND_FAMILY_LLAMACPP);
+        let assignment =
+            sample_assignment(AiBackendHosting::Local, API_PROFILE_LLAMACPP_LOCAL_HTTP);
         let backend = assignment.backend.as_ref().unwrap();
         let spec = backend.spec.as_ref().unwrap();
 

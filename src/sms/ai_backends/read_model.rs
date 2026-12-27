@@ -3,8 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::sms::ai_backends::model::{
-    AiBackendHostingModel, AiBackendNodeRuntimeStatusModel, AiBackendNodeStatusRecordModel,
-    AiBackendPlacementRecordModel, AiBackendRecordModel, AiModelView, AiModelViewInstance,
+    AiBackendNodeRuntimeStatusModel, AiBackendNodeStatusRecordModel, AiBackendPlacementRecordModel,
+    AiBackendRecordModel, AiModelView, AiModelViewInstance, BackendHosting,
 };
 
 /// Build `AiModelView` records from control-plane state / 从控制面状态构建 `AiModelView`
@@ -15,12 +15,11 @@ pub fn build_ai_model_views(
 ) -> Vec<AiModelView> {
     let placements_by_backend = index_placements_by_backend(placements);
     let statuses_by_backend_node = index_statuses_by_backend_node(statuses);
-    let mut views: BTreeMap<(String, String, AiBackendHostingModel), AggregationState> =
-        BTreeMap::new();
+    let mut views: BTreeMap<(String, String, BackendHosting), AggregationState> = BTreeMap::new();
 
     for backend in backends {
         let key = (
-            backend.provider.clone(),
+            backend.provider_name.clone(),
             backend.model.clone(),
             backend.hosting,
         );
@@ -70,8 +69,8 @@ pub fn build_ai_model_views(
         .map(AggregationState::into_view)
         .collect::<Vec<_>>();
     result.sort_by(|left, right| {
-        (&left.provider, &left.model, left.hosting).cmp(&(
-            &right.provider,
+        (&left.provider_name, &left.model, left.hosting).cmp(&(
+            &right.provider_name,
             &right.model,
             right.hosting,
         ))
@@ -97,7 +96,7 @@ impl AggregationState {
     fn new(backend: &AiBackendRecordModel) -> Self {
         Self {
             view: AiModelView::new(
-                backend.provider.clone(),
+                backend.provider_name.clone(),
                 backend.model.clone(),
                 backend.hosting,
             ),
@@ -183,8 +182,7 @@ fn non_empty_owned_endpoint(status: &AiBackendNodeStatusRecordModel) -> Option<S
 mod tests {
     use super::*;
     use crate::sms::ai_backends::model::{
-        AiBackendDesiredStateModel, AiBackendHostingModel, AiBackendManagementModeModel,
-        AiBackendSpecModel,
+        AiBackendSpecModel, BackendDesiredState, BackendHosting, BackendManagementMode,
     };
     use std::collections::BTreeMap;
 
@@ -192,23 +190,23 @@ mod tests {
         AiBackendRecordModel {
             backend_id: backend_id.to_string(),
             display_name: format!("Backend {backend_id}"),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "openai-compatible".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: Some("cred-1".to_string()),
             spec: AiBackendSpecModel {
                 name: format!("backend-{backend_id}"),
-                kind: "openai-compatible".to_string(),
-                operations: vec!["chat".to_string()],
+                api_profile: "chat_http".to_string(),
+                operations: vec!["chat_completions".to_string()],
                 features: vec!["stream".to_string()],
                 transports: vec!["http".to_string()],
                 weight: 1,
                 priority: 0,
                 base_url: "https://example.com".to_string(),
-                provider: "openai".to_string(),
+                provider_name: "openai".to_string(),
                 model: "gpt-4.1".to_string(),
                 credential_ref: "cred-1".to_string(),
                 origin: 0,
@@ -230,7 +228,7 @@ mod tests {
                 placement_id: "p1".to_string(),
                 backend_id: "b1".to_string(),
                 node_uuid: "node-1".to_string(),
-                desired_state: AiBackendDesiredStateModel::Enabled,
+                desired_state: BackendDesiredState::Enabled,
                 weight_override: None,
                 priority_override: None,
                 generation: 1,
@@ -241,7 +239,7 @@ mod tests {
                 placement_id: "p2".to_string(),
                 backend_id: "b2".to_string(),
                 node_uuid: "node-1".to_string(),
-                desired_state: AiBackendDesiredStateModel::Enabled,
+                desired_state: BackendDesiredState::Enabled,
                 weight_override: None,
                 priority_override: None,
                 generation: 1,
@@ -259,7 +257,7 @@ mod tests {
                 runtime_backend_name: "backend-b1".to_string(),
                 endpoint: "https://example.com/a".to_string(),
                 available: true,
-                operations: vec!["chat".to_string()],
+                operations: vec!["chat_completions".to_string()],
                 features: vec!["stream".to_string()],
                 transports: vec!["http".to_string()],
                 last_heartbeat_at_ms: 1,
@@ -273,7 +271,7 @@ mod tests {
                 runtime_backend_name: "backend-b2".to_string(),
                 endpoint: "https://example.com/b".to_string(),
                 available: true,
-                operations: vec!["chat".to_string()],
+                operations: vec!["chat_completions".to_string()],
                 features: vec!["stream".to_string()],
                 transports: vec!["http".to_string()],
                 last_heartbeat_at_ms: 1,

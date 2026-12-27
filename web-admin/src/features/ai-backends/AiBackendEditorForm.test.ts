@@ -13,19 +13,56 @@ import {
   validateForm,
 } from '@/features/ai-backends/AiBackendEditorForm'
 import {
-  AI_BACKEND_FAMILIES,
-  AI_BACKEND_PROVIDER_FAMILIES,
-  OPENAI_COMPATIBLE_PROVIDER_ALIASES,
-} from '@/features/ai-backends/backendFamilyRegistry'
+  AI_BACKEND_API_PROFILES,
+  AI_BACKEND_PROVIDERS,
+} from '@/features/ai-backends/backendProfiles'
 
 describe('buildPayload', () => {
-  it('defaults canonical remote provider families to their family-level chat features', () => {
+  it('requires and serializes an existing vLLM endpoint with a custom identity', () => {
+    // The full editor and guided template expose the same supported runtime mode.
+    // 完整编辑器与 guided 模板提供相同的受支持运行时模式。
+    const form = emptyForm('local')
+    form.display_name = 'My vLLM'
+    form.provider_name = 'my-company-gateway'
+    form.model = 'test-model'
+    form.api_profile = AI_BACKEND_API_PROFILES.VLLM
+    expect(validateForm(form, { isEditing: true })).toContain(
+      'Existing endpoint is required for vLLM; managed process launch is not supported',
+    )
+    form.base_url = 'http://127.0.0.1:8000/v1'
+    expect(validateForm(form, { isEditing: true })).toEqual([])
+    expect(buildPayload(form)).toMatchObject({
+      provider_name: 'my-company-gateway',
+      api_profile: 'vllm',
+      local: { runtime: 'vllm', config: { mode: 'external_endpoint' } },
+      spec: { base_url: form.base_url },
+    })
+  })
+
+  // Profile constraints apply equally to built-in and custom identities.
+  // Profile 约束同等适用于内置和自定义身份。
+  it('rejects incompatible realtime operations and transports for custom providers', () => {
+    const form = emptyForm('remote')
+    form.display_name = 'Custom ASR'
+    form.provider_name = 'my-asr-proxy'
+    form.model = 'custom-model'
+    form.api_profile = AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS
+    expect(validateForm(form, { isEditing: true })).toEqual([
+      'API profile rt_asr_qwen_ws requires operations: speech_to_text',
+      'API profile rt_asr_qwen_ws requires transport: websocket',
+    ])
+    form.operations = 'speech_to_text'
+    form.transports = 'websocket'
+    expect(validateForm(form, { isEditing: true })).toEqual([])
+  })
+
+  it('offers tool-calling defaults for the OpenAI and Qwen chat presets', () => {
     const openAiForm = emptyForm('remote')
     const qwenForm = emptyForm('remote')
-    qwenForm.provider = AI_BACKEND_PROVIDER_FAMILIES.QWEN
-    qwenForm.backend_kind = AI_BACKEND_FAMILIES.CHAT_HTTP
-    qwenForm.base_url = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-    qwenForm.model = 'qwen3.7-plus'
+    qwenForm.provider_name = AI_BACKEND_PROVIDERS.QWEN
+    qwenForm.api_profile = AI_BACKEND_API_PROFILES.CHAT_HTTP
+    qwenForm.base_url = 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1'
+    qwenForm.model = 'qwen4-max'
     qwenForm.features = 'supports_tools'
 
     expect(openAiForm.features).toBe('supports_tools')
@@ -35,9 +72,9 @@ describe('buildPayload', () => {
   it('serializes local llamacpp inputs into structured local config and removes duplicate metadata keys', () => {
     const form = emptyForm('local')
     form.display_name = 'Local llama.cpp'
-    form.provider = AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
+    form.provider_name = AI_BACKEND_PROVIDERS.LLAMACPP
     form.model = 'llama3.1'
-    form.backend_kind = AI_BACKEND_FAMILIES.LLAMACPP
+    form.api_profile = AI_BACKEND_API_PROFILES.LLAMACPP
     form.base_url = 'http://127.0.0.1:8080/v1'
     form.operations = 'chat_completions'
     form.transports = 'http'
@@ -58,7 +95,7 @@ describe('buildPayload', () => {
     const payload = buildPayload(form)
 
     expect(payload.local).toEqual({
-      provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+      runtime: AI_BACKEND_PROVIDERS.LLAMACPP,
       config: {
         model_url: 'https://models.example.com/llama3.1.gguf',
         model_path: undefined,
@@ -83,9 +120,9 @@ describe('buildPayload', () => {
   it('serializes remote openai inputs into structured remote config and clears duplicate legacy spec fields', () => {
     const form = emptyForm('remote')
     form.display_name = 'Remote OpenAI'
-    form.provider = AI_BACKEND_PROVIDER_FAMILIES.OPENAI
+    form.provider_name = AI_BACKEND_PROVIDERS.OPENAI
     form.model = 'gpt-4o-mini'
-    form.backend_kind = AI_BACKEND_FAMILIES.CHAT_HTTP
+    form.api_profile = AI_BACKEND_API_PROFILES.CHAT_HTTP
     form.credential_ref = 'openai-prod'
     form.base_url = 'https://api.openai.com/v1'
     form.operations = 'chat_completions, embeddings'
@@ -105,7 +142,6 @@ describe('buildPayload', () => {
 
     expect(payload.credential_ref).toBeUndefined()
     expect(payload.remote).toEqual({
-      provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
       config: {
         base_url: 'https://api.openai.com/v1',
         credential_ref: 'openai-prod',
@@ -127,12 +163,12 @@ describe('buildPayload', () => {
     })
   })
 
-  it('serializes remote qwen inputs through top-level spec fields without structured remote config', () => {
+  it('serializes remote qwen inputs into structured remote config and clears duplicate legacy spec fields', () => {
     const form = emptyForm('remote')
     form.display_name = 'Remote Qwen Realtime ASR'
-    form.provider = AI_BACKEND_PROVIDER_FAMILIES.QWEN
+    form.provider_name = AI_BACKEND_PROVIDERS.QWEN
     form.model = 'qwen3-asr-flash-realtime'
-    form.backend_kind = AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS
+    form.api_profile = AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS
     form.credential_ref = 'dashscope-prod'
     form.base_url = 'https://maas.qianwenaiapi.com/compatible-mode/v1'
     form.operations = 'speech_to_text'
@@ -150,13 +186,21 @@ describe('buildPayload', () => {
 
     const payload = buildPayload(form)
 
-    expect(payload.credential_ref).toBe('dashscope-prod')
-    expect(payload.remote).toBeUndefined()
+    expect(payload.credential_ref).toBeUndefined()
+    expect(payload.remote).toEqual({
+      config: {
+        base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+        credential_ref: 'dashscope-prod',
+        operations: ['speech_to_text'],
+        features: [],
+        transports: ['websocket'],
+      },
+    })
     expect(payload.spec).toEqual({
-      base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
-      operations: ['speech_to_text'],
+      base_url: undefined,
+      operations: [],
       features: [],
-      transports: ['websocket'],
+      transports: [],
       weight: 150,
       priority: 3,
     })
@@ -165,12 +209,12 @@ describe('buildPayload', () => {
     })
   })
 
-  it('serializes deepseek-style OpenAI-compatible inputs through the canonical openai family', () => {
+  it('serializes DeepSeek identity independently of the shared chat protocol', () => {
     const form = emptyForm('remote')
     form.display_name = 'Remote DeepSeek'
-    form.provider = AI_BACKEND_PROVIDER_FAMILIES.OPENAI
+    form.provider_name = 'deepseek'
     form.model = 'deepseek-chat'
-    form.backend_kind = AI_BACKEND_FAMILIES.CHAT_HTTP
+    form.api_profile = AI_BACKEND_API_PROFILES.CHAT_HTTP
     form.credential_ref = 'deepseek-prod'
     form.base_url = 'https://api.deepseek.com/v1'
     form.operations = 'chat_completions'
@@ -179,10 +223,9 @@ describe('buildPayload', () => {
 
     const payload = buildPayload(form)
 
-    expect(payload.provider).toBe(AI_BACKEND_PROVIDER_FAMILIES.OPENAI)
+    expect(payload.provider_name).toBe('deepseek')
     expect(payload.credential_ref).toBeUndefined()
     expect(payload.remote).toEqual({
-      provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
       config: {
         base_url: 'https://api.deepseek.com/v1',
         credential_ref: 'deepseek-prod',
@@ -201,12 +244,12 @@ describe('buildPayload', () => {
     })
   })
 
-  it('rejects unsupported providers instead of preserving legacy transition payloads', () => {
+  it('accepts custom provider identities but rejects unimplemented profiles', () => {
     const form = emptyForm('remote')
     form.display_name = 'Custom Remote'
-    form.provider = 'anthropic-compatible'
+    form.provider_name = 'anthropic-compatible'
     form.model = 'claude-compatible'
-    form.backend_kind = 'custom_http'
+    form.api_profile = 'custom_http'
     form.credential_ref = 'custom-secret'
     form.base_url = 'https://custom.example.com/v1'
     form.operations = 'chat_completions'
@@ -220,42 +263,44 @@ describe('buildPayload', () => {
       2,
     )
 
-    expect(validateForm(form)).toContain(
-      'Provider anthropic-compatible is not supported for remote backends',
+    expect(validateForm(form, { isEditing: true })).toContain(
+      'API profile custom_http is not supported for remote hosting',
     )
-    expect(() => buildPayload(form)).toThrow(
-      'Unsupported provider for remote backends: anthropic-compatible',
-    )
+    form.api_profile = AI_BACKEND_API_PROFILES.CHAT_HTTP
+    expect(validateForm(form, { isEditing: true })).toEqual([])
+    expect(buildPayload(form).provider_name).toBe('anthropic-compatible')
+    form.provider_name = 'Invalid Provider'
+    expect(() => buildPayload(form)).toThrow('Provider must be a lowercase identifier')
   })
 
   it('rehydrates local llamacpp form fields from typed local config before legacy metadata fallback', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-local-1',
       display_name: 'Local llama.cpp',
-      provider: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+      provider_name: AI_BACKEND_PROVIDERS.LLAMACPP,
       model: 'llama3.1',
       hosting: 'local',
-      backend_kind: AI_BACKEND_FAMILIES.LLAMACPP,
+      api_profile: AI_BACKEND_API_PROFILES.LLAMACPP,
       desired_state: 'enabled',
       management_mode: 'sms_local',
       credential_ref: null,
       spec: {
         name: 'backend-local-1',
-        kind: AI_BACKEND_FAMILIES.LLAMACPP,
+        api_profile: AI_BACKEND_API_PROFILES.LLAMACPP,
         operations: ['chat_completions'],
         features: [],
         transports: ['http'],
         weight: 100,
         priority: 0,
         base_url: 'http://127.0.0.1:8080/v1',
-        provider: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+        provider_name: AI_BACKEND_PROVIDERS.LLAMACPP,
         model: 'llama3.1',
         credential_ref: null,
         origin: 0,
         deployment_id: '',
       },
       local: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+        runtime: 'llamacpp',
         config: {
           model_url: 'https://models.example.com/llama3.1.gguf',
           model_path: '/models/llama3.1.gguf',
@@ -293,30 +338,29 @@ describe('buildPayload', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-remote-1',
       display_name: 'Remote OpenAI',
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+      provider_name: AI_BACKEND_PROVIDERS.OPENAI,
       model: 'gpt-4o-mini',
       hosting: 'remote',
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       desired_state: 'enabled',
       management_mode: 'sms_remote',
       credential_ref: null,
       spec: {
         name: 'backend-remote-1',
-        kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+        api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
         operations: ['legacy_operation'],
         features: ['legacy_feature'],
         transports: ['legacy_transport'],
         weight: 120,
         priority: 5,
         base_url: 'https://legacy.example.com/v1',
-        provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+        provider_name: AI_BACKEND_PROVIDERS.OPENAI,
         model: 'gpt-4o-mini',
         credential_ref: 'legacy-credential',
         origin: 0,
         deployment_id: '',
       },
       remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: {
           base_url: 'https://api.openai.com/v1',
           credential_ref: 'openai-prod',
@@ -343,31 +387,40 @@ describe('buildPayload', () => {
     expect(form.priority).toBe('5')
   })
 
-  it('rehydrates remote qwen form fields from top-level spec fields', () => {
+  it('rehydrates remote qwen form fields from typed remote config before legacy spec fallback', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-qwen-1',
       display_name: 'Remote Qwen Realtime ASR',
-      provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
+      provider_name: AI_BACKEND_PROVIDERS.QWEN,
       model: 'qwen3-asr-flash-realtime',
       hosting: 'remote',
-      backend_kind: AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS,
+      api_profile: AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS,
       desired_state: 'enabled',
       management_mode: 'sms_remote',
-      credential_ref: 'dashscope-prod',
+      credential_ref: null,
       spec: {
         name: 'backend-qwen-1',
-        kind: AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS,
-        operations: ['speech_to_text'],
-        features: [],
-        transports: ['websocket'],
+        api_profile: AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS,
+        operations: ['legacy_operation'],
+        features: ['legacy_feature'],
+        transports: ['legacy_transport'],
         weight: 150,
         priority: 3,
-        base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
-        provider: 'qwen',
+        base_url: 'https://legacy.qwen.example/v1',
+        provider_name: 'qwen',
         model: 'qwen3-asr-flash-realtime',
-        credential_ref: 'dashscope-prod',
+        credential_ref: 'legacy-credential',
         origin: 0,
         deployment_id: '',
+      },
+      remote: {
+        config: {
+          base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+          credential_ref: 'dashscope-prod',
+          operations: ['speech_to_text'],
+          features: [],
+          transports: ['websocket'],
+        },
       },
       metadata: {},
       labels: {},
@@ -378,9 +431,7 @@ describe('buildPayload', () => {
 
     const form = formFromBackend(backend)
 
-    expect(validateForm(form)).not.toContain(
-      'Provider qwen is not supported for remote backends',
-    )
+    expect(validateForm(form)).not.toContain('Provider qwen is not supported for remote backends')
     expect(form.credential_ref).toBe('dashscope-prod')
     expect(form.base_url).toBe('https://maas.qianwenaiapi.com/compatible-mode/v1')
     expect(form.operations).toBe('speech_to_text')
@@ -394,30 +445,29 @@ describe('buildPayload', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-deepseek-1',
       display_name: 'Remote DeepSeek',
-      provider: OPENAI_COMPATIBLE_PROVIDER_ALIASES.DEEPSEEK,
+      provider_name: 'deepseek',
       model: 'deepseek-chat',
       hosting: 'remote',
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       desired_state: 'enabled',
       management_mode: 'sms_remote',
       credential_ref: null,
       spec: {
         name: 'backend-deepseek-1',
-        kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+        api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
         operations: ['legacy_operation'],
         features: ['legacy_feature'],
         transports: ['legacy_transport'],
         weight: 100,
         priority: 0,
         base_url: 'https://legacy.deepseek.example/v1',
-        provider: OPENAI_COMPATIBLE_PROVIDER_ALIASES.DEEPSEEK,
+        provider_name: 'deepseek',
         model: 'deepseek-chat',
         credential_ref: 'legacy-deepseek',
         origin: 0,
         deployment_id: '',
       },
       remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: {
           base_url: 'https://api.deepseek.com/v1',
           credential_ref: 'deepseek-prod',
@@ -435,7 +485,7 @@ describe('buildPayload', () => {
 
     const form = formFromBackend(backend)
 
-    expect(form.provider).toBe(AI_BACKEND_PROVIDER_FAMILIES.OPENAI)
+    expect(form.provider_name).toBe('deepseek')
     expect(form.credential_ref).toBe('deepseek-prod')
     expect(form.base_url).toBe('https://api.deepseek.com/v1')
     expect(form.operations).toBe('chat_completions')

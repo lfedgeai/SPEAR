@@ -34,7 +34,8 @@
 - Execution History 页面
   - execution detail 页面现在支持对终态运行执行 `Delete history`，会永久删除归档记录、日志、captures 与 artifacts
   - history 表格行也提供删除动作，运维人员无需逐个打开详情页就能清理 archive 条目
-- Dashboard 概览页统计卡片（总数、在线、离线、最近 60s 心跳）
+- [全局 Dashboard](dashboard-zh.md)：六张资源卡片、实例和节点健康图、
+  关注事项及 MCP 目录计数；不可用数据绝不补零
 - SSE 流 `GET /admin/api/nodes/stream`
   - 测试友好：`?once=true` 返回单次快照事件后结束
 - 主题切换（暗/亮）
@@ -76,6 +77,7 @@
 - `GET /admin/api/nodes` → 返回 `uuid`、`name`、`ip_address`、`port`、`status`、`last_heartbeat`、`registered_at`
 - `GET /admin/api/nodes/:uuid` → 返回节点与（可选）资源信息
 - `GET /admin/api/stats` → 统计总数/在线/离线/最近 60s
+- `GET /admin/api/dashboard` → 全局资源及健康统计，各数据源独立表达可用性
 - `GET /admin/api/nodes/stream[?once=true]` → SSE 快照事件
 - `GET /admin/api/ai-model-views` → 返回 unified read model 视角的 AI Models 聚合列表（按 provider/model/hosting 汇总，并包含 placement/runtime 视图）
 - `GET /admin/api/ai-backends` → 返回 canonical AI backend 列表（控制面写入口对应资源）
@@ -136,6 +138,7 @@ Web Admin 将“创建任务（注册 Task）”与“执行任务（调度 + �
 
 - SSE 集成测试使用 `?once=true` 避免阻塞
 - 前端已包含 Playwright UI 测试（`make test-ui`）
+- Web Admin 与 SPEAR Console 现在都会通过 `frontend-test/jsdom-polyfills.ts` 这份共享前端 Vitest jsdom helper 接入几何 polyfill，例如 CodeMirror 依赖的 `Range` 回退逻辑会集中维护，而不会在两个应用里逐渐漂移
 
 ## 当前交互特征
 

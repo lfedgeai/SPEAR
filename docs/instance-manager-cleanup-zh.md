@@ -1,5 +1,7 @@
 # InstanceManager 清理文档
 
+> 历史清理记录。本文描述的清理已完成，本文仅作为变更历史保留。
+
 ## 概述 / Overview
 
 本文档记录了从 Spear 通信系统中清理未使用的 `InstanceManager` 组件的过程。经分析发现，`InstanceManager` 是冗余代码，在实际业务逻辑中并未被使用。

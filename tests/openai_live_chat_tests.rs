@@ -1,14 +1,14 @@
 use spear_next::spearlet::execution::ai::backends::chat_http::OpenAIChatCompletionBackendAdapter;
 use spear_next::spearlet::execution::ai::backends::BackendAdapter;
 use spear_next::spearlet::execution::ai::ir::{
-    CanonicalRequestEnvelope, ChatCompletionsPayload, ChatMessage, Operation, Payload, RoutingHints,
+    AiRequest, ChatCompletionsPayload, ChatMessage, Operation, Payload, RoutingHints,
 };
 use std::collections::HashMap;
 
 mod common;
 
-#[test]
-fn test_openai_live_chat_completion() {
+#[tokio::test]
+async fn test_openai_live_chat_completion() {
     let resolved = match common::resolve_live_chat_backend() {
         Some(v) => v,
         None => {
@@ -25,7 +25,7 @@ fn test_openai_live_chat_completion() {
         OpenAIChatCompletionBackendAdapter::new("openai-live", resolved.base_url, None, None);
     let adapter = adapter.with_static_api_key(resolved.api_key);
 
-    let req = CanonicalRequestEnvelope {
+    let req = AiRequest {
         version: 1,
         request_id: "live_test_1".to_string(),
         operation: Operation::ChatCompletions,
@@ -53,7 +53,10 @@ fn test_openai_live_chat_completion() {
         extra: HashMap::new(),
     };
 
-    let resp = adapter.invoke(&req).expect("live chat completion failed");
+    let resp = adapter
+        .invoke(&req)
+        .await
+        .expect("live chat completion failed");
     let v = match resp.result {
         spear_next::spearlet::execution::ai::ir::ResultPayload::Payload(v) => v,
         spear_next::spearlet::execution::ai::ir::ResultPayload::Error(e) => {

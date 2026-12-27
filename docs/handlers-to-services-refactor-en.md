@@ -1,5 +1,9 @@
 # Handlers to Services Refactoring Documentation
 
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
+> Historical refactoring record. The one-time module rename and reorganization described here has already landed and is preserved for repository history only.
+
 ## Overview / 概述
 
 This document describes the comprehensive refactoring of the SPEAR Next project where the `handlers` module was renamed to `services` to better reflect the architectural pattern and improve code organization.

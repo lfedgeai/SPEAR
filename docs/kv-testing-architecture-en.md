@@ -1,8 +1,10 @@
 # KV Storage Testing Architecture
 
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
 ## Overview
 
-This document describes the comprehensive testing architecture for the KV storage system in the spear-next project. The test suite is designed to verify functionality, performance, and reliability across different storage backends.
+This document describes the KV storage testing architecture. The current backend matrix is RocksDB plus Memory; older Sled references are retained only as historical notes.
 
 ## Testing Architecture
 
@@ -28,9 +30,9 @@ KV Storage Tests
 
 ### Test Backends
 
-All tests run against the following backends:
+Current tests focus on the following backends:
 - **MemoryKvStore**: In-memory storage for fast testing and development
-- **SledKvStore**: Persistent storage for production environment verification
+- **RocksDbKvStore**: Persistent storage for production-path verification
 
 ## Integration Tests Details
 
@@ -39,7 +41,7 @@ All tests run against the following backends:
 #### Test Cases
 
 1. **Cross-backend Compatibility Test** (`test_cross_backend_compatibility`)
-   - Verify API consistency between Memory and Sled backends
+   - Verify API consistency between Memory and RocksDB backends
    - Test identical operations across different backends
    - Ensure data format compatibility
 
@@ -127,7 +129,7 @@ All tests run against the following backends:
 ```rust
 pub fn create_test_configs() -> Vec<(&'static str, KvStoreConfig, Option<TempDir>)>
 ```
-- Generate test configurations for Memory and Sled backends
+- Generate test configurations for Memory and RocksDB backends
 - Automatically create temporary directories
 - Configure cleanup mechanisms
 
@@ -145,13 +147,13 @@ pub fn generate_problematic_values() -> Vec<String>
 ### Running All Tests
 ```bash
 # Run integration tests
-cargo test --test kv_storage_integration_tests --features sled
+cargo test --test kv_storage_integration_tests
 
 # Run edge case tests
-cargo test --test kv_storage_edge_cases --features sled
+cargo test --test kv_storage_edge_cases
 
 # Run all KV-related tests
-cargo test kv --features sled
+cargo test kv
 ```
 
 ### Test Features

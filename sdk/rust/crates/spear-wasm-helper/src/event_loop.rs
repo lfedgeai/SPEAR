@@ -37,6 +37,10 @@ impl EpollDriver {
         epoll_ctl(self.raw_fd(), constants::SPEAR_EPOLL_CTL_ADD, fd, mask)
     }
 
+    pub fn modify(&self, fd: i32, mask: i32) -> Result<(), SpearError> {
+        epoll_ctl(self.raw_fd(), constants::SPEAR_EPOLL_CTL_MOD, fd, mask)
+    }
+
     pub fn remove(&self, fd: i32) {
         let _ = epoll_ctl(self.raw_fd(), constants::SPEAR_EPOLL_CTL_DEL, fd, 0);
     }

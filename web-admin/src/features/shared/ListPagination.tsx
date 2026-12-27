@@ -1,4 +1,7 @@
-import { Button } from '@/components/ui/button'
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
+import { Button } from '@spear/web-ui/button'
 
 type ListPaginationProps = {
   page: number
@@ -18,6 +21,7 @@ type ListPaginationProps = {
  * 供 offset 与 cursor 两类列表共用的分页底栏。
  */
 export function ListPagination(props: ListPaginationProps) {
+  const { t: tr } = useTranslation('shared')
   const pageSizeOptions = props.pageSizeOptions ?? [10, 20, 50, 100]
   const hasKnownTotal = typeof props.totalCount === 'number'
   const rangeStart = props.currentCount === 0 ? 0 : (props.page - 1) * props.pageSize + 1
@@ -32,12 +36,10 @@ export function ListPagination(props: ListPaginationProps) {
     <div className="mt-3 flex flex-col gap-3 text-sm md:flex-row md:items-center md:justify-between">
       <div className="text-[hsl(var(--muted-foreground))]">
         {hasKnownTotal ? (
-          <>
-            Showing {rangeStart}-{rangeEnd} of {props.totalCount} {itemLabel}
+          <>{tr('showing')} {rangeStart}-{rangeEnd} {tr('of')} {props.totalCount} {itemLabel}
           </>
         ) : (
-          <>
-            Page {props.page}, showing {props.currentCount} {itemLabel}
+          <>{tr('page')} {props.page}{tr('showing_549')} {props.currentCount} {itemLabel}
           </>
         )}
       </div>
@@ -48,12 +50,11 @@ export function ListPagination(props: ListPaginationProps) {
           onChange={(event) => {
             props.onPageSizeChange(Number(event.target.value))
           }}
-          aria-label="Page size"
+          aria-label={tr('page_size')}
         >
           {pageSizeOptions.map((value) => (
             <option key={value} value={String(value)}>
-              {value} / page
-            </option>
+              {value} {tr('page_550')} </option>
           ))}
         </select>
         <Button
@@ -61,20 +62,15 @@ export function ListPagination(props: ListPaginationProps) {
           size="sm"
           disabled={!canGoPrev}
           onClick={() => props.onPageChange(Math.max(1, props.page - 1))}
-        >
-          Previous
-        </Button>
-        <div className="min-w-16 text-center text-[hsl(var(--muted-foreground))]">
-          Page {props.page}
+        >{tr('previous')} </Button>
+        <div className="min-w-16 text-center text-[hsl(var(--muted-foreground))]">{tr('page')} {props.page}
         </div>
         <Button
           variant="secondary"
           size="sm"
           disabled={!canGoNext}
           onClick={() => props.onPageChange(props.page + 1)}
-        >
-          Next
-        </Button>
+        >{tr('next')} </Button>
       </div>
     </div>
   )

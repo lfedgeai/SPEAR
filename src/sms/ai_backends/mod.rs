@@ -17,10 +17,9 @@ pub mod status_service;
 pub mod validator;
 
 pub use model::{
-    AiBackendDesiredStateModel, AiBackendHostingModel, AiBackendManagementModeModel,
     AiBackendNodeRuntimeStatusModel, AiBackendNodeStatusRecordModel, AiBackendPlacementRecordModel,
     AiBackendRecordModel, AiBackendSpecModel, AiModelView, AiModelViewInstance,
-    ResolvedBackendAssignment,
+    BackendDesiredState, BackendHosting, BackendManagementMode, ResolvedBackendAssignment,
 };
 pub use placement_service::{AiBackendPlacementService, UpsertPlacementInput};
 pub use repository::AiBackendRepository;

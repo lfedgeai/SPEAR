@@ -15,7 +15,17 @@ concurrency:
 jobs:
   SPEAR-Build:
     name: Make & Run SPEAR Tests
-    runs-on: ubuntu-latest
+    # Pin the Linux runner to the current LTS so vendored RocksDB keeps building
+    # against a stable toolchain instead of drifting with ubuntu-latest images.
+    # / 将 Linux runner 固定在当前 LTS，避免 ubuntu-latest 镜像漂移后让
+    # vendored RocksDB 在新的系统编译链上出现不兼容构建失败。
+    runs-on: ubuntu-24.04
+    env:
+      # Both backend suites share one ephemeral disk; omit debug symbols and incremental caches.
+      # 两套后端测试共用临时磁盘；不生成调试符号和增量编译缓存。
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
     - name: Read warehouse contents
       uses: actions/checkout@v4
@@ -60,6 +70,11 @@ jobs:
         # does not leave the workflow with stale package metadata.
         # / 在安装 runner 依赖前先刷新 apt 索引，避免镜像切换导致工作流使用过期的包索引。
         sudo apt-get update
+        # Keep CI on the default GNU linker toolchain because the vendored
+        # RocksDB and Rust test binaries are more stable on the pinned Ubuntu
+        # LTS runner than the temporary clang + lld override.
+        # / 保持 CI 使用默认 GNU linker 工具链；在固定的 Ubuntu LTS runner
+        # 上，vendored RocksDB 和 Rust 测试二进制比临时切换的 clang + lld 更稳定。
         sudo apt-get install -y --no-install-recommends portaudio19-dev libx11-dev libxtst-dev
         # curl -fsSL https://get.docker.com -o get-docker.sh
         # sudo sh get-docker.sh

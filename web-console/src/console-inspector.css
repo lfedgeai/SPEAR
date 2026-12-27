@@ -1,0 +1,27 @@
+/* Use section dividers rather than stacked cards; preserve raw diagnostic values.
+   使用分区线代替堆叠卡片，保留原始诊断值。 */
+.cw-inspector { display: flex; flex-direction: column; min-height: 0; background: var(--cw-surface1); border-left: 1px solid var(--cw-border); }
+.cw-inspectorHeader { padding: 22px; min-height: 74px; border-bottom: 1px solid var(--cw-border); }
+.cw-inspectorTitle { font-size: 0.875rem; font-weight: 600; margin: 0; }
+.cw-inspectorBody { min-height: 0; flex: 1; overflow: auto; padding: 0 22px; }
+.cw-inspectorCard { padding: 22px 0; border-bottom: 1px solid var(--cw-border); }
+.cw-inspectorCard:last-child { border-bottom: 0; }
+.cw-inspectorCard > .cw-sectionTitle { margin-bottom: 16px; }
+.cw-inspectorCard summary { cursor: pointer; }
+.cw-inspectorCard:not([open]) > summary { margin-bottom: 0; }
+.cw-detailList { display: grid; gap: 12px; }
+.cw-detailRow { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 0.75rem; }
+.cw-detailLabel { color: var(--cw-mutedFg); line-height: 1.6; }
+.cw-detailValue { min-width: 0; overflow-wrap: anywhere; line-height: 1.6; }
+.cw-detailValueMono { font: 0.75rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cw-detailEmpty { color: var(--cw-mutedFg); font-size: 0.75rem; line-height: 1.7; margin-top: 8px; }
+.cw-detailValue a { color: var(--cw-primaryBg); text-decoration: underline; text-underline-offset: 3px; }
+.cw-sessionChoice { padding: 10px; border: 1px solid var(--cw-border); border-radius: 8px; text-align: left; }
+.cw-sessionChoice[aria-pressed="true"] { background: var(--cw-surface3); border-color: hsl(var(--ring)); }
+.cw-copyIdentifier { display: grid; min-width: 0; gap: 4px; }
+.cw-copyIdentifier button { display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; min-width: 0; }
+.cw-copyIdentifier button > span { overflow-wrap: anywhere; min-width: 0; }
+.cw-copyIdentifier .cw-icon { width: 13px; height: 13px; color: var(--cw-mutedFg); }
+.cw-copyIdentifier [role="status"] { color: var(--cw-mutedFg); font-size: 0.75rem; }
+.cw-copyFallback { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.cw-inspectorCard .cw-error { white-space: pre-wrap; padding: 12px; border: 1px solid var(--cw-dangerBorder); background: color-mix(in srgb, var(--cw-errorFg) 6%, var(--cw-bg)); border-radius: 8px; line-height: 1.7; }

@@ -12,6 +12,7 @@ use crate::spearlet::mcp::builtin::provider::{BuiltinMcpProvider, BuiltinToolCon
 #[derive(Debug, Clone)]
 pub struct CoreBuiltinProvider {
     mailbox: MailboxBuiltinDomain,
+    files: super::files::FilesBuiltinDomain,
 }
 
 impl CoreBuiltinProvider {
@@ -19,6 +20,7 @@ impl CoreBuiltinProvider {
     /// 创建一个 `core` provider。
     pub fn new(config: Option<SpearletConfig>) -> Self {
         Self {
+            files: super::files::FilesBuiltinDomain::new(config.clone()),
             mailbox: MailboxBuiltinDomain::new(config),
         }
     }
@@ -27,15 +29,17 @@ impl CoreBuiltinProvider {
 #[async_trait]
 impl BuiltinMcpProvider for CoreBuiltinProvider {
     fn server_id(&self) -> &'static str {
-        "core"
+        crate::mcp_catalog::CORE_ID
     }
 
     fn display_name(&self) -> &'static str {
-        "Core Builtin"
+        crate::mcp_catalog::CORE.display_name
     }
 
     fn list_tools(&self, ctx: &BuiltinToolContext) -> Vec<Value> {
-        self.mailbox.tools(ctx)
+        let mut tools = self.mailbox.tools(ctx);
+        tools.extend(self.files.tools(ctx));
+        tools
     }
 
     async fn call_tool(
@@ -44,6 +48,9 @@ impl BuiltinMcpProvider for CoreBuiltinProvider {
         tool_name: &str,
         arguments_json: &str,
     ) -> Result<Value, String> {
+        if tool_name.starts_with("files.") {
+            return self.files.call_tool(ctx, tool_name, arguments_json).await;
+        }
         if tool_name.starts_with("mailbox.") {
             return self.mailbox.call_tool(ctx, tool_name, arguments_json).await;
         }

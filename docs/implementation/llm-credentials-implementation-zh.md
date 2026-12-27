@@ -70,7 +70,8 @@ api_key_env = "OPENAI_REALTIME_API_KEY"
 
 [[spearlet.ai.backends]]
 name = "openai-chat"
-kind = "chat_http"
+api_profile = "chat_http"
+provider_name = "openai"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 credential_ref = "openai_chat"
@@ -82,7 +83,8 @@ priority = 0
 
 [[spearlet.ai.backends]]
 name = "openai-realtime-asr"
-kind = "rt_asr_openai_ws"
+api_profile = "rt_asr_openai_ws"
+provider_name = "openai"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 credential_ref = "openai_realtime"

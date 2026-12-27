@@ -10,14 +10,14 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminAiBackendSpecResponse {
     pub(crate) name: String,
-    pub(crate) kind: String,
+    pub(crate) api_profile: String,
     pub(crate) operations: Vec<String>,
     pub(crate) features: Vec<String>,
     pub(crate) transports: Vec<String>,
     pub(crate) weight: u32,
     pub(crate) priority: i32,
     pub(crate) base_url: String,
-    pub(crate) provider: String,
+    pub(crate) provider_name: String,
     pub(crate) model: String,
     pub(crate) credential_ref: Option<String>,
     pub(crate) origin: i32,
@@ -28,16 +28,16 @@ pub(crate) struct AdminAiBackendSpecResponse {
 pub(crate) struct AdminAiBackendRecordResponse {
     pub(crate) backend_id: String,
     pub(crate) display_name: String,
-    pub(crate) provider: String,
+    pub(crate) provider_name: String,
     pub(crate) model: String,
     pub(crate) hosting: String,
-    pub(crate) backend_kind: String,
+    pub(crate) api_profile: String,
     pub(crate) desired_state: String,
     pub(crate) management_mode: String,
     pub(crate) credential_ref: Option<String>,
     pub(crate) spec: Option<AdminAiBackendSpecResponse>,
-    pub(crate) local: Option<AdminAiBackendLocalProviderResponse>,
-    pub(crate) remote: Option<AdminAiBackendRemoteProviderResponse>,
+    pub(crate) local: Option<AdminAiBackendLocalRuntimeResponse>,
+    pub(crate) remote: Option<AdminAiBackendRemoteResponse>,
     pub(crate) labels: std::collections::HashMap<String, String>,
     pub(crate) metadata: serde_json::Value,
     pub(crate) generation: u64,
@@ -48,8 +48,8 @@ pub(crate) struct AdminAiBackendRecordResponse {
 /// Structured local provider config exposed by admin read APIs.
 /// 管理端读接口暴露的结构化 local provider 配置。
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "provider_family", content = "config", rename_all = "snake_case")]
-pub(crate) enum AdminAiBackendLocalProviderResponse {
+#[serde(tag = "runtime", content = "config", rename_all = "snake_case")]
+pub(crate) enum AdminAiBackendLocalRuntimeResponse {
     #[serde(rename = "llamacpp")]
     LlamaCpp(AdminAiBackendLlamaCppLocalConfigResponse),
     Vllm(AdminAiBackendVllmLocalConfigResponse),
@@ -80,32 +80,19 @@ pub(crate) struct AdminAiBackendVllmLocalConfigResponse {
     pub(crate) managed_externally: Option<bool>,
 }
 
-/// Structured remote provider config exposed by admin read APIs.
-/// 管理端读接口暴露的结构化 remote provider 配置。
+/// Shared remote endpoint settings exposed by admin read APIs.
+/// 管理端读接口暴露的共享远端 endpoint 设置。
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "provider_family", content = "config", rename_all = "snake_case")]
-pub(crate) enum AdminAiBackendRemoteProviderResponse {
-    #[serde(rename = "openai")]
-    OpenAiCompatible(AdminAiBackendOpenAiCompatibleRemoteConfigResponse),
-    Ollama(AdminAiBackendOllamaRemoteConfigResponse),
+pub(crate) struct AdminAiBackendRemoteResponse {
+    pub(crate) config: AdminAiBackendRemoteConfigResponse,
 }
 
 /// Structured OpenAI-compatible remote config exposed by admin read APIs.
 /// 管理端读接口暴露的结构化 OpenAI-compatible remote 配置。
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct AdminAiBackendOpenAiCompatibleRemoteConfigResponse {
+pub(crate) struct AdminAiBackendRemoteConfigResponse {
     pub(crate) base_url: Option<String>,
     pub(crate) credential_ref: Option<String>,
-    pub(crate) operations: Vec<String>,
-    pub(crate) features: Vec<String>,
-    pub(crate) transports: Vec<String>,
-}
-
-/// Structured Ollama remote config exposed by admin read APIs.
-/// 管理端读接口暴露的结构化 Ollama remote 配置。
-#[derive(Debug, Clone, Serialize)]
-pub(crate) struct AdminAiBackendOllamaRemoteConfigResponse {
-    pub(crate) base_url: Option<String>,
     pub(crate) operations: Vec<String>,
     pub(crate) features: Vec<String>,
     pub(crate) transports: Vec<String>,
@@ -117,6 +104,23 @@ pub(crate) struct AdminAiBackendListResponse {
     pub(crate) backends: Vec<AdminAiBackendRecordResponse>,
     pub(crate) total_count: i32,
     pub(crate) message: Option<String>,
+}
+
+// Map only the returned page; the total is pagination metadata.
+// 只映射当前页的记录，总数仅用于分页。
+impl From<crate::proto::sms::ListAiBackendsResponse> for AdminAiBackendListResponse {
+    fn from(page: crate::proto::sms::ListAiBackendsResponse) -> Self {
+        Self {
+            success: true,
+            backends: page
+                .backends
+                .into_iter()
+                .map(backend_record_to_response)
+                .collect(),
+            total_count: page.total_count,
+            message: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,12 +140,6 @@ pub(crate) struct AdminAiBackendMutationResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
-pub(crate) struct AdminAiBackendPreflightCheckResponse {
-    pub(crate) name: String,
-    pub(crate) ok: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "source_kind", rename_all = "snake_case")]
 pub(crate) enum AdminAiBackendLocalModelPreflightSourceResponse {
     Unavailable,
@@ -157,130 +155,13 @@ pub(crate) enum AdminAiBackendLocalModelPreflightSourceResponse {
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[serde(tag = "outcome_kind", rename_all = "snake_case")]
-pub(crate) enum AdminAiBackendRemoteProviderPreflightOutcomeResponse {
-    Success {
-        phase: String,
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        auth_valid: Option<bool>,
-        model_accessible: Option<bool>,
-    },
-    Failure {
-        phase: String,
-        error_code: String,
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        provider_code: Option<String>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        auth_valid: Option<bool>,
-        model_accessible: Option<bool>,
-    },
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "outcome_kind", rename_all = "snake_case")]
-pub(crate) enum AdminAiBackendOpenAiCompatiblePreflightOutcomeResponse {
-    ConnectivityVerified {
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-    },
-    AuthVerified {
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        auth_valid: bool,
-    },
-    ModelAccessVerified {
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        auth_valid: bool,
-        model_accessible: bool,
-    },
-    ConnectivityFailed {
-        error_code: String,
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        provider_code: Option<String>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-    },
-    AuthFailed {
-        error_code: String,
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        provider_code: Option<String>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        auth_valid: bool,
-    },
-    ModelAccessFailed {
-        error_code: String,
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        provider_code: Option<String>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        auth_valid: bool,
-        model_accessible: bool,
-    },
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "outcome_kind", rename_all = "snake_case")]
-pub(crate) enum AdminAiBackendOllamaPreflightOutcomeResponse {
-    ConnectivityVerified {
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-    },
-    ModelAccessVerified {
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        model_accessible: bool,
-    },
-    ConnectivityFailed {
-        error_code: String,
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        provider_code: Option<String>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-    },
-    ModelAccessFailed {
-        error_code: String,
-        resolved_endpoint: Option<String>,
-        http_status: Option<u16>,
-        provider_code: Option<String>,
-        checks: Vec<AdminAiBackendPreflightCheckResponse>,
-        model_accessible: bool,
-    },
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "provider_family", rename_all = "snake_case")]
-pub(crate) enum AdminAiBackendRemoteProviderPreflightResultResponse {
-    #[serde(rename = "openai")]
-    OpenAiCompatible {
-        outcome: AdminAiBackendOpenAiCompatiblePreflightOutcomeResponse,
-    },
-    Ollama {
-        outcome: AdminAiBackendOllamaPreflightOutcomeResponse,
-    },
-    Unknown {
-        provider: String,
-        outcome: AdminAiBackendRemoteProviderPreflightOutcomeResponse,
-    },
-}
-
-#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum AdminAiBackendPreflightDetailsResponse {
     LocalModel {
         source: AdminAiBackendLocalModelPreflightSourceResponse,
     },
     RemoteProvider {
-        result: AdminAiBackendRemoteProviderPreflightResultResponse,
+        result: crate::ai_backend_preflight::PreflightResult,
     },
 }
 
@@ -381,7 +262,7 @@ pub(crate) struct AdminAiModelViewInstanceResponse {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct AdminAiModelViewResponse {
-    pub(crate) provider: String,
+    pub(crate) provider_name: String,
     pub(crate) model: String,
     pub(crate) hosting: String,
     pub(crate) backend_ids: Vec<String>,
@@ -400,6 +281,19 @@ pub(crate) struct AdminAiModelViewListResponse {
     pub(crate) views: Vec<AdminAiModelViewResponse>,
     pub(crate) total_count: i32,
     pub(crate) message: Option<String>,
+}
+
+// The model-view RPC also returns a page, not the entire catalog.
+// 模型视图 RPC 同样返回当前页，而非整个目录。
+impl From<crate::proto::sms::ListAiModelViewsResponse> for AdminAiModelViewListResponse {
+    fn from(page: crate::proto::sms::ListAiModelViewsResponse) -> Self {
+        Self {
+            success: true,
+            views: page.views.into_iter().map(model_view_to_response).collect(),
+            total_count: page.total_count,
+            message: None,
+        }
+    }
 }
 
 fn trim_to_option(value: Option<String>) -> Option<String> {
@@ -541,14 +435,14 @@ fn proto_struct_to_json(value: Option<&prost_types::Struct>) -> serde_json::Valu
 fn spec_to_response(spec: crate::proto::sms::BackendSpec) -> AdminAiBackendSpecResponse {
     AdminAiBackendSpecResponse {
         name: spec.name,
-        kind: spec.kind,
+        api_profile: spec.api_profile,
         operations: spec.operations,
         features: spec.features,
         transports: spec.transports,
         weight: spec.weight,
         priority: spec.priority,
         base_url: spec.base_url,
-        provider: spec.provider,
+        provider_name: spec.provider_name,
         model: spec.model,
         credential_ref: trim_to_option(Some(spec.credential_ref)),
         origin: spec.origin,
@@ -561,12 +455,12 @@ fn spec_to_response(spec: crate::proto::sms::BackendSpec) -> AdminAiBackendSpecR
 fn backend_record_local_response(
     record: &crate::proto::sms::AiBackendRecord,
     metadata: &serde_json::Value,
-) -> Option<AdminAiBackendLocalProviderResponse> {
+) -> Option<AdminAiBackendLocalRuntimeResponse> {
     if ai_backend_hosting_label(record.hosting) != "local" {
         return None;
     }
-    match record.provider.trim().to_ascii_lowercase().as_str() {
-        "llamacpp" => Some(AdminAiBackendLocalProviderResponse::LlamaCpp(
+    match record.api_profile.as_str() {
+        "llamacpp" => Some(AdminAiBackendLocalRuntimeResponse::LlamaCpp(
             AdminAiBackendLlamaCppLocalConfigResponse {
                 model_url: metadata_string_field(metadata, "model_url"),
                 model_path: metadata_string_field(metadata, "model_path"),
@@ -581,7 +475,7 @@ fn backend_record_local_response(
                 start_timeout_s: metadata_u64_field(metadata, "start_timeout_s"),
             },
         )),
-        "vllm" => Some(AdminAiBackendLocalProviderResponse::Vllm(
+        "vllm" | "vllm_openai_compatible" => Some(AdminAiBackendLocalRuntimeResponse::Vllm(
             AdminAiBackendVllmLocalConfigResponse {
                 mode: metadata_string_field(metadata, "mode"),
                 managed_externally: metadata_bool_field(metadata, "managed_externally"),
@@ -595,32 +489,21 @@ fn backend_record_local_response(
 /// 从规范化存储后的 backend record 派生一个结构化 remote 读视图。
 fn backend_record_remote_response(
     record: &crate::proto::sms::AiBackendRecord,
-) -> Option<AdminAiBackendRemoteProviderResponse> {
+) -> Option<AdminAiBackendRemoteResponse> {
     if ai_backend_hosting_label(record.hosting) != "remote" {
         return None;
     }
     let spec = record.spec.as_ref()?;
     let base_url = trim_to_option(Some(spec.base_url.clone()));
-    match record.provider.trim().to_ascii_lowercase().as_str() {
-        "openai" => Some(AdminAiBackendRemoteProviderResponse::OpenAiCompatible(
-            AdminAiBackendOpenAiCompatibleRemoteConfigResponse {
-                base_url,
-                credential_ref: trim_to_option(record.credential_ref.clone()),
-                operations: spec.operations.clone(),
-                features: spec.features.clone(),
-                transports: spec.transports.clone(),
-            },
-        )),
-        "ollama" => Some(AdminAiBackendRemoteProviderResponse::Ollama(
-            AdminAiBackendOllamaRemoteConfigResponse {
-                base_url,
-                operations: spec.operations.clone(),
-                features: spec.features.clone(),
-                transports: spec.transports.clone(),
-            },
-        )),
-        _ => None,
-    }
+    Some(AdminAiBackendRemoteResponse {
+        config: AdminAiBackendRemoteConfigResponse {
+            base_url,
+            credential_ref: trim_to_option(record.credential_ref.clone()),
+            operations: spec.operations.clone(),
+            features: spec.features.clone(),
+            transports: spec.transports.clone(),
+        },
+    })
 }
 
 pub(crate) fn backend_record_to_response(
@@ -632,10 +515,10 @@ pub(crate) fn backend_record_to_response(
     AdminAiBackendRecordResponse {
         backend_id: record.backend_id,
         display_name: record.display_name,
-        provider: record.provider,
+        provider_name: record.provider_name,
         model: record.model,
         hosting: ai_backend_hosting_label(record.hosting).to_string(),
-        backend_kind: record.backend_kind,
+        api_profile: record.api_profile,
         desired_state: ai_backend_desired_state_label(record.desired_state).to_string(),
         management_mode: ai_backend_management_mode_label(record.management_mode).to_string(),
         credential_ref: trim_to_option(record.credential_ref),
@@ -715,7 +598,7 @@ pub(crate) fn model_view_to_response(
     view: crate::proto::sms::AiModelView,
 ) -> AdminAiModelViewResponse {
     AdminAiModelViewResponse {
-        provider: view.provider,
+        provider_name: view.provider_name,
         model: view.model,
         hosting: ai_backend_hosting_label(view.hosting).to_string(),
         backend_ids: view.backend_ids,
@@ -750,10 +633,10 @@ mod tests {
         let response = backend_record_to_response(crate::proto::sms::AiBackendRecord {
             backend_id: "backend-1".to_string(),
             display_name: "Backend".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt".to_string(),
             hosting: crate::proto::sms::AiBackendHosting::Remote as i32,
-            backend_kind: "http".to_string(),
+            api_profile: "http".to_string(),
             desired_state: crate::proto::sms::AiBackendDesiredState::Enabled as i32,
             management_mode: crate::proto::sms::AiBackendManagementMode::SmsRemote as i32,
             credential_ref: Some("cred-a".to_string()),
@@ -779,7 +662,7 @@ mod tests {
     #[test]
     fn model_view_mapping_keeps_instance_runtime_status() {
         let response = model_view_to_response(crate::proto::sms::AiModelView {
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt".to_string(),
             hosting: crate::proto::sms::AiBackendHosting::Local as i32,
             backend_ids: vec!["backend-1".to_string()],

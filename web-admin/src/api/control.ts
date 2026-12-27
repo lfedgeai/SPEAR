@@ -43,6 +43,21 @@ export type DestroyInstanceResponse = {
   node_uuid?: string
 }
 
+export type BatchDeleteExecutionResponse = {
+  success: boolean
+  results: DeleteExecutionHistoryResponse[]
+}
+
+/** Results are per identifier; aggregate success does not imply atomicity.
+ * 结果按标识符返回；整体成功字段不代表事务原子性。 */
+export function deleteExecutionHistoryBatch(executionIds: string[]) {
+  return fetchJson<BatchDeleteExecutionResponse>('/admin/api/executions/batch-delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ execution_ids: executionIds }),
+  })
+}
+
 export function destroyInstance(input: {
   instance_id: string
   node_uuid: string

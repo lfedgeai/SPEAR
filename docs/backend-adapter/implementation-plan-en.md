@@ -2,7 +2,7 @@
 
 This plan targets the current Rust codebase and upgrades `cchat_send` from a stub response to a real pipeline:
 
-`ChatSession -> Normalize -> CanonicalRequestEnvelope -> Router -> BackendAdapter -> CanonicalResponseEnvelope -> write response_fd`
+`ChatSession -> Normalize -> AiRequest -> Router -> BackendAdapter -> AiResponse -> write response_fd`
 
 It also keeps the same shape reusable for future `emb/img/asr/tts/rt` operations.
 
@@ -13,14 +13,14 @@ It also keeps the same shape reusable for future `emb/img/asr/tts/rt` operations
 ```mermaid
 flowchart LR
   wasm[WASM guest]
-  hostcalls[WASM hostcalls ABI\nwasm_hostcalls.rs]
+  hostcalls[WASM hostcalls ABI\nwasmedge_hostcalls_impl.rs]
   hostapi[DefaultHostApi\nhost_api.rs]
   state[ChatHostState\n(host_api.rs)]
   norm[Normalize\nai/normalize/chat.rs]
-  ir[CanonicalRequestEnvelope\nai/ir.rs]
+  ir[AiRequest\nai/ir.rs]
   router[Router\nai/router/mod.rs]
   backend[BackendAdapter\nai/backends/*]
-  resp[CanonicalResponseEnvelope\nai/ir.rs]
+  resp[AiResponse\nai/ir.rs]
   store[store response_fd\nhost_api.rs]
 
   wasm --> hostcalls --> hostapi --> state
@@ -32,7 +32,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
   participant G as WASM guest
-  participant H as wasm_hostcalls.rs
+  participant H as wasmedge_hostcalls_impl.rs
   participant A as DefaultHostApi (host_api.rs)
   participant S as ChatHostState
   participant N as normalize/chat.rs
@@ -44,11 +44,11 @@ sequenceDiagram
   A->>S: get_session_snapshot(fd)
   S-->>A: ChatSessionSnapshot
   A->>N: normalize_cchat_session(snapshot)
-  N-->>A: CanonicalRequestEnvelope
+  N-->>A: AiRequest
   A->>R: route(req)
   R-->>A: selected BackendInstance
   A->>B: invoke(req)
-  B-->>A: CanonicalResponseEnvelope
+  B-->>A: AiResponse
   A->>S: put_response(resp_fd, bytes, metrics)
   A-->>H: resp_fd
   H-->>G: resp_fd
@@ -58,7 +58,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-  req[CanonicalRequestEnvelope]
+  req[AiRequest]
   idx[BackendRegistry]
   f1[filter: required_ops]
   f2[filter: required_features]
@@ -105,8 +105,8 @@ flowchart LR
 
 ## 0. Current anchors (stable entrypoints)
 
-- WASM hostcall ABI entrypoint: `src/spearlet/execution/runtime/wasm_hostcalls.rs`
-  - hostcall `cchat_send` calls `DefaultHostApi::cchat_send` (`wasm_hostcalls.rs:~250+`)
+- WASM hostcall ABI entrypoint: `src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`
+  - hostcall `cchat_send` calls `DefaultHostApi::cchat_send` (`wasmedge_hostcalls_impl.rs:~250+`)
 - Host-side chat state and stub response: `src/spearlet/execution/host_api.rs`
   - `DefaultHostApi::cchat_send` currently builds an OpenAI-shaped JSON and stores it as the response (`host_api.rs:84-151`)
   - chat session state `ChatSession` is currently private to `host_api.rs` (`host_api.rs:170-175`)
@@ -143,9 +143,9 @@ And add `pub mod ai;` to `src/spearlet/execution/mod.rs`.
 
 - File: `src/spearlet/execution/ai/ir.rs`
   - `enum Operation { ChatCompletions, Embeddings, ImageGeneration, SpeechToText, TextToSpeech }`
-  - `struct CanonicalRequestEnvelope { version, request_id, task_id, operation, meta, routing, requirements, policy, timeout_ms, payload, extra }`
+  - `struct AiRequest { version, request_id, task_id, operation, meta, routing, requirements, policy, timeout_ms, payload, extra }`
   - `enum Payload { ChatCompletions(ChatCompletionsPayload), ... }`
-  - `struct CanonicalResponseEnvelope { version, request_id, operation, backend, result, raw }`
+  - `struct AiResponse { version, request_id, operation, backend, result, raw }`
   - `enum ResultPayload { Payload(Value), Error(CanonicalError) }` (MVP can use `serde_json::Value` for response payloads)
   - `struct CanonicalError { code, message, retryable, operation, ... }`
 
@@ -158,12 +158,12 @@ And add `pub mod ai;` to `src/spearlet/execution/mod.rs`.
 ### 2.3 Minimal validation
 
 - File: `src/spearlet/execution/ai/ir.rs`
-  - `impl CanonicalRequestEnvelope { fn validate_basic(&self) -> Result<(), CanonicalError> }`
+  - `impl AiRequest { fn validate_basic(&self) -> Result<(), CanonicalError> }`
     - ensure `version` is supported
     - ensure `operation` matches `payload`
     - basic consistency for allowlist/denylist hints
 
-## 3. Phase 2: Normalize (ChatSession -> CanonicalRequestEnvelope)
+## 3. Phase 2: Normalize (ChatSession -> AiRequest)
 
 ### 3.1 Make ChatSession data accessible to normalize
 
@@ -171,7 +171,7 @@ And add `pub mod ai;` to `src/spearlet/execution/mod.rs`.
 
 - Option A (minimal change): add a read-only snapshot type and getter
   - File: `src/spearlet/execution/host_api.rs`
-  - Add: `pub struct ChatSessionSnapshot { messages, tools, params }`
+  - Add: `pub struct ChatSessionSnapshot { fd, messages, tools, params, mcp }`
   - Add: `impl ChatHostState { fn get_session_snapshot(&self, fd: i32) -> Result<ChatSessionSnapshot, i32> }`
   - Update `DefaultHostApi::cchat_send` (`host_api.rs:84-151`) to use the snapshot
 
@@ -184,7 +184,7 @@ MVP recommendation: Option A.
 ### 3.2 Implement chat normalization
 
 - File: `src/spearlet/execution/ai/normalize/chat.rs`
-  - `pub fn normalize_cchat_session(snapshot: &ChatSessionSnapshot) -> CanonicalRequestEnvelope`
+  - `pub fn normalize_cchat_session(snapshot: &ChatSessionSnapshot) -> AiRequest`
     - `operation = Operation::ChatCompletions`
     - `payload = Payload::ChatCompletions(ChatCompletionsPayload{ model, messages, tools, generation, response_format })`
     - extract routing hints from `params`: `backend`, allowlist/denylist, policy override (host-constrained in Phase 3)
@@ -209,19 +209,21 @@ MVP recommendation: Option A.
 ### 4.2 BackendAdapter trait
 
 - File: `src/spearlet/execution/ai/backends/mod.rs`
-  - `trait BackendAdapter { fn name(&self) -> &str; fn capabilities(&self) -> Capabilities; fn invoke(&self, req: &CanonicalRequestEnvelope) -> Result<CanonicalResponseEnvelope, CanonicalError>; }`
-  - MVP uses sync `invoke`, optionally wrapping async reqwest with `tokio::runtime::Runtime::new().block_on(...)`.
+  - `fn invoke<'a>(&'a self, req: &'a AiRequest) -> InvocationFuture<'a>`
+  - `InvocationFuture` is a boxed Send future returning a canonical response or error.
+    Adapters do not spawn or create runtimes; capabilities belong to the registry.
+    See [async execution status](../ai-async-invocation-proposal-en.md).
 
 ### 4.3 Registry and router
 
 - File: `src/spearlet/execution/ai/router/registry.rs`
   - `struct BackendInstance { name, weight, priority, adapter: Box<dyn BackendAdapter> }`
   - `struct BackendRegistry { instances: Vec<BackendInstance> }`
-  - `impl BackendRegistry { fn candidates(&self, req: &CanonicalRequestEnvelope) -> Vec<&BackendInstance> }`
+  - `impl BackendRegistry { fn candidates(&self, req: &AiRequest) -> Vec<&BackendInstance> }`
 
 - File: `src/spearlet/execution/ai/router/mod.rs`
   - `struct Router { registry: BackendRegistry, default_policy_by_op: ... }`
-  - `impl Router { fn route(&self, req: &CanonicalRequestEnvelope) -> Result<&BackendInstance, CanonicalError> }`
+  - `impl Router { fn route(&self, req: &AiRequest) -> Result<&BackendInstance, CanonicalError> }`
     - filter by required ops/features/transports
     - apply allowlist/denylist
     - select one candidate via policy (WeightedRandom)
@@ -257,7 +259,7 @@ For MVP, keep the router as a field in `DefaultHostApi` (e.g., `ai_engine: Arc<A
 
 - File: `src/spearlet/execution/ai/backends/chat_http.rs`
   - `struct OpenAIChatCompletionBackendAdapter { name, base_url, api_key }`
-  - `fn invoke(&self, req: &CanonicalRequestEnvelope) -> Result<CanonicalResponseEnvelope, CanonicalError>`
+  - `fn invoke<'a>(&'a self, req: &'a AiRequest) -> InvocationFuture<'a>`
     - map payload to OpenAI `POST {base_url}/chat/completions`
     - the registry resolves `credential_ref` to env name and reads the key from `RuntimeConfig.global_environment`, then passes `api_key` into the adapter
     - if missing, return a structured error (e.g., `InvalidConfiguration`) and ensure the key is never logged or returned
@@ -319,7 +321,7 @@ Goals:
     - `upsert_ai_backend(...)` (optional)
     - `delete_ai_backend(...)` (optional)
   - state injection (pick one for MVP):
-    - Option A: extend `GatewayState` (`src/sms/gateway.rs`) with `admin_kv: Arc<dyn KvStore>` and initialize it in `WebAdminServer::prepare_with_token`
+    - Option A: extend `GatewayState` (`src/sms/gateway.rs`) with `metadata_kv: Arc<dyn KvStore>` and initialize it in `WebAdminServer::prepare_with_token`
     - Option B: introduce a dedicated `AdminState` for Web Admin (gRPC clients + kv store) to avoid impacting the SMS HTTP gateway
 
 ### 7.3 SMS: UI page (Backend/Secret Reference)

@@ -28,7 +28,23 @@ async fn test_admin_tasks_include_result_fields() {
             backend: "memory".to_string(),
             ..Default::default()
         })
-        .await;
+        .await
+        .unwrap();
+    // Share the runtime repository and explicitly create ownership.
+    // 共享 runtime 仓储并显式创建归属。
+    let consumers = sms_service.object_consumer_repository();
+    use spear_next::proto::sms::project_service_server::ProjectService;
+    let project = sms_service
+        .create_project(tonic::Request::new(
+            spear_next::proto::sms::CreateProjectRequest {
+                parent_project_id: String::new(),
+                name: "admin-results".into(),
+                description: String::new(),
+            },
+        ))
+        .await
+        .unwrap()
+        .into_inner();
     let handle = tokio::spawn(async move {
         let sms_service_node = sms_service.clone();
         let sms_service_task = sms_service.clone();
@@ -52,6 +68,9 @@ async fn test_admin_tasks_include_result_fields() {
         .to_string_lossy()
         .to_string();
     let state = GatewayState {
+        object_consumer_repository: consumers,
+        project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+        project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
         config: Arc::new(SmsConfig::default()),
         node_client: NodeServiceClient::new(channel.clone()),
         task_client: TaskServiceClient::new(channel.clone()),
@@ -93,17 +112,18 @@ async fn test_admin_tasks_include_result_fields() {
             spear_next::proto::sms::admin_credential_service_client::AdminCredentialServiceClient::new(
                 channel.clone(),
             ),
-        stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+        execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+        session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
     };
     let app = create_admin_router(state);
     let server = TestServer::new(app.into_make_service()).unwrap();
 
     // Register one task via admin API
     let create_body = serde_json::json!({
+        "project_id": project.project_id,
         "name": "admin-task",
         "description": "d",
         "priority": "normal",

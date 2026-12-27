@@ -32,12 +32,12 @@ fn test_openai_realtime_asr_websocket_connect() {
     });
     cfg.ai.backends.push(AiBackendConfig {
         name: resolved.name.clone(),
-        kind: "rt_asr_openai_ws".to_string(),
+        api_profile: "rt_asr_openai_ws".to_string(),
         base_url: resolved.base_url.clone(),
-        hosting: None,
+        hosting: Some("remote".to_string()),
         model: None,
         credential_ref: Some("openai_default".to_string()),
-        provider: None,
+        provider_name: Some(resolved.provider_name.clone()),
         origin: None,
         deployment_id: None,
         weight: 100,

@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { i18n, useTranslation } from '../../i18n'
 /**
  * Keeps MCP server editing transport-aware while leaving stdio and HTTP payload assembly
  * in one well-defined place.
@@ -15,9 +18,9 @@ import {
   type PreviewMcpServerResponse,
   type UpsertMcpServerPayload,
 } from '@/api/mcp'
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { Input } from '@spear/web-ui/input'
 import CredentialRefPicker from '@/features/credentials/CredentialRefPicker'
 import {
   MCP_TRANSPORT_OPTIONS,
@@ -66,7 +69,7 @@ function errMsg(e: unknown) {
     const msg = (e as { message?: unknown }).message
     if (typeof msg === 'string' && msg) return msg
   }
-  return 'request failed'
+  return i18n.t('mcp:message_request_failed')
 }
 
 function formatKeyValueLines(values?: Record<string, string> | null) {
@@ -133,6 +136,7 @@ export default function McpEditDialog(props: {
   initial?: McpServer | null
   onSaved?: () => void
 }) {
+  const { t: tr } = useTranslation('mcp')
   const [submitting, setSubmitting] = useState(false)
   const [form, setForm] = useState<FormState>(() => emptyForm())
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle', response: null })
@@ -162,15 +166,15 @@ export default function McpEditDialog(props: {
 
   async function onSubmit() {
     if (!form.server_id.trim()) {
-      toast.error('server_id is required')
+      toast.error(i18n.t('mcp:message_server_id_is_required'))
       return
     }
     if (form.transport === 'stdio' && !form.command.trim()) {
-      toast.error('command is required')
+      toast.error(i18n.t('mcp:message_command_is_required'))
       return
     }
     if (form.transport === 'streamable_http' && !form.url.trim()) {
-      toast.error('http url is required')
+      toast.error(i18n.t('mcp:message_http_url_is_required'))
       return
     }
 
@@ -178,14 +182,14 @@ export default function McpEditDialog(props: {
     try {
       const resp = await upsertMcpServer(buildPayload(form))
       if (!resp.success) {
-        toast.error(resp.message || 'upsert failed')
+        toast.error(resp.message || i18n.t('mcp:message_upsert_failed'))
         return
       }
-      toast.success('Saved')
+      toast.success(i18n.t('mcp:message_saved'))
       props.onOpenChange(false)
       props.onSaved?.()
     } catch (e: unknown) {
-      toast.error(errMsg(e) || 'upsert failed')
+      toast.error(errMsg(e) || i18n.t('mcp:message_upsert_failed'))
     } finally {
       setSubmitting(false)
     }
@@ -193,11 +197,11 @@ export default function McpEditDialog(props: {
 
   async function onPreview() {
     if (form.transport === 'stdio' && !form.command.trim()) {
-      toast.error('command is required')
+      toast.error(i18n.t('mcp:message_command_is_required'))
       return
     }
     if (form.transport === 'streamable_http' && !form.url.trim()) {
-      toast.error('http url is required')
+      toast.error(i18n.t('mcp:message_http_url_is_required'))
       return
     }
 
@@ -215,10 +219,10 @@ export default function McpEditDialog(props: {
         response,
       })
       if (!response.success) {
-        toast.error(response.message || 'preview failed')
+        toast.error(response.message || i18n.t('mcp:message_preview_failed'))
         return
       }
-      toast.success(`Connected: ${response.tool_count ?? 0} tools`)
+      toast.success(i18n.t('mcp:format_connected_v0_tools', { v0: response.tool_count ?? 0 }))
     } catch (e: unknown) {
       const message = errMsg(e)
       setPreview({
@@ -238,14 +242,14 @@ export default function McpEditDialog(props: {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent>
         <DialogHeader
-          title={form.server_id ? 'Edit MCP Server' : 'Add MCP Server'}
-          description="Choose a transport first, then fill only the fields needed for that MCP server."
+          title={form.server_id ? tr('edit_mcp_server') : tr('add_mcp_server')}
+          description={tr('choose_a_transport_first_then_fill_only_the_fields_needed_for_that_mcp_serv')}
         />
 
         <div className="min-h-0 flex-1 overflow-y-auto pr-1">
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2">
-              <div className="mb-1 text-sm font-medium">Server ID</div>
+              <div className="mb-1 text-sm font-medium">{tr('server_id')}</div>
               <Input
                 placeholder="server_id"
                 value={form.server_id}
@@ -253,7 +257,7 @@ export default function McpEditDialog(props: {
               />
             </div>
             <div className="col-span-2">
-              <div className="mb-1 text-sm font-medium">Display Name</div>
+              <div className="mb-1 text-sm font-medium">{tr('display_name')}</div>
               <Input
                 placeholder="display_name"
                 value={form.display_name}
@@ -261,7 +265,7 @@ export default function McpEditDialog(props: {
               />
             </div>
             <div className="col-span-2">
-              <div className="mb-1 text-sm font-medium">Transport</div>
+              <div className="mb-1 text-sm font-medium">{tr('transport')}</div>
               <select
                 className="w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-sm"
                 value={form.transport}
@@ -275,7 +279,7 @@ export default function McpEditDialog(props: {
               >
                 {MCP_TRANSPORT_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {tr(`transport_options.${option.value}.label`)}
                   </option>
                 ))}
               </select>
@@ -288,7 +292,7 @@ export default function McpEditDialog(props: {
             {form.transport === 'stdio' ? (
               <>
                 <div className="col-span-2">
-                  <div className="mb-1 text-sm font-medium">Command</div>
+                  <div className="mb-1 text-sm font-medium">{tr('command')}</div>
                   <Input
                     placeholder="stdio.command"
                     value={form.command}
@@ -297,15 +301,15 @@ export default function McpEditDialog(props: {
                   />
                 </div>
                 <div className="col-span-2">
-                  <div className="mb-1 text-sm font-medium">Args</div>
+                  <div className="mb-1 text-sm font-medium">{tr('args')}</div>
                   <Input
-                    placeholder="stdio.args (comma separated)"
+                    placeholder={tr('stdio_args_comma_separated')}
                     value={form.args}
                     onChange={(e) => setForm((p) => ({ ...p, args: e.target.value }))}
                   />
                 </div>
                 <div className="col-span-2">
-                  <div className="mb-1 text-sm font-medium">Working Directory</div>
+                  <div className="mb-1 text-sm font-medium">{tr('working_directory')}</div>
                   <Input
                     placeholder="stdio.cwd"
                     value={form.cwd}
@@ -313,10 +317,10 @@ export default function McpEditDialog(props: {
                   />
                 </div>
                 <div className="col-span-2">
-                  <div className="mb-1 text-sm font-medium">Environment</div>
+                  <div className="mb-1 text-sm font-medium">{tr('environment')}</div>
                   <textarea
                     className="min-h-24 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-sm"
-                    placeholder="stdio.env (one key=value per line)"
+                    placeholder={tr('stdio_env_one_key_value_per_line')}
                     value={form.env}
                     onChange={(e) => setForm((p) => ({ ...p, env: e.target.value }))}
                   />
@@ -325,7 +329,7 @@ export default function McpEditDialog(props: {
             ) : (
               <>
                 <div className="col-span-2">
-                  <div className="mb-1 text-sm font-medium">HTTP Endpoint</div>
+                  <div className="mb-1 text-sm font-medium">{tr('http_endpoint')}</div>
                   <Input
                     placeholder="https://example.com/mcp"
                     value={form.url}
@@ -334,26 +338,24 @@ export default function McpEditDialog(props: {
                   />
                 </div>
                 <div className="col-span-2">
-                  <div className="mb-1 text-sm font-medium">Headers</div>
+                  <div className="mb-1 text-sm font-medium">{tr('headers')}</div>
                   <textarea
                     className="min-h-24 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 py-2 text-sm"
-                    placeholder="http.headers (one key=value per line)"
+                    placeholder={tr('http_headers_one_key_value_per_line')}
                     value={form.headers}
                     onChange={(e) => setForm((p) => ({ ...p, headers: e.target.value }))}
                   />
                 </div>
                 <div className="col-span-2">
-                  <div className="mb-1 text-sm font-medium">Credential Ref</div>
+                  <div className="mb-1 text-sm font-medium">{tr('credential_ref')}</div>
                   <CredentialRefPicker
                     value={form.auth_ref}
                     onChange={(value) => setForm((p) => ({ ...p, auth_ref: value }))}
-                    emptyLabel="No bearer credential"
-                    helperText="Shared credentials may also be reused for MCP bearer auth."
+                    emptyLabel={i18n.t('mcp:message_no_bearer_credential')}
+                    helperText={i18n.t('mcp:message_shared_credentials_may_also_be_reused_for_mcp_bearer_auth')}
                     testId="mcp-auth-ref-select"
                   />
-                  <div className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
-                    Select a shared credential ref instead of typing a secret directly.
-                  </div>
+                  <div className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">{tr('select_a_shared_credential_ref_instead_of_typing_a_secret_directly')} </div>
                 </div>
               </>
             )}
@@ -361,10 +363,8 @@ export default function McpEditDialog(props: {
             <div className="col-span-2 rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--muted))/0.2] p-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="text-sm font-medium">Connection Test</div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                    Preview connectivity and the current `tools/list` result before saving.
-                  </div>
+                  <div className="text-sm font-medium">{tr('connection_test')}</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('preview_connectivity_and_the_current_tools_list_result_before_saving')} </div>
                 </div>
                 <Button
                   variant="secondary"
@@ -372,7 +372,7 @@ export default function McpEditDialog(props: {
                   disabled={submitting || preview.status === 'loading'}
                   data-testid="mcp-preview-button"
                 >
-                  {preview.status === 'loading' ? 'Testing…' : 'Test Connection'}
+                  {preview.status === 'loading' ? tr('testing') : tr('test_connection')}
                 </Button>
               </div>
 
@@ -383,11 +383,10 @@ export default function McpEditDialog(props: {
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="text-sm font-medium">
-                      {preview.response.success ? 'Connected' : 'Connection Failed'}
+                      {preview.response.success ? tr('connected') : tr('connection_failed')}
                     </div>
                     <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                      {preview.response.tool_count ?? 0} tools
-                    </div>
+                      {preview.response.tool_count ?? 0} {tr('tools')} </div>
                   </div>
                   {preview.response.message ? (
                     <div className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
@@ -418,12 +417,8 @@ export default function McpEditDialog(props: {
         </div>
 
         <div className="mt-4 flex shrink-0 justify-end gap-2 border-t border-[hsl(var(--border))] pt-3">
-          <Button variant="secondary" onClick={() => props.onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button onClick={onSubmit} disabled={submitting}>
-            Save
-          </Button>
+          <Button variant="secondary" onClick={() => props.onOpenChange(false)}>{tr('cancel')} </Button>
+          <Button onClick={onSubmit} disabled={submitting}>{tr('save')} </Button>
         </div>
       </DialogContent>
     </Dialog>

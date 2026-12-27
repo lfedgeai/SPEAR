@@ -104,7 +104,7 @@ Each imported model becomes one backend instance:
 
 - `name = name_prefix + sanitize(model_name)`
   - `sanitize` must produce URL-safe, stable identifiers.
-- `kind = "ollama_chat"` (recommended: introduce a new backend kind that requires **no API key**)
+- `api_profile = "ollama_chat"` (recommended: introduce a new backend api_profile that requires **no API key**)
 - `base_url = discovery.ollama.base_url`
 - `ops/features/transports/weight/priority` come from discovery defaults
 

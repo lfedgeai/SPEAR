@@ -16,7 +16,6 @@ mod tests {
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -40,7 +39,6 @@ mod tests {
         assert_eq!(args.http_addr, None);
         assert_eq!(args.db_type, None);
         assert_eq!(args.db_path, None);
-        assert_eq!(args.db_pool_size, None);
         assert!(!args.enable_swagger);
         assert!(!args.disable_swagger);
         assert_eq!(args.log_level, None);
@@ -58,9 +56,8 @@ mod tests {
         assert_eq!(config.http.addr.to_string(), "127.0.0.1:8080");
         assert_eq!(config.logging.level, "info");
         assert!(config.enable_swagger); // Default is true
-        assert_eq!(config.database.db_type, "sled");
+        assert_eq!(config.database.db_type, "rocksdb");
         assert_eq!(config.database.path, "./data/sms");
-        assert_eq!(config.database.pool_size, Some(10));
         assert!(config.enable_console);
         assert_eq!(config.assignment_reconcile_interval, 60);
     }
@@ -70,9 +67,8 @@ mod tests {
         // Test default DatabaseConfig / 测试默认DatabaseConfig
         let config = DatabaseConfig::default();
 
-        assert_eq!(config.db_type, "sled");
+        assert_eq!(config.db_type, "rocksdb");
         assert_eq!(config.path, "./data");
-        assert_eq!(config.pool_size, Some(10));
     }
 
     #[test]
@@ -84,7 +80,6 @@ mod tests {
             http_addr: Some("127.0.0.1:8081".to_string()),
             db_type: Some("rocksdb".to_string()),
             db_path: Some("./test-data".to_string()),
-            db_pool_size: Some(5),
             enable_swagger: true,
             disable_swagger: false,
             enable_web_admin: false,
@@ -111,7 +106,6 @@ mod tests {
         assert_eq!(config.http.addr.to_string(), "127.0.0.1:8081");
         assert_eq!(config.database.db_type, "rocksdb");
         assert_eq!(config.database.path, "./test-data");
-        assert_eq!(config.database.pool_size, Some(5));
         assert!(config.enable_swagger);
         assert_eq!(config.logging.level, "debug");
         assert_eq!(config.assignment_reconcile_interval, 60);
@@ -205,7 +199,6 @@ create_bucket_if_missing = true
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: true,
             enable_web_admin: false,
@@ -240,7 +233,6 @@ create_bucket_if_missing = true
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -272,7 +264,6 @@ create_bucket_if_missing = true
             http_addr: Some("invalid-address".to_string()),
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -298,18 +289,17 @@ create_bucket_if_missing = true
     #[test]
     fn test_database_config_validation() {
         // Test database configuration validation / 测试数据库配置验证
-        let valid_types = vec!["sled", "rocksdb"];
+        let valid_types = vec!["rocksdb", "memory"];
 
         for db_type in valid_types {
             let config = DatabaseConfig {
                 db_type: db_type.to_string(),
                 path: "./test-data".to_string(),
-                pool_size: Some(5),
+                ..Default::default()
             };
 
-            assert!(config.db_type == "sled" || config.db_type == "rocksdb");
+            assert!(config.db_type == "rocksdb" || config.db_type == "memory");
             assert!(!config.path.is_empty());
-            assert!(config.pool_size.unwrap() > 0);
         }
     }
 
@@ -322,7 +312,6 @@ create_bucket_if_missing = true
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -383,7 +372,6 @@ enable_swagger = false
 [database]
 db_type = "rocksdb"
 path = "/tmp/smsdb"
-pool_size = 20
 "#;
 
         fs::write(&home_cfg_path, content).unwrap();
@@ -394,7 +382,6 @@ pool_size = 20
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -420,7 +407,6 @@ pool_size = 20
         // HTTP addr may vary depending on environment and defaults / HTTP地址可能因环境与默认值变化
         // Log level may vary depending on environment and defaults / 日志级别可能因环境与默认值变化
         assert_eq!(cfg.database.db_type, "rocksdb");
-        assert_eq!(cfg.database.pool_size, Some(20));
         std::env::remove_var("SMS_HOME");
         // Swagger flag may be defaulted by environment; ensure other mappings are correct
     }
@@ -443,7 +429,6 @@ pool_size = 20
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -494,7 +479,6 @@ pool_size = 20
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -545,7 +529,6 @@ pool_size = 20
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -625,7 +608,6 @@ addr = "127.0.0.1:9100"
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: false,
             disable_swagger: false,
             enable_web_admin: false,
@@ -663,9 +645,8 @@ addr = "127.0.0.1:9100"
             config: None,
             grpc_addr: Some("0.0.0.0:0".to_string()), // Port 0 should be valid
             http_addr: Some("127.0.0.1:65535".to_string()), // Max port
-            db_type: Some("sled".to_string()),
+            db_type: Some("rocksdb".to_string()),
             db_path: Some("/".to_string()), // Root path
-            db_pool_size: Some(1),          // Minimum pool size
             enable_swagger: true,
             disable_swagger: false,
             enable_web_admin: false,
@@ -690,7 +671,6 @@ addr = "127.0.0.1:9100"
         let config = result.unwrap();
         assert_eq!(config.grpc.addr.port(), 0);
         assert_eq!(config.http.addr.port(), 65535);
-        assert_eq!(config.database.pool_size, Some(1));
         assert_eq!(config.logging.level, "trace");
     }
 
@@ -703,7 +683,6 @@ addr = "127.0.0.1:9100"
             http_addr: None,
             db_type: None,
             db_path: None,
-            db_pool_size: None,
             enable_swagger: true,
             disable_swagger: true,
             enable_web_admin: false,

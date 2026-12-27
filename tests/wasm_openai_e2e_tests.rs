@@ -1,5 +1,7 @@
+#![cfg(feature = "wasmedge")]
+
 use spear_next::spearlet::config::{AiBackendConfig, AiCredentialConfig, SpearletConfig};
-use spear_next::spearlet::execution::runtime::wasm_hostcalls::build_spear_import_with_api;
+use spear_next::spearlet::execution::runtime::wasm::wasmedge::WasmEdgeHostBindings;
 use spear_next::spearlet::execution::runtime::{ResourcePoolConfig, RuntimeConfig, RuntimeType};
 use std::collections::HashMap;
 use wasmedge_sdk::config::{CommonConfigOptions, ConfigBuilder};
@@ -34,12 +36,12 @@ fn test_wasm_to_openai_chat_completion_e2e() {
     });
     cfg.ai.backends.push(AiBackendConfig {
         name: "openai".to_string(),
-        kind: "chat_http".to_string(),
+        api_profile: "chat_http".to_string(),
         base_url: resolved.base_url,
-        hosting: None,
+        hosting: Some("remote".to_string()),
         model: None,
         credential_ref: Some("openai_default".to_string()),
-        provider: None,
+        provider_name: Some(resolved.provider_name.clone()),
         origin: None,
         deployment_id: None,
         weight: 100,
@@ -167,14 +169,15 @@ fn test_wasm_to_openai_chat_completion_e2e() {
     let mcp_task_policy = std::sync::Arc::new(
         spear_next::spearlet::mcp::task_subset::parse_task_config(&HashMap::new()),
     );
-    let mut spear_import = build_spear_import_with_api(
+    let mut spear_import = WasmEdgeHostBindings::new(
         runtime_config,
         "task-e2e".to_string(),
         mcp_task_policy,
         "inst-e2e".to_string(),
         None,
     )
-    .unwrap();
+    .unwrap()
+    .into_import_object();
     let spear_inst: &mut dyn SyncInst = &mut spear_import;
     instances.insert("spear".to_string(), spear_inst);
 

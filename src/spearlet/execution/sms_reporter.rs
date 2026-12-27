@@ -108,6 +108,7 @@ impl SmsReporter {
         current_execution_id: String,
         ts_ms: i64,
         status: i32,
+        bootstrapped: bool,
     ) -> Instance {
         Instance {
             instance_id,
@@ -119,6 +120,7 @@ impl SmsReporter {
             last_seen_ms: ts_ms,
             current_execution_id,
             metadata: HashMap::new(),
+            bootstrapped,
         }
     }
 
@@ -209,9 +211,16 @@ impl SmsReporter {
         current_execution_id: String,
         ts_ms: i64,
         status: i32,
+        bootstrapped: bool,
     ) {
-        let instance =
-            self.build_instance_report(task_id, instance_id, current_execution_id, ts_ms, status);
+        let instance = self.build_instance_report(
+            task_id,
+            instance_id,
+            current_execution_id,
+            ts_ms,
+            status,
+            bootstrapped,
+        );
         self.spawn_background_call(move |channel, per_attempt| async move {
             let mut client = InstanceRegistryServiceClient::new(channel);
             let _ = timeout(per_attempt, client.report_instance(instance)).await;

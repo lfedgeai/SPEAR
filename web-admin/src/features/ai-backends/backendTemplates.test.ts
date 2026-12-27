@@ -4,15 +4,18 @@
  */
 
 import { describe, expect, it } from 'vitest'
+import { buildInitialGuidedTemplateFormState } from './guidedTemplateSchema'
+import { buildGuidedTemplatePayload, resolveGuidedTemplateValidationErrors } from './guidedTemplateStrategies'
+import type { NodeSummary } from '@/api/types'
 
 import {
   AI_BACKEND_TEMPLATES,
   listAiBackendTemplatesByScenario,
 } from '@/features/ai-backends/backendTemplates'
 import {
-  AI_BACKEND_FAMILIES,
-  AI_BACKEND_PROVIDER_FAMILIES,
-} from '@/features/ai-backends/backendFamilyRegistry'
+  AI_BACKEND_API_PROFILES,
+  AI_BACKEND_PROVIDERS,
+} from '@/features/ai-backends/backendProfiles'
 
 describe('AI_BACKEND_TEMPLATES', () => {
   it('keeps provider-specific chat templates ahead of the generic OpenAI-compatible option', () => {
@@ -28,7 +31,7 @@ describe('AI_BACKEND_TEMPLATES', () => {
     ])
   })
 
-  it('maps remote presets onto canonical provider families', () => {
+  it('preserves vendor identities independently of shared protocol presets', () => {
     const openAiTemplate = AI_BACKEND_TEMPLATES.find((template) => template.id === 'openai-api')
     const deepSeekTemplate = AI_BACKEND_TEMPLATES.find((template) => template.id === 'deepseek-api')
     const tokenRhythmTemplate = AI_BACKEND_TEMPLATES.find(
@@ -40,12 +43,12 @@ describe('AI_BACKEND_TEMPLATES', () => {
     )
 
     expect(openAiTemplate).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      provider_name: AI_BACKEND_PROVIDERS.OPENAI,
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     })
     expect(deepSeekTemplate).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      provider_name: 'deepseek',
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       defaults_override: {
         base_url: 'https://api.deepseek.com/v1',
         model: 'deepseek-chat',
@@ -53,23 +56,50 @@ describe('AI_BACKEND_TEMPLATES', () => {
       },
     })
     expect(tokenRhythmTemplate).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      provider_name: 'tokenrhythm',
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       defaults_override: {
         base_url: 'https://tokenrhythm.studio/v1',
       },
     })
     expect(qwenTemplate).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      provider_name: AI_BACKEND_PROVIDERS.QWEN,
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     })
     expect(genericCompatibleTemplate).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      provider_name: 'custom',
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       defaults_override: {
         base_url: '',
         model: '',
       },
     })
+  })
+
+  it('offers only implemented profiles with compatible default capabilities', () => {
+    // A visible template must be able to produce a valid protocol configuration.
+    // 可见模板必须能够生成有效的协议配置。
+    expect(AI_BACKEND_TEMPLATES.some((template) => ['openai-asr', 'qwen-asr'].includes(template.id))).toBe(false)
+    for (const template of AI_BACKEND_TEMPLATES) {
+      if (template.input_mode !== 'guided') continue
+      const form = {
+        ...buildInitialGuidedTemplateFormState(template),
+        display_name: 'test',
+        provider_name: 'my-company-gateway',
+        model: 'test-model',
+        base_url: 'http://127.0.0.1:8080/v1',
+        node_uuid: 'node-1',
+        model_path: '/models/model.gguf',
+      }
+      expect(resolveGuidedTemplateValidationErrors(template, form, [{ uuid: 'node-1' } as NodeSummary])).toEqual([])
+      const payload = buildGuidedTemplatePayload(template, form)
+      if (template.id === 'vllm-local') {
+        expect(payload.local).toEqual({ runtime: 'vllm', config: { mode: 'external_endpoint' } })
+        expect(payload.spec.base_url).toBe(form.base_url)
+      }
+      if (template.id === 'openai-compatible') {
+        expect(payload.provider_name).toBe('my-company-gateway')
+      }
+    }
   })
 })

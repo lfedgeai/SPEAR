@@ -76,15 +76,10 @@ enum JsonRpcPostBody {
 }
 
 #[derive(Debug)]
-struct JsonRpcPostResponse {
-    body: JsonRpcPostBody,
-    session_id: Option<String>,
-}
-
-#[derive(Debug)]
 struct PreparedHttpSession {
     client: reqwest::Client,
     session_id: Option<String>,
+    initialized: bool,
 }
 
 #[derive(Debug)]
@@ -193,12 +188,11 @@ async fn read_first_sse_json(response: reqwest::Response) -> Result<Value, Strin
 }
 
 async fn post_json_rpc(
-    client: &reqwest::Client,
+    session: &mut PreparedHttpSession,
     config: &ResolvedStreamableHttpConfig,
-    session_id: Option<&str>,
     payload: &Value,
-) -> Result<JsonRpcPostResponse, String> {
-    let response = build_post_request(client, config, session_id)
+) -> Result<JsonRpcPostBody, String> {
+    let response = build_post_request(&session.client, config, session.session_id.as_deref())
         .json(payload)
         .send()
         .await
@@ -209,6 +203,11 @@ async fn post_json_rpc(
         .get(HEADER_SESSION_ID)
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string());
+    // Store ownership before any body await: cancellation can still delete a known session.
+    // 在等待响应体前保存归属，取消时仍能删除已知 session。
+    if let Some(id) = session_id {
+        session.session_id = Some(id);
+    }
     let www_authenticate = response
         .headers()
         .get(reqwest::header::WWW_AUTHENTICATE)
@@ -216,10 +215,7 @@ async fn post_json_rpc(
         .map(|value| value.to_string());
 
     if matches!(status, StatusCode::ACCEPTED | StatusCode::NO_CONTENT) {
-        return Ok(JsonRpcPostResponse {
-            body: JsonRpcPostBody::Accepted,
-            session_id,
-        });
+        return Ok(JsonRpcPostBody::Accepted);
     }
     if !status.is_success() {
         let body = response
@@ -251,7 +247,7 @@ async fn post_json_rpc(
         }
     };
 
-    Ok(JsonRpcPostResponse { body, session_id })
+    Ok(body)
 }
 
 async fn delete_session(
@@ -313,13 +309,12 @@ fn initialized_payload() -> Value {
 // initialized notification，还是实际 MCP 方法调用阶段。
 async fn open_session(
     config: &ResolvedStreamableHttpConfig,
-) -> Result<PreparedHttpSession, String> {
-    let client = build_http_client(config)?;
-    let initialize_response = post_json_rpc(&client, config, None, &initialize_payload())
+    session: &mut PreparedHttpSession,
+) -> Result<(), String> {
+    let initialize_response = post_json_rpc(session, config, &initialize_payload())
         .await
         .map_err(|e| format!("initialize failed: {}", e))?;
-    let mut session_id = initialize_response.session_id;
-    match initialize_response.body {
+    match initialize_response {
         JsonRpcPostBody::Json(body) => {
             if body.get("result").is_none() {
                 return Err(format!(
@@ -333,19 +328,11 @@ async fn open_session(
         }
     }
 
-    let initialized_response = post_json_rpc(
-        &client,
-        config,
-        session_id.as_deref(),
-        &initialized_payload(),
-    )
-    .await
-    .map_err(|e| format!("initialized notification failed: {}", e))?;
-    if session_id.is_none() {
-        session_id = initialized_response.session_id;
-    }
-
-    Ok(PreparedHttpSession { client, session_id })
+    post_json_rpc(session, config, &initialized_payload())
+        .await
+        .map_err(|e| format!("initialized notification failed: {}", e))?;
+    session.initialized = true;
+    Ok(())
 }
 
 async fn close_session(config: &ResolvedStreamableHttpConfig, session: &PreparedHttpSession) {
@@ -370,30 +357,30 @@ impl StreamableHttpRuntimeClient {
     /// preserve connection context across consecutive `tools/list` and `tools/call` operations.
     /// 在当前请求作用域内复用同一个 MCP HTTP session，让有状态 server 能在连续的
     /// `tools/list` / `tools/call` 操作之间保留连接上下文。
-    async fn ensure_session(&mut self) -> Result<&PreparedHttpSession, String> {
-        if self.session.is_none() {
-            self.session = Some(open_session(&self.config).await?);
+    async fn ensure_session(&mut self) -> Result<(), String> {
+        if let Some(session) = self.session.as_ref() {
+            // A failed initialization remains owned for cleanup, not silently retried.
+            // 初始化失败后保留归属以便清理，不进行隐式重试。
+            return if session.initialized {
+                Ok(())
+            } else {
+                Err("mcp http session initialization did not complete".into())
+            };
         }
-        self.session
-            .as_ref()
-            .ok_or_else(|| "mcp http session unavailable".to_string())
-    }
-
-    fn prepared_request_parts(&self) -> Result<(reqwest::Client, Option<String>), String> {
-        let session = self
-            .session
-            .as_ref()
-            .ok_or_else(|| "mcp http session unavailable".to_string())?;
-        Ok((session.client.clone(), session.session_id.clone()))
+        self.session = Some(PreparedHttpSession {
+            client: build_http_client(&self.config)?,
+            session_id: None,
+            initialized: false,
+        });
+        let session = self.session.as_mut().expect("session allocated");
+        open_session(&self.config, session).await
     }
 
     pub(super) async fn list_tools(&mut self) -> Result<Vec<serde_json::Value>, String> {
         self.ensure_session().await?;
-        let (client, session_id) = self.prepared_request_parts()?;
         let response = post_json_rpc(
-            &client,
+            self.session.as_mut().expect("session initialized"),
             &self.config,
-            session_id.as_deref(),
             &json!({
                 "jsonrpc": JSON_RPC_VERSION,
                 "id": 2,
@@ -404,7 +391,7 @@ impl StreamableHttpRuntimeClient {
         .await
         .map_err(|e| format!("tools/list failed: {}", e))?;
 
-        let JsonRpcPostBody::Json(body) = response.body else {
+        let JsonRpcPostBody::Json(body) = response else {
             return Err(
                 "tools/list failed: server returned accepted without tool list".to_string(),
             );
@@ -435,7 +422,6 @@ impl StreamableHttpRuntimeClient {
         args_json: &str,
     ) -> Result<serde_json::Value, String> {
         self.ensure_session().await?;
-        let (client, session_id) = self.prepared_request_parts()?;
         let args_val = serde_json::from_str::<Value>(args_json).unwrap_or(Value::Null);
         let mut params = serde_json::Map::from_iter([(
             "name".to_string(),
@@ -446,9 +432,8 @@ impl StreamableHttpRuntimeClient {
         }
 
         let response = post_json_rpc(
-            &client,
+            self.session.as_mut().expect("session initialized"),
             &self.config,
-            session_id.as_deref(),
             &json!({
                 "jsonrpc": JSON_RPC_VERSION,
                 "id": 2,
@@ -459,7 +444,7 @@ impl StreamableHttpRuntimeClient {
         .await
         .map_err(|e| format!("tools/call failed: {}", e))?;
 
-        let JsonRpcPostBody::Json(body) = response.body else {
+        let JsonRpcPostBody::Json(body) = response else {
             return Err(
                 "tools/call failed: server returned accepted without tool result".to_string(),
             );

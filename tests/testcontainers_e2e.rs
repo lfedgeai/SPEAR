@@ -99,25 +99,29 @@ fn write_spearlet_e2e_config() -> PathBuf {
     let toml = r#"
 [[spearlet.ai.backends]]
 name = "stub_local"
-kind = "stub"
+api_profile = "stub"
+provider_name = "internal"
 base_url = ""
 hosting = "local"
 weight = 100
 priority = 0
 ops = ["chat_completions"]
 features = []
-transports = ["in_process"]
+transports = ["memory"]
 
 [[spearlet.ai.backends]]
 name = "stub_remote"
-kind = "stub"
-base_url = ""
+api_profile = "stub"
+provider_name = "internal"
+# Stub execution stays in memory; this endpoint only models remote hosting.
+# Stub 仍在内存执行，此 endpoint 仅用于表达 remote hosting。
+base_url = "http://stub.invalid"
 hosting = "remote"
 weight = 100
 priority = 0
 ops = ["chat_completions"]
 features = []
-transports = ["in_process"]
+transports = ["memory"]
 "#;
     std::fs::write(&path, toml.trim_start()).unwrap();
     canonical_or_abs(path)

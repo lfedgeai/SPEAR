@@ -109,7 +109,7 @@ Ollama “正在 serve 的模型”建议通过 Ollama API `GET /api/ps` 获取�
 
 - `name = name_prefix + sanitize(model_name)`
   - `sanitize`：把 `:`, `@`, 空格等替换为 `-` 或 URL-safe 编码，保证可用于路由参数与 URL。
-- `kind = "ollama_chat"`（建议新增一种 backend kind，**不需要 API key**）
+- `api_profile = "ollama_chat"`（建议新增一种 backend api_profile，**不需要 API key**）
 - `base_url = discovery.ollama.base_url`
 - `ops/features/transports/weight/priority` 使用 discovery 默认值
 

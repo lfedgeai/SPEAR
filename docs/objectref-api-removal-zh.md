@@ -1,5 +1,7 @@
 # ObjectRef API 移除文档
 
+> 历史移除记录。独立 ObjectRef API 已不存在；本文保留仅用于说明移除范围与迁移影响。
+
 ## 概述 / Overview
 
 本文档记录了 SMS（SPEAR Metadata Server）中 ObjectRef API 的完整移除过程。ObjectRef API 被评估为非必要能力，因此已从系统的各个组件中系统性删除。

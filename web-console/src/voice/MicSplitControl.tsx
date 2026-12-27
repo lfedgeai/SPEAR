@@ -1,5 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button } from '../../../web-admin/src/shared/components/ui/button'
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../i18n'
+import { useEffect, useRef, useState } from 'react'
+import { ConsoleButton as Button } from '../components/ConsoleButton'
 
 export type MicMode = 'hold' | 'open'
 
@@ -14,14 +17,14 @@ export type MicSplitControlProps = {
 }
 
 export function MicSplitControl(props: MicSplitControlProps) {
+  const { t: tr } = useTranslation('console')
   const [menuOpen, setMenuOpen] = useState(false)
   const pressedRef = useRef(false)
   const wrapRef = useRef<HTMLDivElement | null>(null)
 
-  const label = useMemo(() => {
-    if (props.mode === 'open') return props.recording ? 'Mic On' : 'Open Mic'
-    return props.recording ? 'Recording…' : 'Hold to Talk'
-  }, [props.mode, props.recording])
+  const label = props.mode === 'open'
+    ? tr(props.recording ? 'message_mic_on' : 'message_open_mic')
+    : tr(props.recording ? 'message_recording' : 'message_hold_to_talk')
 
   useEffect(() => {
     if (!menuOpen) return
@@ -45,7 +48,6 @@ export function MicSplitControl(props: MicSplitControlProps) {
     <div className="cw-micSplit" ref={wrapRef}>
       <Button
         variant={props.recording ? 'default' : 'secondary'}
-        size="sm"
         className="cw-micSplitMain"
         disabled={props.disabled}
         onClick={() => {
@@ -79,7 +81,7 @@ export function MicSplitControl(props: MicSplitControlProps) {
       </Button>
       <Button
         variant="secondary"
-        size="sm"
+        size="icon"
         className="cw-micSplitArrow"
         disabled={props.disabled}
         onClick={() => {
@@ -88,7 +90,7 @@ export function MicSplitControl(props: MicSplitControlProps) {
         }}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
-        aria-label="Select microphone mode"
+        aria-label={tr('select_microphone_mode')}
       >
         ▾
       </Button>
@@ -96,7 +98,6 @@ export function MicSplitControl(props: MicSplitControlProps) {
         <div className="cw-menu" role="menu">
           <Button
             variant={props.mode === 'hold' ? 'default' : 'secondary'}
-            size="sm"
             className="cw-menuItem"
             onClick={() => {
               setMenuOpen(false)
@@ -104,12 +105,9 @@ export function MicSplitControl(props: MicSplitControlProps) {
               props.onModeChange('hold')
             }}
             role="menuitem"
-          >
-            Hold to Talk
-          </Button>
+          >{tr('hold_to_talk')} </Button>
           <Button
             variant={props.mode === 'open' ? 'default' : 'secondary'}
-            size="sm"
             className="cw-menuItem"
             onClick={() => {
               setMenuOpen(false)
@@ -117,9 +115,7 @@ export function MicSplitControl(props: MicSplitControlProps) {
               props.onModeChange('open')
             }}
             role="menuitem"
-          >
-            Open Mic
-          </Button>
+          >{tr('open_mic')} </Button>
         </div>
       ) : null}
     </div>

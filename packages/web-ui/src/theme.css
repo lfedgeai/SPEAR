@@ -1,0 +1,115 @@
+/* One palette for Admin and Console, based on the Console visual language.
+   Admin 与 Console 共用色板，以 Console 的视觉风格为基准。 */
+:root,
+:root.light,
+html[data-theme='light'] {
+  color-scheme: light;
+  --background: 160 12% 97%;
+  --foreground: 210 20% 16%;
+  --card: 0 0% 100%;
+  --card-foreground: 210 20% 16%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 210 20% 16%;
+  --primary: 155 30% 30%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 160 10% 93%;
+  --secondary-foreground: 210 20% 16%;
+  --muted: 160 10% 93%;
+  --muted-foreground: 210 10% 43%;
+  --accent: 154 22% 91%;
+  --accent-foreground: 155 32% 24%;
+  --destructive: 0 74% 52%;
+  --destructive-foreground: 210 40% 98%;
+  --success: 142 72% 35%;
+  --success-foreground: 210 40% 98%;
+  --warning: 35 92% 45%;
+  --warning-foreground: 222.2 47% 11%;
+  --border: 160 9% 85%;
+  --input: 160 9% 82%;
+  --ring: 155 30% 40%;
+  --sidebar: 160 11% 95%;
+  --action-danger: #b42332;
+  --overlay: 222.2 47% 11%;
+  --shadow-color: 222.2 47% 11%;
+  --radius: 8px;
+}
+
+/* Controls follow root typography without changing theme specificity.
+   控件随根字号缩放，不改变主题选择器优先级。 */
+:root {
+  --control-height: 2.25rem;
+  --control-compact: 2rem;
+  --control-radius: 6px;
+}
+
+:root.dark,
+html[data-theme='dark'] {
+  color-scheme: dark;
+  --background: 216 20% 10%;
+  --foreground: 213 24% 88%;
+  --card: 214 19% 12%;
+  --card-foreground: 213 24% 88%;
+  --popover: 214 19% 13%;
+  --popover-foreground: 213 24% 88%;
+  --primary: 150 33% 78%;
+  --primary-foreground: 153 40% 16%;
+  --secondary: 212 18% 17%;
+  --secondary-foreground: 213 24% 88%;
+  --muted: 212 18% 17%;
+  --muted-foreground: 211 14% 64%;
+  --accent: 158 18% 19%;
+  --accent-foreground: 150 30% 86%;
+  --destructive: 0 62% 34%;
+  --destructive-foreground: 210 40% 98%;
+  --success: 142 62% 44%;
+  --success-foreground: 210 40% 98%;
+  --warning: 38 92% 54%;
+  --warning-foreground: 222.2 47% 11%;
+  --border: 213 16% 23%;
+  --input: 213 16% 28%;
+  --ring: 150 25% 65%;
+  --sidebar: 213 22% 8%;
+  --action-danger: #f28b92;
+  --overlay: 222.2 47% 4%;
+  --shadow-color: 222.2 47% 4%;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial,
+    Apple Color Emoji, Segoe UI Emoji;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Shared hit targets and density, independent of application layout.
+   点击区域与密度共享，不依赖应用布局。 */
+.spear-control {
+  height: var(--control-height);
+  min-width: var(--control-height);
+  border-radius: var(--control-radius);
+  line-height: 1.25rem;
+}
+.spear-control-sm,
+.spear-control-icon-sm {
+  height: var(--control-compact);
+  min-width: var(--control-compact);
+}
+.spear-control-icon { width: var(--control-height); }
+.spear-control-icon-sm { width: var(--control-compact); }
+.spear-field { height: var(--control-height); }
+@media (pointer: coarse) {
+  :root {
+    --control-height: max(44px, 2.75rem);
+    --control-compact: max(44px, 2.75rem);
+  }
+}

@@ -9,6 +9,11 @@ use crate::sms::registry::state::McpRegistryState;
 /// Validate and normalize one MCP registry record before persistence.
 /// 在持久化前校验并规范化一条 MCP registry 记录。
 fn normalize_mcp_record(mut record: McpServerRecord) -> Result<(String, McpServerRecord), Status> {
+    // Builtin ids cannot be shadowed by external transports.
+    // 外部传输不得覆盖内建 ID。
+    if crate::mcp_catalog::is_builtin(record.server_id.trim()) {
+        return Err(Status::invalid_argument("builtin MCP server is read-only"));
+    }
     if record.server_id.is_empty() {
         return Err(Status::invalid_argument("server_id is required"));
     }
@@ -81,6 +86,9 @@ pub async fn upsert_mcp_record(
 /// Remove one MCP record and emit the corresponding delete event.
 /// 删除一条 MCP 记录并发送对应删除事件。
 pub async fn delete_mcp_record(state: &McpRegistryState, server_id: String) -> Result<u64, Status> {
+    if crate::mcp_catalog::is_builtin(server_id.trim()) {
+        return Err(Status::invalid_argument("builtin MCP server is read-only"));
+    }
     if server_id.is_empty() {
         return Err(Status::invalid_argument("server_id is required"));
     }

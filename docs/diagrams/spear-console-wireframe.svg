@@ -53,12 +53,10 @@
 
   <rect x="966" y="176" width="430" height="760" rx="12" class="panel"/>
   <text x="988" y="206" class="t s">Connect Drawer</text>
-  <text x="988" y="230" class="t m">One drawer, two modes. Minimal fields, searchable lists.</text>
+  <text x="988" y="230" class="t m">One drawer, endpoint-only. Minimal fields, searchable lists.</text>
 
-  <rect x="988" y="252" width="190" height="34" rx="10" class="muted"/>
-  <text x="1010" y="274" class="t b">By Execution</text>
-  <rect x="1188" y="252" width="208" height="34" rx="10" class="chip"/>
-  <text x="1210" y="274" class="t b">By Endpoint (Gateway)</text>
+  <rect x="988" y="252" width="408" height="34" rx="10" class="chip"/>
+  <text x="1110" y="274" class="t b">By Endpoint (Gateway)</text>
 
   <text x="988" y="318" class="t k">ENDPOINT</text>
   <rect x="988" y="328" width="408" height="36" rx="8" class="muted"/>

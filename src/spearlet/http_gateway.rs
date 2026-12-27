@@ -32,6 +32,11 @@ use crate::spearlet::config::SpearletConfig;
 use crate::spearlet::function_service::FunctionServiceImpl;
 use crate::spearlet::grpc_server::HealthService;
 
+const USER_STREAM_HUB_READY_GRACE_PERIOD: std::time::Duration =
+    std::time::Duration::from_millis(500);
+const USER_STREAM_HUB_READY_POLL_INTERVAL: std::time::Duration =
+    std::time::Duration::from_millis(10);
+
 /// HTTP gateway server / HTTP网关服务器
 pub struct HttpGateway {
     /// Server configuration / 服务器配置
@@ -39,9 +44,7 @@ pub struct HttpGateway {
     /// Health service / 健康检查服务
     health_service: Arc<HealthService>,
     function_service: Arc<FunctionServiceImpl>,
-    object_client: ObjectServiceClient<Channel>,
-    invocation_client: InvocationServiceClient<Channel>,
-    execution_client: ExecutionServiceClient<Channel>,
+    grpc_channel: Channel,
 }
 
 /// Application state / 应用状态
@@ -157,6 +160,27 @@ async fn user_stream_ws(
     ws.on_upgrade(move |socket| user_stream_ws_loop(execution_id, socket))
 }
 
+async fn ws_push_frame_with_ready_grace(execution_id: &str, frame: Vec<u8>) -> i32 {
+    let deadline = tokio::time::Instant::now() + USER_STREAM_HUB_READY_GRACE_PERIOD;
+    loop {
+        let rc = crate::spearlet::execution::host_api::user_stream::ws_push_frame(
+            execution_id,
+            frame.clone(),
+        );
+        if rc != -crate::spearlet::execution::host_api::errno::SPEAR_ENOTCONN {
+            return rc;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return rc;
+        }
+        // Give the execution thread a short window to create its execution-local
+        // stream hub before treating the first frame as a hard disconnect. / 给
+        // execution 线程一个很短的窗口去创建 execution-local stream hub，
+        // 避免把首帧过早到达误判为硬断连。
+        tokio::time::sleep(USER_STREAM_HUB_READY_POLL_INTERVAL).await;
+    }
+}
+
 async fn user_stream_ws_loop(execution_id: String, socket: WebSocket) {
     let (mut ws_tx, mut ws_rx) = socket.split();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
@@ -198,10 +222,7 @@ async fn user_stream_ws_loop(execution_id: String, socket: WebSocket) {
                 };
                 match msg {
                     Message::Binary(frame) => {
-                        let rc = crate::spearlet::execution::host_api::user_stream::ws_push_frame(
-                            &execution_id,
-                            frame.to_vec(),
-                        );
+                        let rc = ws_push_frame_with_ready_grace(&execution_id, frame.to_vec()).await;
                         if rc < 0 {
                             let _ = out_tx.send(Message::Close(None));
                             break format!("ws_push_frame_error:{rc}");
@@ -262,7 +283,7 @@ async fn e2e_llm_router_filter(
     let content = q.content.unwrap_or_else(|| "my secret is 123".to_string());
     let model = q.model.unwrap_or_else(|| "gpt-4o-mini".to_string());
 
-    let req = crate::spearlet::execution::ai::ir::CanonicalRequestEnvelope {
+    let req = crate::spearlet::execution::ai::ir::AiRequest {
         version: 1,
         request_id: uuid::Uuid::new_v4().to_string(),
         operation: crate::spearlet::execution::ai::ir::Operation::ChatCompletions,
@@ -308,9 +329,7 @@ async fn e2e_llm_router_filter(
             .into_response();
     }
 
-    let (resp, _trace) = match tokio::task::block_in_place(|| {
-        hub.try_filter_candidates_blocking(&req, &mut candidates, 1500)
-    }) {
+    let (resp, _trace) = match hub.try_filter_candidates(&req, &mut candidates, 1500).await {
         Ok(v) => v,
         Err(e) => {
             return (
@@ -361,9 +380,7 @@ impl HttpGateway {
         config: Arc<SpearletConfig>,
         health_service: Arc<HealthService>,
         function_service: T,
-        object_client: ObjectServiceClient<Channel>,
-        invocation_client: InvocationServiceClient<Channel>,
-        execution_client: ExecutionServiceClient<Channel>,
+        grpc_channel: Channel,
     ) -> Self
     where
         T: Into<Arc<FunctionServiceImpl>>,
@@ -372,44 +389,38 @@ impl HttpGateway {
             config,
             health_service,
             function_service: function_service.into(),
-            object_client,
-            invocation_client,
-            execution_client,
+            grpc_channel,
         }
     }
 
     /// Start HTTP gateway server / 启动HTTP网关服务器
     pub async fn start(self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let (listener, app) = self.prepare().await?;
-        axum::serve(listener, app).await?;
-        Ok(())
+        let listener = tokio::net::TcpListener::bind(self.config.http.server.addr).await?;
+        self.serve(listener, std::future::pending()).await
     }
 
     /// Start HTTP gateway with shutdown signal / 使用关闭信号启动HTTP网关
-    pub async fn start_with_shutdown<F>(
+    pub async fn serve<F>(
         self,
+        listener: tokio::net::TcpListener,
         shutdown: F,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        let (listener, app) = self.prepare().await?;
-        axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
-            .await?;
+        let channel = self.grpc_channel.clone();
+        let app = self.router(listener.local_addr()?);
+        crate::network::readiness::serve_gateway(listener, app, channel, shutdown).await?;
         Ok(())
     }
 
-    async fn prepare(
-        self,
-    ) -> Result<(tokio::net::TcpListener, Router), Box<dyn std::error::Error + Send + Sync>> {
-        let addr: SocketAddr = self.config.http.server.addr;
+    fn router(self, addr: SocketAddr) -> Router {
         info!("Starting HTTP gateway on {}", addr);
 
         let state = new_app_state(
-            self.object_client,
-            self.invocation_client,
-            self.execution_client,
+            ObjectServiceClient::new(self.grpc_channel.clone()),
+            InvocationServiceClient::new(self.grpc_channel.clone()),
+            ExecutionServiceClient::new(self.grpc_channel),
             self.health_service,
             self.function_service,
             self.config.clone(),
@@ -417,7 +428,6 @@ impl HttpGateway {
 
         let app = build_router(state, self.config.http.swagger_enabled);
 
-        let listener = tokio::net::TcpListener::bind(addr).await?;
         info!("HTTP gateway listening on {}", addr);
         if self.config.http.swagger_enabled {
             info!("Swagger UI available at:");
@@ -426,7 +436,7 @@ impl HttpGateway {
             info!("  - OpenAPI JSON: http://{}/api/openapi.json", addr);
         }
 
-        Ok((listener, app))
+        app
     }
 }
 

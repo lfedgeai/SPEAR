@@ -1,0 +1,25 @@
+# Entry and its direct calls, in source order; branches are not unconditional steps.
+# 入口与直接调用，按源码顺序排列；条件分支并非必经步骤。
+# @component | symbol | source override or - | zh | en
+# owner | symbol | source override or - | zh | en
+@projectRpc|delete_project|-|删除项目|Delete a project
+TaskQueries|snapshots|src/sms/tasks/queries.rs|含 Task 则拒绝|Reject if tasks remain
+ProjectRepository|list|src/sms/projects.rs|含子项目则拒绝|Reject if children remain
+ProjectFileSystem|ensure_empty|src/sms/project_fs/service.rs|检查文件树为空|Require empty filesystem
+ProjectRepository|delete_unreferenced|src/sms/projects.rs|通过检查后删除|Delete after checks pass
+@pfs|close|src/sms/project_fs/commit.rs|关闭并发布写句柄|Close and publish a write
+HandleRegistry|get|src/sms/project_fs/handles.rs|按身份取得句柄|Look up owned handle
+ContentStore|put|src/sms/project_fs/content.rs|未上传则写入正文|Upload if not yet uploaded
+ProjectFsRepository|save|src/sms/project_fs/repository/publication.rs|正常写入路径发布元数据|Publish metadata on normal write path
+@placementService|upsert_placement|-|写入后端放置|Upsert backend placement
+KvAiBackendRepository|get_backend|src/sms/ai_backends/repository_kv.rs|确认后端存在|Require existing backend
+KvAiBackendRepository|get_placement|src/sms/ai_backends/repository_kv.rs|读取旧代数|Read previous generation
+KvAiBackendRepository|upsert_placement|src/sms/ai_backends/repository_kv.rs|校验后持久化|Persist validated placement
+@resolver|resolve_api_key_state|-|解析凭证引用|Resolve a credential reference
+DynamicCredentialStore|lookup|src/spearlet/ai/dynamic_credential_store.rs|优先检查动态凭证|Check dynamic state first
+CredentialResolver|read_env|src/spearlet/ai/credential_resolver.rs|仅配置为 env 时回退|Fallback for configured env refs
+credential_sync|global_credential_sync_status_snapshot|src/spearlet/ai/credential_sync.rs|无匹配时区分未同步|Distinguish unsynced on miss
+@creds|apply_snapshot|-|应用凭证快照|Apply a credential snapshot
+DynamicCredentialStore|set_credentials|src/spearlet/ai/dynamic_credential_store.rs|修订非零且变化才替换|Replace only on changed nonzero revision
+@maintenance|shutdown|-|停止维护并排空变更|Stop workers and drain mutations
+TaskMutationTracker|drain|src/sms/tasks/mutation_tracker.rs|先等待生产者再排空|Drain after joining producers

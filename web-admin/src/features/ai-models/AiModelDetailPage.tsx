@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { statusLabel, i18n, useTranslation } from '../../i18n'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Copy } from 'lucide-react'
@@ -9,33 +12,33 @@ import {
   listAiModelViews,
 } from '@/api/ai-backends'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { getAiBackendProviderLabel } from '@/features/ai-backends/backendFamilyRegistry'
+import { Button } from '@spear/web-ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
+import { getAiBackendProviderLabel } from '@/features/ai-backends/backendProfiles'
 import StructuredDataPreview from '@/features/shared/StructuredDataPreview'
 
 function StatusBadge({ status }: { status: 'available' | 'unavailable' }) {
-  if (status === 'available') return <Badge variant="success">{status}</Badge>
-  return <Badge variant="destructive">{status}</Badge>
+  if (status === 'available') return <Badge variant="success">{statusLabel(status)}</Badge>
+  return <Badge variant="destructive">{statusLabel(status)}</Badge>
 }
 
 function CopyButton({ value }: { value: string }) {
+  const { t: tr } = useTranslation('ai-models')
   return (
     <Button
       variant="secondary"
       size="sm"
       onClick={async () => {
         await navigator.clipboard.writeText(value)
-        toast.success('Copied')
+        toast.success(i18n.t('ai-models:message_copied'))
       }}
     >
-      <Copy className="h-4 w-4" />
-      Copy
-    </Button>
+      <Copy className="h-4 w-4" />{tr('copy')} </Button>
   )
 }
 
 export default function AiModelDetailPage() {
+  const { t: tr } = useTranslation('ai-models')
   const { hosting, provider, model } = useParams()
   const h = (hosting || '') as 'local' | 'remote' | ''
   const p = provider || ''
@@ -51,18 +54,18 @@ export default function AiModelDetailPage() {
       ])
 
       if (!viewsResp.success) {
-        throw new Error(viewsResp.message || 'Failed to load AI model views')
+        throw new Error(viewsResp.message || i18n.t('ai-models:message_failed_to_load_ai_model_views'))
       }
       if (!backendsResp.success) {
-        throw new Error(backendsResp.message || 'Failed to load AI backends')
+        throw new Error(backendsResp.message || i18n.t('ai-models:message_failed_to_load_ai_backends'))
       }
       if (!placementsResp.success) {
-        throw new Error(placementsResp.message || 'Failed to load AI backend placements')
+        throw new Error(placementsResp.message || i18n.t('ai-models:message_failed_to_load_ai_backend_placements'))
       }
 
       const view = (viewsResp.views || []).find(
         (item) =>
-          item.provider === p &&
+          item.provider_name === p &&
           item.model === m &&
           (!h || item.hosting === h),
       )
@@ -80,7 +83,7 @@ export default function AiModelDetailPage() {
   const view = viewsQuery.data?.view || null
   const backendsById = new Map((viewsQuery.data?.backends || []).map((backend) => [backend.backend_id, backend]))
   const placements = viewsQuery.data?.placements || []
-  const title = view ? `${getAiBackendProviderLabel(view.provider)} / ${view.model}` : 'AI Model'
+  const title = view ? `${getAiBackendProviderLabel(view.provider_name)} / ${view.model}` : 'AI Model'
 
   return (
     <div className="space-y-4">
@@ -88,9 +91,7 @@ export default function AiModelDetailPage() {
         <div>
           <div className="text-lg font-semibold">{title}</div>
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            <Link to={`/ai-models/${encodeURIComponent(h || 'remote')}`} className="hover:underline">
-              AI Models
-            </Link>
+            <Link to={`/ai-models/${encodeURIComponent(h || 'remote')}`} className="hover:underline">{tr('ai_models')} </Link>
             <span className="mx-2">/</span>
             <span className="font-mono text-xs">{h || '-'}</span>
             <span className="mx-2">/</span>
@@ -100,55 +101,53 @@ export default function AiModelDetailPage() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" onClick={() => viewsQuery.refetch()}>
-            Refresh
-          </Button>
-          {view ? <CopyButton value={`${view.provider}:${view.model}`} /> : null}
+          <Button variant="secondary" onClick={() => viewsQuery.refetch()}>{tr('refresh')} </Button>
+          {view ? <CopyButton value={`${view.provider_name}:${view.model}`} /> : null}
         </div>
       </div>
 
       {viewsQuery.isLoading ? (
-        <div className="text-sm text-[hsl(var(--muted-foreground))]">Loading…</div>
+        <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('loading')}</div>
       ) : viewsQuery.isError ? (
         <div className="text-sm text-[hsl(var(--muted-foreground))]">
-          {(viewsQuery.error as Error).message || 'Failed to load.'}
+          {(viewsQuery.error as Error).message || tr('failed_to_load')}
         </div>
       ) : !view ? (
-        <div className="text-sm text-[hsl(var(--muted-foreground))]">Not found</div>
+        <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('not_found')}</div>
       ) : (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <Card>
               <CardHeader>
-                <CardTitle>Summary</CardTitle>
+                <CardTitle>{tr('summary')}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-[hsl(var(--muted-foreground))]">Status</span>
+                  <span className="text-[hsl(var(--muted-foreground))]">{tr('status')}</span>
                   <StatusBadge status={view.ready_nodes > 0 ? 'available' : 'unavailable'} />
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-[hsl(var(--muted-foreground))]">Ready</span>
+                  <span className="text-[hsl(var(--muted-foreground))]">{tr('ready')}</span>
                   <span>
                     {view.ready_nodes}/{view.total_nodes}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-[hsl(var(--muted-foreground))]">Enabled</span>
+                  <span className="text-[hsl(var(--muted-foreground))]">{tr('enabled')}</span>
                   <span>
                     {view.enabled_nodes}/{view.total_nodes}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-[hsl(var(--muted-foreground))]">Hosting</span>
+                  <span className="text-[hsl(var(--muted-foreground))]">{tr('hosting')}</span>
                   <span className="font-mono text-xs">{view.hosting}</span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-[hsl(var(--muted-foreground))]">Provider</span>
-                  <span className="text-xs">{getAiBackendProviderLabel(view.provider)}</span>
+                  <span className="text-[hsl(var(--muted-foreground))]">{tr('provider')}</span>
+                  <span className="text-xs">{getAiBackendProviderLabel(view.provider_name)}</span>
                 </div>
                 <div className="flex items-center justify-between text-sm">
-                  <span className="text-[hsl(var(--muted-foreground))]">Model</span>
+                  <span className="text-[hsl(var(--muted-foreground))]">{tr('model')}</span>
                   <span className="font-mono text-xs">{view.model}</span>
                 </div>
               </CardContent>
@@ -156,11 +155,11 @@ export default function AiModelDetailPage() {
 
             <Card>
               <CardHeader>
-                <CardTitle>Capabilities</CardTitle>
+                <CardTitle>{tr('capabilities')}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Ops</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('ops')}</div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {(view.operations || []).map((op) => (
                       <Badge key={op} variant="secondary">
@@ -170,7 +169,7 @@ export default function AiModelDetailPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Transports</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('transports')}</div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {(view.transports || []).map((t) => (
                       <Badge key={t} variant="secondary">
@@ -180,7 +179,7 @@ export default function AiModelDetailPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Features</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('features')}</div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {(view.features || []).map((feature) => (
                       <Badge key={feature} variant="secondary">
@@ -190,7 +189,7 @@ export default function AiModelDetailPage() {
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs text-[hsl(var(--muted-foreground))]">Backend IDs</div>
+                  <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('backend_ids')}</div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {view.backend_ids.map((backendId) => (
                       <Badge key={backendId} variant="secondary">
@@ -205,7 +204,7 @@ export default function AiModelDetailPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Instances</CardTitle>
+              <CardTitle>{tr('instances')}</CardTitle>
             </CardHeader>
             <CardContent>
               {view.instances && view.instances.length > 0 ? (
@@ -213,16 +212,16 @@ export default function AiModelDetailPage() {
                   <table className="w-full text-sm">
                     <thead className="bg-[hsl(var(--muted))] text-left text-xs text-[hsl(var(--muted-foreground))]">
                       <tr>
-                        <th className="px-3 py-2">Node</th>
-                        <th className="px-3 py-2">Runtime</th>
-                        <th className="px-3 py-2">Backend ID</th>
-                        <th className="px-3 py-2">Kind</th>
-                        <th className="px-3 py-2">Placement</th>
-                        <th className="px-3 py-2">Backend State</th>
-                        <th className="px-3 py-2">Weight</th>
-                        <th className="px-3 py-2">Priority</th>
-                        <th className="px-3 py-2">Endpoint</th>
-                        <th className="px-3 py-2">Runtime Backend</th>
+                        <th className="px-3 py-2">{tr('node')}</th>
+                        <th className="px-3 py-2">{tr('runtime')}</th>
+                        <th className="px-3 py-2">{tr('backend_id')}</th>
+                        <th className="px-3 py-2">{tr('kind')}</th>
+                        <th className="px-3 py-2">{tr('placement')}</th>
+                        <th className="px-3 py-2">{tr('backend_state')}</th>
+                        <th className="px-3 py-2">{tr('weight')}</th>
+                        <th className="px-3 py-2">{tr('priority')}</th>
+                        <th className="px-3 py-2">{tr('endpoint')}</th>
+                        <th className="px-3 py-2">{tr('runtime_backend')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -240,11 +239,11 @@ export default function AiModelDetailPage() {
                             </td>
                             <td className="px-3 py-2">
                               <Badge variant={row.available ? 'success' : 'secondary'}>
-                                {row.runtime_status || 'unspecified'}
+                                {row.runtime_status || tr('unspecified')}
                               </Badge>
                             </td>
                             <td className="px-3 py-2 font-mono text-xs">{row.backend_id}</td>
-                            <td className="px-3 py-2 font-mono text-xs">{backend?.backend_kind || '-'}</td>
+                            <td className="px-3 py-2 font-mono text-xs">{backend?.api_profile || '-'}</td>
                             <td className="px-3 py-2 font-mono text-xs">{row.placement_state}</td>
                             <td className="px-3 py-2 font-mono text-xs">{row.backend_state}</td>
                             <td className="px-3 py-2 font-mono text-xs">
@@ -264,13 +263,13 @@ export default function AiModelDetailPage() {
                   </table>
                 </div>
               ) : (
-                <div className="text-sm text-[hsl(var(--muted-foreground))]">No instances.</div>
+                <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('no_instances')}</div>
               )}
             </CardContent>
           </Card>
 
           <div className="flex items-center justify-between">
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Raw JSON</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('raw_json')}</div>
           </div>
           <StructuredDataPreview value={view} />
         </div>

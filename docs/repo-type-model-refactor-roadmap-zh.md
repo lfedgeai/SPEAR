@@ -205,9 +205,13 @@ Phase 1 的第一批改动已经落地。
 
 ### 当前进度
 
-Phase 2 的第一批切口已经落地，但暂时还没有改动外部配置文件的形状。
+下方记录的是 Phase 2 初期实现历史。后续的
+[provider 模型迁移](ai-backend-provider-model-design-zh.md) 已将静态配置与运行时字段
+改为 `provider_name/api_profile`，删除 provider-specific 子视图与品牌/profile 限制，
+并直接使用 `local_models/runtime` 中的 `LocalRuntimeKind`。
+下方旧选择器和类型名称不再是当前 API。
 
-目前已完成：
+初期实现里程碑：
 
 - 在 `src/spearlet/config.rs` 中引入 `AiBackendTypedView`
 - 新增 `AiBackendConfig::typed_view()`，从当前稀疏配置包派生出内部强类型视图

@@ -92,6 +92,32 @@ curl -I -fsS http://127.0.0.1:18082/
 - `kind + Helm` 用于本地 Kubernetes 部署验证
 - 生产部署边界仍在持续演进，当前仓库优先保证本地开发与本地 K8s 验证体验
 
+## WASM 运行时后端
+
+仓库现在支持两个编译期 Wasm runtime backend：
+
+- `wasmi` 现在是本地构建、镜像构建和 Compose 路径的默认 backend
+- `wasmedge` 仍然支持，可以显式用于本地构建、测试和 Docker 镜像生成
+
+常用入口：
+
+```bash
+make build-wasmi
+make test
+make test WASM_BACKEND=wasmi FEATURES=rocksdb
+make image-spear WASM_BACKEND=wasmi
+make compose-up-wasmi
+WASM_BACKEND=wasmi docker compose -f deploy/docker/compose.local.yaml up -d --build
+WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET=runtime docker compose -f deploy/docker/compose.local.yaml up -d --build
+```
+
+说明：
+
+- `make test` 现在默认会复用 `test-wasmedge` 和 `test-wasmi` 两套 Rust 测试，再执行一轮共享的前端测试
+- 如果显式传入 `FEATURES=...`，`make test` 会按选中的 `WASM_BACKEND` 执行，而不是强制双 backend
+- 本地构建 `wasmi` 的 Compose 镜像时，通常建议同时使用更轻的 `SPEARLET_BUILD_TARGET=runtime`
+- 更详细的运行时说明见：[docs/wasm-runtime-usage-zh.md](./docs/wasm-runtime-usage-zh.md)
+
 ## 用 Docker Compose 运行
 
 ### HTTP 部署
@@ -191,11 +217,12 @@ curl -fsS http://127.0.0.1:18081/health
 - `web-console/`：控制台前端源码
 - `deploy/docker/`：本地 Docker Compose 部署文件
 - `docs/`：架构、使用和设计文档
-- `samples/`：WASM 与流式示例
+- `examples/*.rs`：本机 Rust 示例，使用 `cargo run --example <名称>` 运行
+- `examples/guests/`：由 Spearlet 运行的 guest 示例；使用 `make guest-examples` 构建，或直接上传 `prebuilt/` 中的 `.wasm`
 
 ## 文档与入口
 
-- 架构总览：[docs/project-architecture-overview-zh.md](./docs/project-architecture-overview-zh.md)
+- 当前模块职责、扩展入口与架构检查：[模块职责表](./docs/module-owners-zh.md)
 - 文档索引：[docs/INDEX.md](./docs/INDEX.md)
 - Docker 本地快速指南：[docs/docker-local-guide-zh.md](./docs/docker-local-guide-zh.md)
 - Kind + Helm 本地快速指南：[docs/kind-local-helm-guide-zh.md](./docs/kind-local-helm-guide-zh.md)
@@ -212,7 +239,7 @@ curl -fsS http://127.0.0.1:18081/health
 
 - 文档索引：[docs/INDEX.md](./docs/INDEX.md)
 - 仓库中的部署与验证脚本：[scripts/README.md](./scripts/README.md)
-- Samples 与示例：[samples/README-zh.md](./samples/README-zh.md)
+- Samples 与示例：[examples/guests/README-zh.md](./examples/guests/README-zh.md)
 
 在这个仓库中，本地验证通常优先走：
 

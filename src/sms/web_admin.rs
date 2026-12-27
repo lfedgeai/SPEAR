@@ -29,10 +29,12 @@ use crate::proto::sms::{
     placement_service_client::PlacementServiceClient, ListNodesRequest,
 };
 use crate::sms::blob_store::SharedBlobStore;
+use crate::sms::gateway::ExecutionStreamRegistry;
 use crate::sms::gateway::GatewayState;
 use crate::sms::node_api::{
     admin_node_detail_response, node_to_admin_list_item, AdminNodeListResponse,
 };
+use crate::sms::object_consumers::ObjectConsumerRepository;
 use crate::sms::query_support::{
     collect_existing_task_instances_bounded, instance_is_active_and_fresh,
     list_task_instances_page_if_task_exists,
@@ -43,6 +45,7 @@ use crate::sms::runtime_api::{
     AdminExecutionMutationResponse, AdminExecutionSummaryListResponse, AdminInstanceDetailEnvelope,
     AdminInstanceMutationResponse, AdminTaskInstanceListResponse,
 };
+use crate::sms::session_trigger_store::SessionTriggerStore;
 use presenter::node_backends_snapshot_json;
 pub use router::create_admin_router;
 use types::{ExecutionHistoryQuery, ListQuery, PageTokenQuery, StreamQuery};
@@ -56,10 +59,15 @@ use crate::proto::spearlet::{
 
 mod ai_backend_admin;
 mod credential_mcp_admin;
+mod dashboard;
+mod execution_delete;
 mod global_settings_admin;
 mod invocation_flow;
 mod node_rpc;
 mod presenter;
+mod project_admin;
+mod project_fs_admin;
+mod project_fs_handles;
 mod router;
 mod task_admin;
 mod types;
@@ -88,39 +96,45 @@ pub(crate) use task_admin::{
 };
 
 pub struct WebAdminServer {
-    addr: SocketAddr,
     grpc_addr: SocketAddr,
-    enabled: bool,
+    config: Arc<crate::sms::config::SmsConfig>,
     max_upload_bytes: usize,
     blob_store: SharedBlobStore,
+    session_trigger_store: SessionTriggerStore,
+    execution_stream_registry: ExecutionStreamRegistry,
+    /// Shared authoritative object-consumer repository injected from the SMS runtime /
+    /// 从 SMS runtime 注入的共享权威对象消费者仓储
+    object_consumer_repository: Arc<ObjectConsumerRepository>,
 }
 
 impl WebAdminServer {
     pub fn new(
-        addr: SocketAddr,
         grpc_addr: SocketAddr,
-        enabled: bool,
+        config: Arc<crate::sms::config::SmsConfig>,
         max_upload_bytes: usize,
         blob_store: SharedBlobStore,
+        session_trigger_store: SessionTriggerStore,
+        execution_stream_registry: ExecutionStreamRegistry,
+        object_consumer_repository: Arc<ObjectConsumerRepository>,
     ) -> Self {
         Self {
-            addr,
             grpc_addr,
-            enabled,
+            config,
             max_upload_bytes,
             blob_store,
+            session_trigger_store,
+            execution_stream_registry,
+            object_consumer_repository,
         }
     }
 
-    pub async fn start_with_shutdown<F>(self, shutdown: F) -> Result<()>
+    /// The process binds an Admin socket only when enabled / 进程仅在启用管理界面时绑定其端口。
+    pub async fn serve<F>(self, listener: tokio::net::TcpListener, shutdown: F) -> Result<()>
     where
         F: std::future::Future<Output = ()> + Send + 'static,
     {
-        if !self.enabled {
-            return Ok(());
-        }
         let cancel_token = CancellationToken::new();
-        let (listener, app) = self.prepare_with_token(cancel_token.clone()).await?;
+        let app = self.router(cancel_token.clone()).await?;
         let shutdown_and_cancel = async move {
             shutdown.await;
             cancel_token.cancel();
@@ -131,14 +145,41 @@ impl WebAdminServer {
         Ok(())
     }
 
-    async fn prepare_with_token(
-        &self,
-        cancel_token: CancellationToken,
-    ) -> Result<(tokio::net::TcpListener, Router)> {
+    async fn router(&self, cancel_token: CancellationToken) -> Result<Router> {
         let grpc_url = format!("http://{}", self.grpc_addr);
-        let channel = tonic::transport::Channel::from_shared(grpc_url)
-            .expect("Invalid gRPC URL")
-            .connect_lazy();
+        let channel = tonic::transport::Channel::from_shared(grpc_url)?.connect_lazy();
+        let state = self
+            .build_gateway_state(channel, cancel_token.clone())
+            .await;
+        let mut app = create_admin_router(state);
+        if let Ok(token) = std::env::var("SMS_WEB_ADMIN_TOKEN") {
+            let bearer = format!("Bearer {}", token);
+            app = app.layer(middleware::from_fn(
+                move |req: Request<axum::body::Body>, next: Next| {
+                    let bearer = bearer.clone();
+                    async move {
+                        let authorized = req
+                            .headers()
+                            .get(axum::http::header::AUTHORIZATION)
+                            .and_then(|h| h.to_str().ok())
+                            .map(|v| v == bearer)
+                            .unwrap_or(false);
+                        if !authorized {
+                            return StatusCode::UNAUTHORIZED.into_response();
+                        }
+                        next.run(req).await
+                    }
+                },
+            ));
+        }
+        Ok(app)
+    }
+
+    async fn build_gateway_state(
+        &self,
+        channel: tonic::transport::Channel,
+        cancel_token: CancellationToken,
+    ) -> GatewayState {
         let node_client = NodeServiceClient::new(channel.clone());
         let task_client =
             crate::proto::sms::task_service_client::TaskServiceClient::new(channel.clone());
@@ -169,9 +210,15 @@ impl WebAdminServer {
         let ai_backend_control_plane_client =
             AiBackendControlPlaneServiceClient::new(channel.clone());
         let admin_credential_client = AdminCredentialServiceClient::new(channel.clone());
-        let state = GatewayState {
-            config: Arc::new(crate::sms::config::SmsConfig::default()),
+        GatewayState {
+            config: self.config.clone(),
             node_client,
+            project_client: crate::proto::sms::project_service_client::ProjectServiceClient::new(
+                channel.clone(),
+            ),
+            project_fs_client: crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(
+                channel.clone(),
+            ),
             task_client,
             task_assignment_client,
             placement_client,
@@ -184,37 +231,18 @@ impl WebAdminServer {
             backend_registry_client,
             ai_backend_control_plane_client,
             admin_credential_client,
-            stream_sessions: crate::sms::gateway::StreamSessionStore::new(),
-            execution_stream_pool: crate::sms::gateway::ExecutionStreamPool::new(),
-            cancel_token: cancel_token.clone(),
+            session_trigger_store: self.session_trigger_store.clone(),
+            execution_stream_registry: self.execution_stream_registry.clone(),
+            cancel_token,
             max_upload_bytes: self.max_upload_bytes,
             blob_store: self.blob_store.clone(),
-        };
-        let mut app = create_admin_router(state);
-        if let Ok(token) = std::env::var("SMS_WEB_ADMIN_TOKEN") {
-            let bearer = format!("Bearer {}", token);
-            app = app.layer(middleware::from_fn(
-                move |req: Request<axum::body::Body>, next: Next| {
-                    let bearer = bearer.clone();
-                    async move {
-                        let authorized = req
-                            .headers()
-                            .get(axum::http::header::AUTHORIZATION)
-                            .and_then(|h| h.to_str().ok())
-                            .map(|v| v == bearer)
-                            .unwrap_or(false);
-                        if !authorized {
-                            return StatusCode::UNAUTHORIZED.into_response();
-                        }
-                        next.run(req).await
-                    }
-                },
-            ));
+            object_consumer_repository: self.object_consumer_repository.clone(),
         }
-        let listener = tokio::net::TcpListener::bind(self.addr).await?;
-        Ok((listener, app))
     }
 }
+
+#[cfg(test)]
+mod shared_store_tests;
 
 async fn get_node_backends(state: GatewayState, p: Path<String>) -> Json<serde_json::Value> {
     use crate::proto::sms::GetNodeBackendsRequest;
@@ -752,6 +780,9 @@ async fn list_instance_executions_admin(
                 success: true,
                 executions,
                 next_page_token: inner.next_page_token,
+                retention_limited: inner.retention_limited,
+                evicted_before_started_at_ms: inner.evicted_before_started_at_ms,
+                retention_limit: inner.retention_limit,
                 message: None,
             })
         }
@@ -759,6 +790,9 @@ async fn list_instance_executions_admin(
             success: false,
             executions: Vec::new(),
             next_page_token: String::new(),
+            retention_limited: false,
+            evicted_before_started_at_ms: 0,
+            retention_limit: 0,
             message: Some(e.to_string()),
         }),
     }
@@ -905,10 +939,11 @@ async fn get_node_ai_credential_sync(
     state: GatewayState,
     Path(uuid): Path<String>,
 ) -> Json<serde_json::Value> {
-    let target = match node_rpc::resolve_node_http_target(&state, &uuid).await {
-        Ok(target) => target,
-        Err(resp) => return resp,
-    };
+    let target =
+        match node_rpc::resolve_node_http_target(&mut state.node_client.clone(), &uuid).await {
+            Ok(target) => target,
+            Err(message) => return Json(json!({"success":false,"message":message})),
+        };
     let url = format!("{}/monitoring/ai/credentials", target.base_url);
     // Proxy one lightweight read-only monitoring call from SMS Web Admin to Spearlet.
     // 由 SMS Web Admin 代理一次只读的 Spearlet 本地监控请求。

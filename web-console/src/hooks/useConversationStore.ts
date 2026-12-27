@@ -8,10 +8,6 @@ import {
 
 const STORAGE_KEY = 'spear.console.v1'
 
-function loadSavedExecutionId(): string {
-  return localStorage.getItem(`${STORAGE_KEY}.executionId`) ?? ''
-}
-
 function loadConversations(): Conversation[] {
   const raw = localStorage.getItem(`${STORAGE_KEY}.conversations`)
   if (!raw) return []
@@ -21,17 +17,7 @@ function loadConversations(): Conversation[] {
     return parsed.map((c) => ({
       id: c.id ?? crypto.randomUUID?.() ?? `${Date.now()}`,
       title: c.title ?? '',
-      connect_kind:
-        c.connect_kind === 'endpoint' || c.connect_kind === 'execution'
-          ? c.connect_kind
-          : (c as { executionId?: string }).executionId
-            ? 'execution'
-            : (c as { gatewayEndpoint?: string }).gatewayEndpoint
-              ? 'endpoint'
-              : 'execution',
       taskId: (c as { taskId?: string }).taskId ?? '',
-      instanceId: (c as { instanceId?: string }).instanceId ?? '',
-      executionId: c.executionId ?? '',
       gatewayEndpoint: (c as { gatewayEndpoint?: string }).gatewayEndpoint ?? '',
       conn_status: 'disconnected',
       conn_error: '',
@@ -75,18 +61,12 @@ export function useConversationStore() {
     }
   }, [resolvedActiveId])
 
-  useEffect(() => {
-    if (active?.executionId) {
-      localStorage.setItem(`${STORAGE_KEY}.executionId`, active.executionId)
-    }
-  }, [active?.executionId])
-
   const switchConversation = useCallback((id: string) => {
     setActiveId(id)
   }, [])
 
   const createAndActivateConversation = useCallback((init?: ConversationInit) => {
-    const conversation = createConversation(init, { executionId: loadSavedExecutionId() })
+    const conversation = createConversation(init)
     setConversations((prev) => [conversation, ...prev])
     setActiveId(conversation.id)
     return conversation

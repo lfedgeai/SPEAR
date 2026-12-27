@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1660" viewBox="0 0 1800 1660" role="img" aria-labelledby="title desc">
+  <title id="title">Spear 架构改进前后对照</title>
+  <desc id="desc">左侧为当前代码结构，右侧为尚未实施的目标方案。按 SMS、Spearlet、前端分组，比较职责边界、状态所有权和依赖关系。直接替换旧实现，不兼容旧架构或旧数据，不增加兼容层和迁移器；仍保障新版业务正确性。</desc>
+  <!-- Dependency and ownership comparison, not a deployment topology. / 依赖与所有权对照，不是部署拓扑。 -->
+  <defs>
+    <style>
+      text { font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #172b42; }
+      .title { font-size: 36px; font-weight: 700; }
+      .subtitle { font-size: 20px; fill: #52677d; }
+      .heading { font-size: 27px; font-weight: 700; }
+      .section { font-size: 23px; font-weight: 700; }
+      .label { font-size: 21px; font-weight: 600; }
+      .body { font-size: 18px; }
+      .small { font-size: 17px; fill: #52677d; }
+      .warning { fill: #984830; }
+      .good { fill: #196354; }
+      .box { fill: #fff; stroke: #b9c8d7; stroke-width: 1.5; }
+      .risk { fill: #fff2eb; stroke: #d58e72; stroke-width: 1.5; }
+      .target { fill: #effaf6; stroke: #7fb9a7; stroke-width: 1.5; }
+      .existing { fill: #edf4fb; stroke: #8caeca; stroke-width: 1.5; }
+      .arrow { fill: none; stroke: #607991; stroke-width: 2; marker-end: url(#arrow); }
+      .control { fill: none; stroke: #25806b; stroke-width: 2; stroke-dasharray: 6 5; marker-end: url(#control); }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#607991"/></marker>
+    <marker id="control" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#25806b"/></marker>
+  </defs>
+  <rect width="1800" height="1660" fill="#f5f8fc"/>
+  <text x="60" y="70" class="title">Spear 架构改进前后对照</text>
+  <text x="60" y="109" class="subtitle">从“多个职责集中在同一对象”走向“明确入口、私有状态、独立生命周期”</text>
+  <rect x="50" y="145" width="830" height="1300" rx="20" fill="#ffffff" stroke="#d6e0e9"/>
+  <rect x="920" y="145" width="830" height="1300" rx="20" fill="#ffffff" stroke="#d6e0e9"/>
+  <text x="80" y="191" class="heading">改进前 · 当前代码结构</text>
+  <text x="80" y="221" class="small">按已核对的关键路径简化，不表示当前没有模块化基础。</text>
+  <text x="950" y="191" class="heading good">改进后 · 目标方案，尚未实施</text>
+  <text x="950" y="221" class="small">边界按业务职责划分；不增加统一存储层或更多部署服务。</text>
+
+  <!-- SMS control plane / SMS 控制面 -->
+  <text x="80" y="263" class="section">01  SMS 控制面</text>
+  <text x="950" y="263" class="section">01  SMS 控制面</text>
+  <text x="1570" y="263" class="small">P1 / P2 / P4</text>
+  <rect x="90" y="284" width="750" height="54" rx="9" class="box"/>
+  <text x="465" y="318" text-anchor="middle" class="label">main：装配监听器，也启动部分后台清理</text>
+  <path d="M330 338V369" class="arrow"/>
+  <rect x="90" y="370" width="480" height="115" rx="10" class="risk"/>
+  <text x="330" y="401" text-anchor="middle" class="label">SmsServiceImpl + Task RPC</text>
+  <text x="330" y="431" text-anchor="middle" class="body">业务规则 / 持久化 / 回滚 / 事件</text>
+  <text x="330" y="458" text-anchor="middle" class="body">构造时恢复状态、启动多个循环</text>
+  <rect x="610" y="370" width="230" height="115" rx="10" class="box"/>
+  <text x="725" y="402" text-anchor="middle" class="label">runtime.rs</text>
+  <text x="725" y="433" text-anchor="middle" class="body">打开 KV、创建依赖</text>
+  <text x="725" y="459" text-anchor="middle" class="small">已有集中装配基础</text>
+  <path d="M570 410H609" class="arrow"/>
+  <path d="M330 485V517" class="arrow"/>
+  <path d="M725 485V517" class="arrow"/>
+  <rect x="90" y="518" width="750" height="67" rx="9" class="existing"/>
+  <text x="465" y="546" text-anchor="middle" class="label">Task context / 仓储 / AI Backend / ProjectFS</text>
+  <text x="465" y="572" text-anchor="middle" class="small">保留这些已有基础；问题是访问与编排边界仍较宽</text>
+  <rect x="90" y="610" width="750" height="50" rx="9" class="risk"/>
+  <text x="465" y="642" text-anchor="middle" class="label warning">反向依赖：storage::kv → SMS::SmsError</text>
+  <text x="90" y="692" class="small warning">Gateway / AI Admin：入口中仍有准入、预检等业务编排。</text>
+
+  <rect x="960" y="284" width="750" height="54" rx="9" class="target"/>
+  <text x="1335" y="307" text-anchor="middle" class="label">装配入口 + 生命周期 owner</text>
+  <text x="1335" y="329" text-anchor="middle" class="small">创建、恢复、启动、等待退出；不作为全局业务容器</text>
+  <path d="M1710 311H1726V663H1710" class="control"/>
+  <rect x="960" y="369" width="750" height="50" rx="9" class="box"/>
+  <text x="1335" y="401" text-anchor="middle" class="label">薄传输适配器：HTTP / gRPC / WebSocket</text>
+  <path d="M1335 419V443" class="arrow"/>
+  <rect x="960" y="444" width="750" height="64" rx="9" class="target"/>
+  <text x="1335" y="471" text-anchor="middle" class="label">应用用例：Task 注册/删除 · Gateway trigger · AI 预检</text>
+  <text x="1335" y="496" text-anchor="middle" class="small">统一编排业务步骤、授权规则与失败补偿</text>
+  <path d="M1335 508V533" class="arrow"/>
+  <rect x="960" y="534" width="750" height="73" rx="9" class="existing"/>
+  <text x="1335" y="563" text-anchor="middle" class="label">独立领域入口：Tasks / Projects / Objects / ProjectFS / AI</text>
+  <text x="1335" y="591" text-anchor="middle" class="small">规则与状态内聚；私有仓储和锁；跨领域只用明确接口</text>
+  <path d="M1335 607V640" class="arrow"/>
+  <rect x="960" y="641" width="750" height="43" rx="9" class="target"/>
+  <text x="1335" y="669" text-anchor="middle" class="body">KV / 内容适配器：独立错误契约，不反向依赖 SMS</text>
+  <text x="960" y="709" class="small good">改进重点：整条用例形成边界，而不是把大对象换一个名字。</text>
+
+  <line x1="80" y1="735" x2="850" y2="735" stroke="#d6e0e9"/>
+  <line x1="950" y1="735" x2="1720" y2="735" stroke="#d6e0e9"/>
+  <!-- Spearlet execution / Spearlet 执行 -->
+  <text x="80" y="776" class="section">02  Spearlet 执行</text>
+  <text x="950" y="776" class="section">02  Spearlet 执行</text>
+  <text x="1618" y="776" class="small">P3 / P4</text>
+  <rect x="90" y="803" width="750" height="113" rx="10" class="risk"/>
+  <text x="465" y="838" text-anchor="middle" class="label">TaskExecutionManager</text>
+  <text x="465" y="869" text-anchor="middle" class="body">准入 / 副本协调 / 执行收口 / 状态索引 / 统计</text>
+  <text x="465" y="896" text-anchor="middle" class="body">共享 map、后台循环、运行所有权集中在同一类型</text>
+  <path d="M285 916V964" class="arrow"/>
+  <path d="M665 916V964" class="arrow"/>
+  <rect x="90" y="965" width="360" height="75" rx="9" class="existing"/>
+  <text x="270" y="995" text-anchor="middle" class="label">Runtime / 共享 Host ABI</text>
+  <text x="270" y="1023" text-anchor="middle" class="small">Wasmi / WasmEdge 已有适配边界</text>
+  <rect x="485" y="965" width="355" height="75" rx="9" class="existing"/>
+  <text x="662" y="995" text-anchor="middle" class="label">Reporter / ArchiveWriter</text>
+  <text x="662" y="1023" text-anchor="middle" class="small">已有汇报与归档抽象</text>
+  <text x="90" y="1080" class="small warning">阅读一次执行需要理解 manager 中多个职责及其共享状态。</text>
+
+  <rect x="960" y="803" width="750" height="52" rx="9" class="box"/>
+  <text x="1335" y="836" text-anchor="middle" class="label">传输入口直接调用新用例 · 不保留兼容门面</text>
+  <path d="M1335 855V873H1075V894" class="arrow"/>
+  <path d="M1335 855V894" class="arrow"/>
+  <path d="M1335 855V873H1595V894" class="arrow"/>
+  <rect x="960" y="895" width="230" height="77" rx="9" class="target"/>
+  <text x="1075" y="925" text-anchor="middle" class="label">Invocation</text>
+  <text x="1075" y="953" text-anchor="middle" class="body">准入与一次调用</text>
+  <rect x="1220" y="895" width="230" height="77" rx="9" class="target"/>
+  <text x="1335" y="925" text-anchor="middle" class="label">InstanceController</text>
+  <text x="1335" y="953" text-anchor="middle" class="body">副本与实例生命周期</text>
+  <rect x="1480" y="895" width="230" height="77" rx="9" class="target"/>
+  <text x="1595" y="925" text-anchor="middle" class="label">Completion</text>
+  <text x="1595" y="953" text-anchor="middle" class="body">统一终态与收口</text>
+  <path d="M1075 972V998" class="arrow"/>
+  <path d="M1335 972V998" class="arrow"/>
+  <path d="M1595 972V998" class="arrow"/>
+  <rect x="960" y="999" width="750" height="66" rx="9" class="existing"/>
+  <text x="1335" y="1026" text-anchor="middle" class="label">复用 Runtime / 共享 Host ABI / Reporter / ArchiveWriter</text>
+  <text x="1335" y="1052" text-anchor="middle" class="small">每个用例只依赖需要的组件，不重新实现已有能力</text>
+  <text x="960" y="1096" class="small good">各状态有唯一写入者；独立 lifecycle owner 管理任务退出。</text>
+
+  <line x1="80" y1="1130" x2="850" y2="1130" stroke="#d6e0e9"/>
+  <line x1="950" y1="1130" x2="1720" y2="1130" stroke="#d6e0e9"/>
+  <!-- Shared frontend capabilities / 前端共享能力 -->
+  <text x="80" y="1172" class="section">03  前端应用</text>
+  <text x="950" y="1172" class="section">03  前端应用</text>
+  <text x="1678" y="1172" class="small">P5</text>
+  <rect x="90" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="250" y="1235" text-anchor="middle" class="label">Web Admin</text>
+  <rect x="520" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="680" y="1235" text-anchor="middle" class="label">Console</text>
+  <path d="M250 1255V1304" class="arrow"/>
+  <path d="M680 1255V1304" class="arrow"/>
+  <rect x="90" y="1305" width="750" height="66" rx="9" class="risk"/>
+  <text x="465" y="1331" text-anchor="middle" class="label">web-admin/src/shared</text>
+  <text x="465" y="1357" text-anchor="middle" class="small warning">Console 跨应用目录导入组件、主题与偏好逻辑</text>
+  <text x="90" y="1408" class="small warning">部分页面同时承担列表、表单和副作用协调。</text>
+
+  <rect x="960" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="1120" y="1235" text-anchor="middle" class="label">Web Admin features</text>
+  <rect x="1390" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="1550" y="1235" text-anchor="middle" class="label">Console features</text>
+  <path d="M1120 1255V1304" class="arrow"/>
+  <path d="M1550 1255V1304" class="arrow"/>
+  <rect x="960" y="1305" width="750" height="66" rx="9" class="target"/>
+  <text x="1335" y="1331" text-anchor="middle" class="label">packages/web-ui · 中立的私有本地包</text>
+  <text x="1335" y="1357" text-anchor="middle" class="small">UI / theme / i18n preferences / font size；不依赖应用</text>
+  <text x="960" y="1408" class="small good">页面编排、表单状态、展示组件分开；不复制业务状态。</text>
+
+  <rect x="50" y="1470" width="1700" height="88" rx="14" fill="#e8eff7"/>
+  <text x="80" y="1505" class="label">实施前提</text>
+  <text x="240" y="1505" class="body">直接替换 · 同批更新调用方 · 不兼容旧架构与旧数据 · 不做迁移器、双读双写或兼容开关</text>
+  <text x="80" y="1535" class="small">按需拆分，不为每个框增加类或 trait；从隔离空环境验收，新版仍须保证持久化、重启恢复、权限及并发正确性。不自动删除实际数据。</text>
+  <path d="M65 1597H110" class="arrow"/><text x="123" y="1604" class="small">调用 / 使用 / 导入</text>
+  <path d="M345 1597H390" class="control"/><text x="403" y="1604" class="small">装配与生命周期管理</text>
+  <rect x="680" y="1584" width="24" height="24" rx="5" class="risk"/><text x="716" y="1604" class="small">当前耦合关注点</text>
+  <rect x="950" y="1584" width="24" height="24" rx="5" class="target"/><text x="986" y="1604" class="small">目标职责边界</text>
+  <rect x="1200" y="1584" width="24" height="24" rx="5" class="existing"/><text x="1236" y="1604" class="small">已有基础，保留演进</text>
+  <text x="60" y="1640" class="small">阅读顺序：先比较职责和状态归属，再对应实施路线；目标图不是已落地架构。</text>
+</svg>

@@ -13,14 +13,21 @@ async fn start_sms_server(bind: Option<String>) -> (tokio::task::JoinHandle<()>,
     let bind_addr = bind.unwrap_or_else(|| "127.0.0.1:0".to_string());
     let listener = TcpListener::bind(&bind_addr).await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let mut config = spear_next::sms::config::SmsConfig::default();
+    // Reconnect integration tests run against the in-process memory KV backend, so they need an
+    // explicit memory config instead of the production default persistent backend.
+    // 重连集成测试运行在进程内 memory KV backend 上，因此这里需要显式使用 memory 配置，
+    // 而不是生产默认的持久化 backend。
+    config.database.db_type = "memory".to_string();
     let service = SmsServiceImpl::new(
         Arc::new(tokio::sync::RwLock::new(
             spear_next::sms::services::NodeService::new(),
         )),
         Arc::new(spear_next::sms::services::ResourceService::new()),
-        Arc::new(spear_next::sms::config::SmsConfig::default()),
+        Arc::new(config),
     )
-    .await;
+    .await
+    .unwrap();
     let handle = tokio::spawn(async move {
         Server::builder()
             .add_service(NodeServiceServer::new(service))
@@ -47,6 +54,7 @@ async fn wait_registered(svc: &RegistrationService, max_ms: u64) -> bool {
 fn make_spearlet_config(sms_grpc_addr: String) -> Arc<SpearletConfig> {
     Arc::new(SpearletConfig {
         node_name: "test-node".to_string(),
+        host_runtime_worker_threads: 2,
         max_blocking_threads: 512,
         grpc: spear_next::config::base::ServerConfig {
             addr: "127.0.0.1:50055".parse().unwrap(),
@@ -76,17 +84,33 @@ fn make_spearlet_config(sms_grpc_addr: String) -> Arc<SpearletConfig> {
 async fn test_attempt_reconnect_and_register() {
     let (_h, sms_grpc_addr) = start_sms_server(None).await;
     let cfg = make_spearlet_config(sms_grpc_addr);
-    let svc = RegistrationService::new(cfg.clone(), sms_channel_lazy(&cfg).ok());
-    svc.start().await.unwrap();
+    let (svc, owner) = start_registration(cfg).await;
     assert!(wait_registered(&svc, 1200).await);
+    owner.shutdown().await.unwrap();
+}
+
+// Exercise the same process owner as the binary / 使用与主进程相同的所有者。
+async fn start_registration(
+    cfg: Arc<SpearletConfig>,
+) -> (
+    Arc<RegistrationService>,
+    spear_next::spearlet::controller::RunningControllers,
+) {
+    let svc = Arc::new(RegistrationService::new(
+        cfg.clone(),
+        sms_channel_lazy(&cfg).ok(),
+    ));
+    svc.connect_to_sms().await.unwrap();
+    let mut group = spear_next::spearlet::controller::ControllerGroup::new();
+    group.register(svc.clone());
+    (svc, group.start())
 }
 
 #[tokio::test]
 async fn test_reconnect_after_server_restart() {
     let (h1, sms_grpc_addr) = start_sms_server(None).await;
     let cfg = make_spearlet_config(sms_grpc_addr.clone());
-    let svc = RegistrationService::new(cfg.clone(), sms_channel_lazy(&cfg).ok());
-    svc.start().await.unwrap();
+    let (svc, owner) = start_registration(cfg).await;
     assert!(wait_registered(&svc, 1200).await);
 
     // Stop server to simulate disconnect
@@ -98,4 +122,5 @@ async fn test_reconnect_after_server_restart() {
 
     // Wait bounded for reconnect + immediate re-register
     assert!(wait_registered(&svc, 1500).await);
+    owner.shutdown().await.unwrap();
 }

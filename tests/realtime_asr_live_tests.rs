@@ -24,12 +24,12 @@ fn build_runtime(backend: &common::ResolvedBackend) -> DefaultHostApi {
     });
     cfg.ai.backends.push(AiBackendConfig {
         name: backend.name.clone(),
-        kind: backend.kind.clone(),
+        api_profile: backend.api_profile.clone(),
         base_url: backend.base_url.clone(),
-        hosting: None,
+        hosting: Some("remote".to_string()),
         model: None,
         credential_ref: Some("live_test_credential".to_string()),
-        provider: None,
+        provider_name: Some(backend.provider_name.clone()),
         origin: None,
         deployment_id: None,
         weight: 100,
@@ -110,7 +110,12 @@ fn upsample_pcm_s16le_mono_16k_to_24k(src: &[u8]) -> Vec<u8> {
 /// 向 `rtasr_write` 送入 PCM 字节，并处理最基本的背压。
 fn write_pcm(api: &DefaultHostApi, fd: i32, pcm: &[u8]) {
     let mut off = 0;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while off < pcm.len() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "audio write backpressure timed out"
+        );
         let end = std::cmp::min(off + AUDIO_CHUNK_BYTES, pcm.len());
         let rc = api.rtasr_write(fd, &pcm[off..end]);
         if rc == -SPEAR_EAGAIN {
@@ -126,11 +131,16 @@ fn write_pcm(api: &DefaultHostApi, fd: i32, pcm: &[u8]) {
 /// 针对选中的 backend 执行一轮 provider-agnostic 的 live 转写验证。
 fn run_backend_live_case(backend: &common::ResolvedBackend) {
     let api = build_runtime(backend);
-    let model = resolve_model(&backend.kind);
-    let (audio_pcm, sample_rate) = build_audio_for_backend(&backend.kind);
+    let model = resolve_model(&backend.api_profile);
+    let (audio_pcm, sample_rate) = build_audio_for_backend(&backend.api_profile);
 
     let fd = api.rtasr_create();
-    assert!(fd > 0, "backend={} kind={}", backend.name, backend.kind);
+    assert!(
+        fd > 0,
+        "backend={} kind={}",
+        backend.name,
+        backend.api_profile
+    );
 
     // Use manual segmentation so all providers share the same deterministic turn
     // boundary in the test. Qwen additionally receives `session.finish`.
@@ -157,7 +167,7 @@ fn run_backend_live_case(backend: &common::ResolvedBackend) {
     write_pcm(&api, fd, &audio_pcm);
     api.rtasr_ctl(fd, 5, None).unwrap();
 
-    if backend.kind == "rt_asr_qwen_ws" {
+    if backend.api_profile == "rt_asr_qwen_ws" {
         let finish_event = serde_json::json!({"type": "session.finish"});
         api.rtasr_ctl(fd, 4, Some(finish_event.to_string().as_bytes()))
             .unwrap();
@@ -165,6 +175,7 @@ fn run_backend_live_case(backend: &common::ResolvedBackend) {
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(40);
     let mut transcript = String::new();
+    let mut completed = false;
     while std::time::Instant::now() < deadline {
         match api.rtasr_read(fd) {
             Ok(bytes) => {
@@ -174,6 +185,7 @@ fn run_backend_live_case(backend: &common::ResolvedBackend) {
                     panic!("realtime error for backend={}: {}", backend.name, v);
                 }
                 if t == "conversation.item.input_audio_transcription.completed" {
+                    completed = true;
                     transcript = v
                         .get("transcript")
                         .and_then(|x| x.as_str())
@@ -211,34 +223,54 @@ fn run_backend_live_case(backend: &common::ResolvedBackend) {
     }
 
     let normalized = transcript.to_lowercase();
+    // Partial events cannot count as a completed audio transcription.
+    // 部分事件不能被当作已完成的音频转写。
+    assert!(
+        completed,
+        "final transcription event missing for {}",
+        backend.name
+    );
     assert!(
         !normalized.trim().is_empty(),
         "empty transcript for backend={} kind={}",
         backend.name,
-        backend.kind
+        backend.api_profile
     );
     assert!(
         normalized.contains("hello") || normalized.contains("qwen") || normalized.contains("test"),
         "unexpected transcript for backend={} kind={}: {}",
         backend.name,
-        backend.kind,
+        backend.api_profile,
         transcript
     );
 
     api.rtasr_close(fd);
 }
 
-#[test]
-fn test_all_realtime_asr_live_backends_transcribe_fixture_audio() {
-    let backends = common::resolve_all_realtime_asr_backends();
-    if backends.is_empty() {
-        eprintln!(
-            "skipped: no live realtime ASR backends resolved; enable SPEAR_RUN_LIVE_TESTS and export the required env credentials"
-        );
+fn run_profile(api_profile: &str) {
+    if !common::live_tests_enabled() {
+        eprintln!("live verification not requested; set SPEAR_RUN_LIVE_TESTS=1");
         return;
     }
-
-    for backend in &backends {
-        run_backend_live_case(backend);
+    let backends: Vec<_> = common::resolve_all_realtime_asr_backends()
+        .into_iter()
+        .filter(|backend| backend.api_profile == api_profile)
+        .collect();
+    assert!(
+        !backends.is_empty(),
+        "live verification requested but config/credential missing for {api_profile}"
+    );
+    for backend in backends {
+        run_backend_live_case(&backend);
     }
+}
+
+#[test]
+fn openai_realtime_profile_transcribes_fixture_audio() {
+    run_profile("rt_asr_openai_ws");
+}
+
+#[test]
+fn qwen_realtime_profile_transcribes_fixture_audio() {
+    run_profile("rt_asr_qwen_ws");
 }

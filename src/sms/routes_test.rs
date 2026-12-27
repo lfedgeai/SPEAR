@@ -23,7 +23,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 /// Create a mock gateway state for testing / 创建用于测试的模拟网关状态
-fn create_mock_gateway_state() -> GatewayState {
+async fn create_mock_gateway_state() -> GatewayState {
     // Create a mock channel for testing / 创建用于测试的模拟通道
     let channel = tonic::transport::Channel::from_static("http://localhost:50051").connect_lazy();
     let objects_dir = std::env::temp_dir()
@@ -31,7 +31,10 @@ fn create_mock_gateway_state() -> GatewayState {
         .to_string_lossy()
         .to_string();
 
+    let consumers = crate::sms::object_consumers::test_object_consumer_repository();
     GatewayState {
+        project_client: crate::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+        project_fs_client: crate::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
         config: Arc::new(crate::sms::config::SmsConfig::default()),
         node_client: NodeServiceClient::new(channel.clone()),
         task_client: TaskServiceClient::new(channel.clone()),
@@ -51,11 +54,12 @@ fn create_mock_gateway_state() -> GatewayState {
         ai_backend_control_plane_client:
             crate::proto::sms::ai_backend_control_plane_service_client::AiBackendControlPlaneServiceClient::new(channel.clone()),
         admin_credential_client: AdminCredentialServiceClient::new(channel.clone()),
-        stream_sessions: crate::sms::gateway::StreamSessionStore::new(),
-        execution_stream_pool: crate::sms::gateway::ExecutionStreamPool::new(),
+        session_trigger_store: crate::sms::session_trigger_store::SessionTriggerStore::default(),
+        execution_stream_registry: crate::sms::gateway::ExecutionStreamRegistry::new(),
         cancel_token: CancellationToken::new(),
         max_upload_bytes: 64 * 1024 * 1024,
-        blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+        blob_store: crate::sms::blob_store::local_fs_blob_store(objects_dir.clone(), consumers.clone()).await.expect("initialize test Objects store"),
+        object_consumer_repository: consumers,
     }
 }
 
@@ -107,7 +111,7 @@ fn assert_route_matched_status(
 #[tokio::test]
 async fn test_routes_creation() {
     // Test routes creation / 测试路由创建
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     // Verify the router was created successfully by checking its type / 通过检查类型验证路由器创建成功
@@ -118,7 +122,7 @@ async fn test_routes_creation() {
 #[tokio::test]
 async fn test_health_route() {
     // Test health check route / 测试健康检查路由
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     let request = Request::builder()
@@ -145,7 +149,7 @@ async fn test_health_route() {
 #[tokio::test]
 async fn test_node_routes_structure() {
     // Test node routes structure / 测试节点路由结构
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     // Test various node endpoints (they will fail due to no gRPC server, but routes should exist)
@@ -207,7 +211,7 @@ async fn test_node_routes_structure() {
 #[tokio::test]
 async fn test_resource_routes_structure() {
     // Test resource routes structure / 测试资源路由结构
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     let test_cases = vec![
@@ -259,53 +263,105 @@ async fn test_resource_routes_structure() {
 }
 
 #[tokio::test]
-async fn test_stream_routes_structure() {
-    // Test stream routes structure / 测试流相关路由结构
-    let state = create_mock_gateway_state();
+async fn test_gateway_runtime_read_routes_structure() {
+    // Test gateway runtime read routes structure / 测试 gateway runtime 读路由结构
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     let test_cases = vec![
-        (Method::POST, "/api/v1/executions/exec-1/streams/session"),
-        (Method::GET, "/api/v1/executions/exec-1/streams/ws?token=t"),
-        (Method::GET, "/e/echo/ws"),
+        (
+            Method::GET,
+            "/api/v1/tasks/task-1/gateway-sessions?status=closed&limit=10",
+        ),
+        (
+            Method::GET,
+            "/api/v1/tasks/task-1/gateway-sessions/session-1?trigger_limit=10",
+        ),
+        (
+            Method::GET,
+            "/api/v1/tasks/task-1/gateway-triggers?status=failed&limit=10",
+        ),
+        (Method::POST, "/api/v1/tasks/task-1/gateway-triggers/system"),
+        (
+            Method::POST,
+            "/api/v1/tasks/task-1/gateway-triggers/schedule",
+        ),
+        (
+            Method::POST,
+            "/api/v1/tasks/task-1/gateway-triggers/webhook",
+        ),
     ];
+
+    for (method, uri) in test_cases {
+        let request = build_json_route_probe_request(method.clone(), uri, &[]);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_route_matched_status(
+            &method,
+            uri,
+            response.status(),
+            &[
+                StatusCode::OK,
+                StatusCode::ACCEPTED,
+                StatusCode::NOT_FOUND,
+                StatusCode::BAD_REQUEST,
+                StatusCode::BAD_GATEWAY,
+                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ],
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_stream_routes_structure() {
+    // Test public console stream routes structure / 测试公开 Console 流路由结构
+    let state = create_mock_gateway_state().await;
+    let app = create_routes(state);
+
+    let test_cases = vec![(Method::GET, "/e/echo/ws")];
 
     for (method, uri) in test_cases {
         let request = build_json_route_probe_request(method.clone(), uri, &[Method::POST]);
 
         let response = app.clone().oneshot(request).await.unwrap();
-        if uri.starts_with("/api/v1/executions/") {
-            assert_route_matched_status(
-                &method,
-                uri,
-                response.status(),
-                &[
-                    StatusCode::OK,
-                    StatusCode::BAD_REQUEST,
-                    StatusCode::UNAUTHORIZED,
-                    StatusCode::FORBIDDEN,
-                    StatusCode::NOT_FOUND,
-                    StatusCode::BAD_GATEWAY,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                ],
-            );
-        } else {
-            assert_ne!(
-                response.status(),
-                StatusCode::NOT_FOUND,
-                "Route {} {} should exist",
-                method,
-                uri
-            );
-        }
+        assert_ne!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "Route {} {} should exist",
+            method,
+            uri
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_execution_stream_routes_are_removed() {
+    // Execution-bound public stream routes are intentionally removed so Console
+    // only exposes endpoint/session entrypoints.
+    // / execution 绑定的公开流路由已被移除，确保 Console 只暴露 endpoint/session 入口。
+    let state = create_mock_gateway_state().await;
+    let app = create_routes(state);
+
+    for (method, uri) in [
+        (Method::POST, "/api/v1/executions/exec-1/streams/session"),
+        (Method::GET, "/api/v1/executions/exec-1/streams/ws?token=t"),
+    ] {
+        let request = build_json_route_probe_request(method.clone(), uri, &[Method::POST]);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "Route {} {} should be removed",
+            method,
+            uri
+        );
     }
 }
 
 #[tokio::test]
 async fn test_task_routes_structure() {
     // Test task routes structure / 测试任务路由结构
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     let test_cases = vec![
@@ -352,7 +408,7 @@ async fn test_task_routes_structure() {
 #[tokio::test]
 async fn test_documentation_routes() {
     // Test documentation routes / 测试文档路由
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     let doc_routes = vec!["/api/openapi.json", "/swagger-ui/"];
@@ -379,7 +435,7 @@ async fn test_documentation_routes() {
 #[tokio::test]
 async fn test_invalid_routes() {
     // Test invalid routes return 404 / 测试无效路由返回404
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     let invalid_routes = vec![
@@ -412,7 +468,7 @@ async fn test_invalid_routes() {
 #[tokio::test]
 async fn test_method_not_allowed() {
     // Test method not allowed for existing routes / 测试现有路由的方法不允许
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     // Test wrong methods on existing routes / 测试现有路由的错误方法
@@ -445,7 +501,7 @@ async fn test_method_not_allowed() {
 #[tokio::test]
 async fn test_cors_headers() {
     // Test CORS headers are present / 测试CORS头部存在
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_gateway_router(state);
 
     let request = Request::builder()
@@ -472,7 +528,7 @@ async fn test_cors_headers() {
 #[tokio::test]
 async fn test_content_type_handling() {
     // Test content type handling / 测试内容类型处理
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     // Use malformed JSON so the request is rejected by the JSON extractor before
@@ -518,7 +574,7 @@ async fn test_content_type_handling() {
 #[tokio::test]
 async fn test_large_request_handling() {
     // Test large request handling / 测试大请求处理
-    let state = create_mock_gateway_state();
+    let state = create_mock_gateway_state().await;
     let app = create_routes(state);
 
     // Create a large malformed JSON payload so the request is rejected by the
@@ -565,7 +621,7 @@ mod integration_tests {
     #[tokio::test]
     async fn test_concurrent_route_access() {
         // Test concurrent access to routes / 测试路由的并发访问
-        let state = create_mock_gateway_state();
+        let state = create_mock_gateway_state().await;
         let app = create_routes(state);
         let mut handles = vec![];
 
@@ -593,7 +649,7 @@ mod integration_tests {
     #[tokio::test]
     async fn test_route_performance() {
         // Test route performance under load / 测试负载下的路由性能
-        let state = create_mock_gateway_state();
+        let state = create_mock_gateway_state().await;
         let app = create_routes(state);
 
         let start = std::time::Instant::now();
@@ -630,7 +686,7 @@ mod integration_tests {
     #[tokio::test]
     async fn test_memory_usage_under_load() {
         // Test memory usage under load / 测试负载下的内存使用
-        let state = create_mock_gateway_state();
+        let state = create_mock_gateway_state().await;
         let app = create_routes(state);
 
         // Simulate load / 模拟负载

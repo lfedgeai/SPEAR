@@ -2,7 +2,7 @@
 
 本规划面向当前 Rust 代码库的落地实现，目标是把 `cchat_send` 从 stub 响应改造为：
 
-`ChatSession -> Normalize -> CanonicalRequestEnvelope -> Router -> BackendAdapter -> CanonicalResponseEnvelope -> 写入 response_fd`
+`ChatSession -> Normalize -> AiRequest -> Router -> BackendAdapter -> AiResponse -> 写入 response_fd`
 
 并为后续 `emb/img/asr/tts/rt` 扩展预留同样的路径。
 
@@ -13,14 +13,14 @@
 ```mermaid
 flowchart LR
   wasm[WASM guest]
-  hostcalls[WASM hostcalls ABI\nwasm_hostcalls.rs]
+  hostcalls[WASM hostcalls ABI\nwasmedge_hostcalls_impl.rs]
   hostapi[DefaultHostApi\nhost_api.rs]
   state[ChatHostState\n(host_api.rs)]
   norm[Normalize\nai/normalize/chat.rs]
-  ir[CanonicalRequestEnvelope\nai/ir.rs]
+  ir[AiRequest\nai/ir.rs]
   router[Router\nai/router/mod.rs]
   backend[BackendAdapter\nai/backends/*]
-  resp[CanonicalResponseEnvelope\nai/ir.rs]
+  resp[AiResponse\nai/ir.rs]
   store[store response_fd\nhost_api.rs]
 
   wasm --> hostcalls --> hostapi --> state
@@ -32,7 +32,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
   participant G as WASM guest
-  participant H as wasm_hostcalls.rs
+  participant H as wasmedge_hostcalls_impl.rs
   participant A as DefaultHostApi (host_api.rs)
   participant S as ChatHostState
   participant N as normalize/chat.rs
@@ -44,11 +44,11 @@ sequenceDiagram
   A->>S: get_session_snapshot(fd)
   S-->>A: ChatSessionSnapshot
   A->>N: normalize_cchat_session(snapshot)
-  N-->>A: CanonicalRequestEnvelope
+  N-->>A: AiRequest
   A->>R: route(req)
   R-->>A: selected BackendInstance
   A->>B: invoke(req)
-  B-->>A: CanonicalResponseEnvelope
+  B-->>A: AiResponse
   A->>S: put_response(resp_fd, bytes, metrics)
   A-->>H: resp_fd
   H-->>G: resp_fd
@@ -58,7 +58,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart TD
-  req[CanonicalRequestEnvelope]
+  req[AiRequest]
   idx[BackendRegistry]
   f1[filter: required_ops]
   f2[filter: required_features]
@@ -105,8 +105,8 @@ flowchart LR
 
 ## 0. 现状锚点（必须保持稳定的入口）
 
-- WASM hostcall ABI 入口：`src/spearlet/execution/runtime/wasm_hostcalls.rs`
-  - `cchat_send` hostcall 会调用 `DefaultHostApi::cchat_send`（`wasm_hostcalls.rs:~250+`）
+- WASM hostcall ABI 入口：`src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`
+  - `cchat_send` hostcall 会调用 `DefaultHostApi::cchat_send`（`wasmedge_hostcalls_impl.rs:~250+`）
 - Host 侧 chat state 与 stub 响应：`src/spearlet/execution/host_api.rs`
   - `DefaultHostApi::cchat_send` 当前直接组装 OpenAI-shaped JSON 并写入 response（`host_api.rs:84-151`）
   - chat 会话状态 `ChatSession` 目前是 `host_api.rs` 内部结构（`host_api.rs:170-175`）
@@ -143,9 +143,9 @@ src/spearlet/execution/
 
 - 文件：`src/spearlet/execution/ai/ir.rs`
   - `enum Operation { ChatCompletions, Embeddings, ImageGeneration, SpeechToText, TextToSpeech }`
-  - `struct CanonicalRequestEnvelope { version, request_id, task_id, operation, meta, routing, requirements, policy, timeout_ms, payload, extra }`
+  - `struct AiRequest { version, request_id, task_id, operation, meta, routing, requirements, policy, timeout_ms, payload, extra }`
   - `enum Payload { ChatCompletions(ChatCompletionsPayload), ... }`
-  - `struct CanonicalResponseEnvelope { version, request_id, operation, backend, result, raw }`
+  - `struct AiResponse { version, request_id, operation, backend, result, raw }`
   - `enum ResultPayload { Payload(Value), Error(CanonicalError) }`（MVP 可先用 `serde_json::Value` 承载 response payload）
   - `struct CanonicalError { code, message, retryable, operation, ... }`
 
@@ -158,11 +158,11 @@ src/spearlet/execution/
 ### 2.3 最小校验函数
 
 - 文件：`src/spearlet/execution/ai/ir.rs`
-  - `impl CanonicalRequestEnvelope { fn validate_basic(&self) -> Result<(), CanonicalError> }`
+  - `impl AiRequest { fn validate_basic(&self) -> Result<(), CanonicalError> }`
     - 检查 `version`、`operation` 与 `payload` 是否对齐
     - 检查 allowlist/denylist 规则的基本一致性（例如 denylist 覆盖 allowlist）
 
-## 3. Phase 2：Normalize（ChatSession -> CanonicalRequestEnvelope）
+## 3. Phase 2：Normalize（ChatSession -> AiRequest）
 
 ### 3.1 暴露/抽取 ChatSession 以便 normalize
 
@@ -170,7 +170,7 @@ src/spearlet/execution/
 
 - 方案 A（改动小）：在 `host_api.rs` 增加一个只读快照结构体与 getter
   - 文件：`src/spearlet/execution/host_api.rs`
-  - 新增：`pub struct ChatSessionSnapshot { messages, tools, params }`
+  - 新增：`pub struct ChatSessionSnapshot { fd, messages, tools, params, mcp }`
   - 新增：`impl ChatHostState { fn get_session_snapshot(&self, fd: i32) -> Result<ChatSessionSnapshot, i32> }`
   - 在 `DefaultHostApi::cchat_send`（`host_api.rs:84-151`）改为获取 snapshot 而不是 clone 内部 `ChatSession`
 
@@ -183,7 +183,7 @@ MVP 推荐方案 A。
 ### 3.2 实现 normalize 函数
 
 - 文件：`src/spearlet/execution/ai/normalize/chat.rs`
-  - `pub fn normalize_cchat_session(snapshot: &ChatSessionSnapshot) -> CanonicalRequestEnvelope`
+  - `pub fn normalize_cchat_session(snapshot: &ChatSessionSnapshot) -> AiRequest`
     - `operation = Operation::ChatCompletions`
     - `payload = Payload::ChatCompletions(ChatCompletionsPayload{ model, messages, tools, generation, response_format })`
     - `routing` 从 `params` 提取：`backend`、allowlist/denylist、policy override（受 host 配置约束，Phase 3 实现）
@@ -211,19 +211,21 @@ MVP 推荐方案 A。
 ### 4.2 BackendAdapter trait
 
 - 文件：`src/spearlet/execution/ai/backends/mod.rs`
-  - `trait BackendAdapter { fn name(&self) -> &str; fn capabilities(&self) -> Capabilities; fn invoke(&self, req: &CanonicalRequestEnvelope) -> Result<CanonicalResponseEnvelope, CanonicalError>; }`
-  - MVP 先用同步 `invoke`，内部可以用 `tokio::runtime::Runtime::new().block_on(...)` 调用 async reqwest（后续再优化为共享 runtime）。
+  - `fn invoke<'a>(&'a self, req: &'a AiRequest) -> InvocationFuture<'a>`
+  - `InvocationFuture` 是返回规范响应或错误的 boxed Send future。
+    adapter 不自行 spawn 或创建 runtime；capabilities 属于 registry。
+    参见[异步执行状态](../ai-async-invocation-proposal-zh.md)。
 
 ### 4.3 Registry 与 Router
 
 - 文件：`src/spearlet/execution/ai/router/registry.rs`
   - `struct BackendInstance { name, weight, priority, adapter: Box<dyn BackendAdapter> }`
   - `struct BackendRegistry { instances: Vec<BackendInstance> }`
-  - `impl BackendRegistry { fn candidates(&self, req: &CanonicalRequestEnvelope) -> Vec<&BackendInstance> }`
+  - `impl BackendRegistry { fn candidates(&self, req: &AiRequest) -> Vec<&BackendInstance> }`
 
 - 文件：`src/spearlet/execution/ai/router/mod.rs`
   - `struct Router { registry: BackendRegistry, default_policy_by_op: ... }`
-  - `impl Router { fn route(&self, req: &CanonicalRequestEnvelope) -> Result<&BackendInstance, CanonicalError> }`
+  - `impl Router { fn route(&self, req: &AiRequest) -> Result<&BackendInstance, CanonicalError> }`
     - 过滤 required ops/features/transports
     - 应用 allowlist/denylist
     - 用 policy 选一个实例（`WeightedRandom`）
@@ -259,7 +261,7 @@ MVP 阶段 router 可以作为 `DefaultHostApi` 的一个字段（例如 `ai_eng
 
 - 文件：`src/spearlet/execution/ai/backends/chat_http.rs`
   - `struct OpenAIChatCompletionBackendAdapter { name, base_url, api_key }`
-  - `fn invoke(&self, req: &CanonicalRequestEnvelope) -> Result<CanonicalResponseEnvelope, CanonicalError>`
+  - `fn invoke<'a>(&'a self, req: &'a AiRequest) -> InvocationFuture<'a>`
     - 将 payload 映射到 OpenAI `POST {base_url}/chat/completions`
     - API key 由 registry 在构建实例时从 `RuntimeConfig.global_environment` 解析得到并传入 adapter
     - 缺失 key 时返回结构化错误（例如 `InvalidConfiguration`），并确保不会在任何日志/错误中输出 key
@@ -321,7 +323,7 @@ MVP 阶段 router 可以作为 `DefaultHostApi` 的一个字段（例如 `ai_eng
     - `upsert_llm_backend(...)`（可选）
     - `delete_llm_backend(...)`（可选）
   - 状态注入方式（MVP 选择其一）：
-    - 方案 A：扩展 `GatewayState`（`src/sms/gateway.rs`）增加 `admin_kv: Arc<dyn KvStore>`，由 `WebAdminServer::prepare_with_token` 初始化并传入
+    - 方案 A：扩展 `GatewayState`（`src/sms/gateway.rs`）增加 `metadata_kv: Arc<dyn KvStore>`，由 `WebAdminServer::prepare_with_token` 初始化并传入
     - 方案 B：为 Web Admin 单独定义 `AdminState`（包含 gRPC clients + kv store），避免影响 SMS HTTP gateway
 
 ### 7.3 SMS：前端页面（Backend/Secret Reference）
@@ -380,7 +382,7 @@ MVP 推荐：在 SMS 服务侧把 `health_info` 合并进 node `metadata`，这�
 ## 9. 验证与回归
 
 - 单元测试：normalize、policy selection、capability filtering
-- 集成测试：用 `wasm_hostcalls.rs` 的 link 测试（`src/spearlet/execution/runtime/wasm.rs:1113+`）扩展一个最小 WAT，调用 `cchat_*` 走完整链路
+- 集成测试：用 `wasmedge_hostcalls_impl.rs` 的 link 测试（`src/spearlet/execution/runtime/wasm.rs:1113+`）扩展一个最小 WAT，调用 `cchat_*` 走完整链路
 - 构建与静态检查：
   - `cargo test`
   - `cargo fmt --check`

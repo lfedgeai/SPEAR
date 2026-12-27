@@ -30,7 +30,9 @@ const structuredCodeTheme = EditorView.theme({
   '&': {
     backgroundColor: 'transparent',
     color: 'hsl(var(--foreground))',
-    fontSize: '12px',
+    // Follow the shared font preference without rebuilding editor state.
+    // 跟随共享字号偏好，不重建编辑器状态。
+    fontSize: '0.75rem',
   },
   '&.cm-focused': {
     outline: 'none',

@@ -27,7 +27,7 @@ impl Default for GlobalExecutionArchiveSettingsRecord {
     }
 }
 
-/// Global settings state backed by the admin KV store / 基于管理 KV 存储的全局设置状态
+/// Global settings state backed by the metadata KV store / 基于元数据 KV 存储的全局设置状态
 #[derive(Debug)]
 pub struct GlobalSettingsState {
     kv: Arc<dyn KvStore>,
@@ -87,7 +87,7 @@ impl GlobalSettingsState {
     }
 }
 
-fn map_kv_error(error: crate::sms::services::error::SmsError) -> Status {
+fn map_kv_error(error: crate::storage::kv::KvError) -> Status {
     Status::internal(format!("global settings KV operation failed: {error}"))
 }
 

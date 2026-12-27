@@ -17,7 +17,7 @@ use crate::proto::sms::{
     UpdateAiBackendResponse, UpsertAiBackendPlacementRequest, UpsertAiBackendPlacementResponse,
 };
 use crate::sms::ai_backends::model::{
-    AiBackendDesiredStateModel, AiBackendNodeRuntimeStatusModel, AiModelView, AiModelViewInstance,
+    AiBackendNodeRuntimeStatusModel, AiModelView, AiModelViewInstance, BackendDesiredState,
     ResolvedBackendAssignment,
 };
 use crate::sms::ai_backends::placement_service::{AiBackendPlacementService, UpsertPlacementInput};
@@ -64,10 +64,10 @@ impl SmsServiceImpl {
         .map_err(Status::from)?;
         Ok(CreateAiBackendInput {
             display_name: record.display_name,
-            provider: record.provider,
+            provider_name: record.provider_name,
             model: record.model,
             hosting: record.hosting,
-            backend_kind: record.backend_kind,
+            api_profile: record.api_profile,
             management_mode: record.management_mode,
             credential_ref: record.credential_ref,
             spec: record.spec,
@@ -92,10 +92,10 @@ impl SmsServiceImpl {
         Ok(UpdateAiBackendInput {
             backend_id: record.backend_id,
             display_name: record.display_name,
-            provider: record.provider,
+            provider_name: record.provider_name,
             model: record.model,
             hosting: record.hosting,
-            backend_kind: record.backend_kind,
+            api_profile: record.api_profile,
             management_mode: record.management_mode,
             credential_ref: record.credential_ref,
             spec: record.spec,
@@ -408,7 +408,7 @@ fn filter_ai_backends<'a>(
     let q = normalize_filter(&req.q);
     let hosting = normalize_filter(&req.hosting);
     let desired_state = normalize_filter(&req.desired_state);
-    let provider = normalize_filter(&req.provider);
+    let provider_name = normalize_filter(&req.provider_name);
     let model = normalize_filter(&req.model);
 
     backends
@@ -416,8 +416,8 @@ fn filter_ai_backends<'a>(
         .filter(|backend| {
             if !hosting.is_empty()
                 && normalize_filter(match backend.hosting {
-                    crate::sms::ai_backends::model::AiBackendHostingModel::Remote => "remote",
-                    crate::sms::ai_backends::model::AiBackendHostingModel::Local => "local",
+                    crate::sms::ai_backends::model::BackendHosting::Remote => "remote",
+                    crate::sms::ai_backends::model::BackendHosting::Local => "local",
                 }) != hosting
             {
                 return false;
@@ -425,18 +425,16 @@ fn filter_ai_backends<'a>(
 
             if !desired_state.is_empty()
                 && normalize_filter(match backend.desired_state {
-                    crate::sms::ai_backends::model::AiBackendDesiredStateModel::Enabled => {
-                        "enabled"
-                    }
-                    crate::sms::ai_backends::model::AiBackendDesiredStateModel::Disabled => {
-                        "disabled"
-                    }
+                    crate::sms::ai_backends::model::BackendDesiredState::Enabled => "enabled",
+                    crate::sms::ai_backends::model::BackendDesiredState::Disabled => "disabled",
                 }) != desired_state
             {
                 return false;
             }
 
-            if !provider.is_empty() && normalize_filter(&backend.provider) != provider {
+            if !provider_name.is_empty()
+                && normalize_filter(&backend.provider_name) != provider_name
+            {
                 return false;
             }
             if !model.is_empty() && normalize_filter(&backend.model) != model {
@@ -450,9 +448,9 @@ fn filter_ai_backends<'a>(
                 "{} {} {} {} {}",
                 backend.display_name,
                 backend.backend_id,
-                backend.provider,
+                backend.provider_name,
                 backend.model,
-                backend.backend_kind
+                backend.api_profile
             );
             normalize_filter(&haystack).contains(&q)
         })
@@ -466,7 +464,7 @@ fn filter_ai_model_views<'a>(
     let q = normalize_filter(&req.q);
     let hosting = normalize_filter(&req.hosting);
     let status = normalize_filter(&req.status);
-    let provider = normalize_filter(&req.provider);
+    let provider_name = normalize_filter(&req.provider_name);
     let model = normalize_filter(&req.model);
 
     views
@@ -474,13 +472,13 @@ fn filter_ai_model_views<'a>(
         .filter(|view| {
             if !hosting.is_empty()
                 && normalize_filter(match view.hosting {
-                    crate::sms::ai_backends::model::AiBackendHostingModel::Remote => "remote",
-                    crate::sms::ai_backends::model::AiBackendHostingModel::Local => "local",
+                    crate::sms::ai_backends::model::BackendHosting::Remote => "remote",
+                    crate::sms::ai_backends::model::BackendHosting::Local => "local",
                 }) != hosting
             {
                 return false;
             }
-            if !provider.is_empty() && normalize_filter(&view.provider) != provider {
+            if !provider_name.is_empty() && normalize_filter(&view.provider_name) != provider_name {
                 return false;
             }
             if !model.is_empty() && normalize_filter(&view.model) != model {
@@ -499,7 +497,7 @@ fn filter_ai_model_views<'a>(
             if q.is_empty() {
                 return true;
             }
-            normalize_filter(&format!("{} {}", view.provider, view.model)).contains(&q)
+            normalize_filter(&format!("{} {}", view.provider_name, view.model)).contains(&q)
         })
         .collect()
 }
@@ -517,13 +515,13 @@ fn proto_assignment_from_domain(
 /// Convert one read-model row into proto / 把单个只读模型行转换为 proto
 fn proto_ai_model_view_from_domain(view: &AiModelView) -> ProtoAiModelView {
     ProtoAiModelView {
-        provider: view.provider.clone(),
+        provider_name: view.provider_name.clone(),
         model: view.model.clone(),
         hosting: match view.hosting {
-            crate::sms::ai_backends::model::AiBackendHostingModel::Remote => {
+            crate::sms::ai_backends::model::BackendHosting::Remote => {
                 crate::proto::sms::AiBackendHosting::Remote as i32
             }
-            crate::sms::ai_backends::model::AiBackendHostingModel::Local => {
+            crate::sms::ai_backends::model::BackendHosting::Local => {
                 crate::proto::sms::AiBackendHosting::Local as i32
             }
         },
@@ -561,10 +559,10 @@ fn proto_ai_model_view_instance_from_domain(
 }
 
 /// Convert a domain desired-state enum into proto / 把领域期望状态枚举转换为 proto
-fn proto_desired_state_from_model(state: AiBackendDesiredStateModel) -> ProtoAiBackendDesiredState {
+fn proto_desired_state_from_model(state: BackendDesiredState) -> ProtoAiBackendDesiredState {
     match state {
-        AiBackendDesiredStateModel::Enabled => ProtoAiBackendDesiredState::Enabled,
-        AiBackendDesiredStateModel::Disabled => ProtoAiBackendDesiredState::Disabled,
+        BackendDesiredState::Enabled => ProtoAiBackendDesiredState::Enabled,
+        BackendDesiredState::Disabled => ProtoAiBackendDesiredState::Disabled,
     }
 }
 

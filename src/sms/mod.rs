@@ -56,27 +56,43 @@ pub mod grpc_server;
 pub mod handlers;
 pub mod http_gateway;
 pub mod instance_execution_index;
+mod instance_overview;
 pub mod mailbox;
 pub(crate) mod node_api;
 pub(crate) mod orphan_instance_cleanup;
 pub mod placement;
-pub mod projectors;
+mod project_files;
+#[cfg(test)]
+pub(crate) mod project_files_test;
+pub mod project_fs;
+#[cfg(test)]
+mod project_hierarchy_test;
+mod project_rpc;
+#[cfg(test)]
+mod project_test;
+pub(crate) mod projects;
 pub(crate) mod query_support;
 pub mod registry;
 pub mod registry_watch;
 pub mod routes;
 pub(crate) mod running_execution_reconciler;
 pub(crate) mod runtime;
+pub mod maintenance;
 pub(crate) mod runtime_api;
 pub mod service;
 pub mod services;
+pub mod session_trigger_store;
 pub mod stream_mux;
 pub(crate) mod task_api;
 mod task_assignment_rpc;
+pub(crate) mod task_indexing;
+pub(crate) mod task_lookup;
+pub(crate) mod task_operational_state;
+pub mod task_repository;
 mod task_rpc;
 pub(crate) mod task_semantics;
+pub(crate) mod tasks;
 pub mod types;
-pub mod unified_events;
 pub mod web_admin;
 
 #[cfg(test)]
@@ -90,17 +106,16 @@ pub mod handlers_test;
 #[cfg(test)]
 pub mod http_gateway_test;
 #[cfg(test)]
+pub mod object_admin_test;
+pub mod object_consumers;
+#[cfg(test)]
 pub mod object_service_test;
 #[cfg(test)]
 pub mod placement_penalty_test;
 #[cfg(test)]
 pub mod routes_test;
 #[cfg(test)]
-pub mod service_unified_events_test;
-#[cfg(test)]
 pub mod task_status_test;
-#[cfg(test)]
-pub mod unified_events_test;
 
 // Re-export commonly used types / 重新导出常用类型
 pub use grpc_server::GrpcServer;

@@ -927,7 +927,9 @@ fn cchat_completion_impl(options_json: &str) -> Result<String, String> {
         }
     }
 
-    let resp_fd = sess.send(flags).map_err(|e| e.to_string())?;
+    // Share Rust SDK discovery so core-only chat also enters the host tool loop.
+    // 复用 Rust SDK 的能力发现，使仅有 core 工具的聊天也进入宿主工具循环。
+    let resp_fd = sess.send_with_defaults(flags).map_err(|e| e.to_string())?;
 
     let resp_bytes = spear_wasm::cchat_recv_alloc(resp_fd).map_err(|e| e.to_string())?;
     // Ensure UTF-8; fallback to lossy.

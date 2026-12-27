@@ -1,8 +1,11 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 import type { ReactNode } from 'react'
 
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { Input } from '@spear/web-ui/input'
 
 type DetailRow = {
   label: string
@@ -28,6 +31,7 @@ type ReasonConfirmDialogProps = {
 }
 
 export function ReasonConfirmDialog(props: ReasonConfirmDialogProps) {
+  const { t: tr } = useTranslation('shared')
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className="w-[min(520px,calc(100vw-24px))]">
@@ -45,11 +49,11 @@ export function ReasonConfirmDialog(props: ReasonConfirmDialogProps) {
           ) : null}
           {props.children}
           <div className="space-y-1">
-            <div className="text-xs text-[hsl(var(--muted-foreground))]">Reason (optional)</div>
+            <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('reason_optional')}</div>
             <Input
               value={props.reason}
               onChange={(event) => props.onReasonChange(event.target.value)}
-              placeholder={props.reasonPlaceholder || 'Reason'}
+              placeholder={props.reasonPlaceholder || tr('reason')}
             />
           </div>
           {props.error ? (
@@ -60,9 +64,7 @@ export function ReasonConfirmDialog(props: ReasonConfirmDialogProps) {
               variant="secondary"
               onClick={() => props.onOpenChange(false)}
               disabled={props.confirming}
-            >
-              Cancel
-            </Button>
+            >{tr('cancel')} </Button>
             <Button
               variant="destructive"
               disabled={props.confirming || props.confirmDisabled}

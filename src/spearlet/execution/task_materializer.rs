@@ -199,9 +199,13 @@ pub(super) async fn fetch_sms_task(
             id: task_id.to_string(),
         });
     }
-    let sms_task = response.task.ok_or_else(|| ExecutionError::TaskNotFound {
-        id: task_id.to_string(),
-    })?;
+    let sms_task =
+        response
+            .item
+            .and_then(|item| item.task)
+            .ok_or_else(|| ExecutionError::TaskNotFound {
+                id: task_id.to_string(),
+            })?;
     if sms_task.status == crate::proto::sms::TaskStatus::Deleting as i32 {
         return Err(ExecutionError::TaskNotFound {
             id: task_id.to_string(),

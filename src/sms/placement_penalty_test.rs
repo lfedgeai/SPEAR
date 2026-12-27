@@ -14,7 +14,8 @@ async fn test_penalty_snapshot_updates_and_blocks_node_immediately() {
         backend: "memory".to_string(),
         ..Default::default()
     })
-    .await;
+    .await
+    .unwrap();
 
     let now = chrono::Utc::now().timestamp();
     let node_good = Uuid::new_v4().to_string();

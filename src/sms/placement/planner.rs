@@ -1,10 +1,44 @@
 use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::RwLock;
 
-use crate::proto::sms::{NodeCandidate, Task, TaskSchedulingStrategy, TaskStatus};
+use crate::proto::sms::{
+    NodeCandidate, Task, TaskOperationalState, TaskSchedulingStrategy, TaskStatus,
+};
+use crate::sms::instance_execution_index::InstanceExecutionIndex;
 use crate::sms::placement::policy::{build_candidate, is_candidate_node, score_node};
-use crate::sms::service::SmsServiceImpl;
+use crate::sms::placement::state::PlacementState;
+use crate::sms::services::{node_service::NodeService, resource_service::ResourceService};
+use crate::sms::task_operational_state::is_task_bootstrap_blocked;
 
-impl SmsServiceImpl {
+/// Placement reads only its explicit collaborators, without a transport service.
+/// 分配规划只读取显式协作者，不依赖协议服务。
+#[derive(Clone)]
+pub(crate) struct PlacementPlanner {
+    node_service: Arc<RwLock<NodeService>>,
+    resource_service: Arc<ResourceService>,
+    placement_state: Arc<PlacementState>,
+    instance_execution_index: Arc<InstanceExecutionIndex>,
+    heartbeat_timeout_secs: i64,
+}
+
+impl PlacementPlanner {
+    pub(crate) fn new(
+        node_service: Arc<RwLock<NodeService>>,
+        resource_service: Arc<ResourceService>,
+        placement_state: Arc<PlacementState>,
+        instance_execution_index: Arc<InstanceExecutionIndex>,
+        heartbeat_timeout_secs: i64,
+    ) -> Self {
+        Self {
+            node_service,
+            resource_service,
+            placement_state,
+            instance_execution_index,
+            heartbeat_timeout_secs,
+        }
+    }
+
     async fn count_active_instances_by_node(
         &self,
         task_id: &str,
@@ -12,7 +46,7 @@ impl SmsServiceImpl {
         let now_ms = chrono::Utc::now().timestamp_millis();
         let mut page_token = String::new();
         let mut counts = HashMap::new();
-        for _ in 0..20 {
+        loop {
             let (instances, next) = self
                 .instance_execution_index
                 .list_task_instances(task_id, now_ms, 100, &page_token)
@@ -24,6 +58,12 @@ impl SmsServiceImpl {
             if next.is_empty() {
                 break;
             }
+            if next == page_token {
+                return Err(format!(
+                    "non-progressing task instance pagination while counting active instances for task {}",
+                    task_id
+                ));
+            }
             page_token = next;
         }
         Ok(counts)
@@ -34,7 +74,7 @@ impl SmsServiceImpl {
     ) -> Result<Vec<NodeCandidate>, String> {
         let now_secs = chrono::Utc::now().timestamp();
         self.placement_state.maybe_prune_node_penalties(now_secs);
-        let heartbeat_timeout_secs = self.config.heartbeat_timeout as i64;
+        let heartbeat_timeout_secs = self.heartbeat_timeout_secs;
         let node_service = self.node_service.read().await.clone();
         let nodes = node_service.list_nodes().await.map_err(|e| e.to_string())?;
 
@@ -69,6 +109,7 @@ impl SmsServiceImpl {
     pub(crate) async fn compute_task_assignments(
         &self,
         task: &Task,
+        operational_state: &TaskOperationalState,
     ) -> Result<HashMap<String, u32>, String> {
         let desired_replicas = if task.status == TaskStatus::Deleting as i32 {
             0
@@ -76,6 +117,10 @@ impl SmsServiceImpl {
             task.desired_replicas
         };
         if desired_replicas == 0 {
+            return Ok(HashMap::new());
+        }
+
+        if is_task_bootstrap_blocked(operational_state) {
             return Ok(HashMap::new());
         }
 
@@ -116,3 +161,6 @@ impl SmsServiceImpl {
         Ok(assignments)
     }
 }
+
+#[cfg(test)]
+mod tests;

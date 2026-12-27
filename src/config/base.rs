@@ -75,17 +75,14 @@ impl LogConfig {
 
 /// Storage configuration / 存储配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StorageConfig {
-    /// Storage backend type (rocksdb, sled) / 存储后端类型
+    /// Storage backend type (rocksdb, memory) / 存储后端类型
     pub backend: String,
     /// Storage data directory / 存储数据目录
     pub data_dir: String,
     /// Maximum cache size in MB / 最大缓存大小(MB)
     pub max_cache_size_mb: u64,
-    /// Enable compression / 启用压缩
-    pub compression_enabled: bool,
-    /// Connection pool size / 连接池大小
-    pub pool_size: u32,
 }
 
 impl Default for StorageConfig {
@@ -94,8 +91,6 @@ impl Default for StorageConfig {
             backend: "rocksdb".to_string(),
             data_dir: "./data".to_string(),
             max_cache_size_mb: 256,
-            compression_enabled: true,
-            pool_size: 10,
         }
     }
 }

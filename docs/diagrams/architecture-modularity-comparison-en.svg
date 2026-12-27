@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1660" viewBox="0 0 1800 1660" role="img" aria-labelledby="title desc">
+  <title id="title">Spear architecture: before and after</title>
+  <desc id="desc">Current structure on the left, proposed and unimplemented target on the right. SMS, Spearlet, and frontend sections compare responsibilities, state ownership, and dependencies. Replace old implementations directly, without old-architecture or old-data compatibility, shims, or migrators. New-version business correctness remains required.</desc>
+  <!-- Dependency and ownership comparison, not a deployment topology. / 依赖与所有权对照，不是部署拓扑。 -->
+  <defs>
+    <style>
+      text { font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #172b42; }
+      .title { font-size: 36px; font-weight: 700; }
+      .subtitle { font-size: 20px; fill: #52677d; }
+      .heading { font-size: 27px; font-weight: 700; }
+      .section { font-size: 23px; font-weight: 700; }
+      .label { font-size: 21px; font-weight: 600; }
+      .body { font-size: 18px; }
+      .small { font-size: 17px; fill: #52677d; }
+      .warning { fill: #984830; }
+      .good { fill: #196354; }
+      .box { fill: #fff; stroke: #b9c8d7; stroke-width: 1.5; }
+      .risk { fill: #fff2eb; stroke: #d58e72; stroke-width: 1.5; }
+      .target { fill: #effaf6; stroke: #7fb9a7; stroke-width: 1.5; }
+      .existing { fill: #edf4fb; stroke: #8caeca; stroke-width: 1.5; }
+      .arrow { fill: none; stroke: #607991; stroke-width: 2; marker-end: url(#arrow); }
+      .control { fill: none; stroke: #25806b; stroke-width: 2; stroke-dasharray: 6 5; marker-end: url(#control); }
+    </style>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#607991"/></marker>
+    <marker id="control" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9Z" fill="#25806b"/></marker>
+  </defs>
+  <rect width="1800" height="1660" fill="#f5f8fc"/>
+  <text x="60" y="70" class="title">Spear architecture: before and after</text>
+  <text x="60" y="109" class="subtitle">From concentrated responsibilities to explicit entry points, private state, and owned lifecycles</text>
+  <rect x="50" y="145" width="830" height="1300" rx="20" fill="#ffffff" stroke="#d6e0e9"/>
+  <rect x="920" y="145" width="830" height="1300" rx="20" fill="#ffffff" stroke="#d6e0e9"/>
+  <text x="80" y="191" class="heading">BEFORE · Current code structure</text>
+  <text x="80" y="221" class="small">Simplified inspected paths; existing modular foundations remain valuable.</text>
+  <text x="950" y="191" class="heading good">AFTER · Proposed, not implemented</text>
+  <text x="950" y="221" class="small">Capability boundaries, without another storage layer or deployment service.</text>
+
+  <!-- SMS control plane / SMS 控制面 -->
+  <text x="80" y="263" class="section">01  SMS control plane</text>
+  <text x="950" y="263" class="section">01  SMS control plane</text>
+  <text x="1570" y="263" class="small">P1 / P2 / P4</text>
+  <rect x="90" y="284" width="750" height="54" rx="9" class="box"/>
+  <text x="465" y="318" text-anchor="middle" class="label">main: compose listeners and start some cleanup tasks</text>
+  <path d="M330 338V369" class="arrow"/>
+  <rect x="90" y="370" width="480" height="115" rx="10" class="risk"/>
+  <text x="330" y="401" text-anchor="middle" class="label">SmsServiceImpl + Task RPC</text>
+  <text x="330" y="431" text-anchor="middle" class="body">Rules / persistence / rollback / events</text>
+  <text x="330" y="458" text-anchor="middle" class="body">Constructor restores state and starts loops</text>
+  <rect x="610" y="370" width="230" height="115" rx="10" class="box"/>
+  <text x="725" y="402" text-anchor="middle" class="label">runtime.rs</text>
+  <text x="725" y="433" text-anchor="middle" class="body">Open KV, build services</text>
+  <text x="725" y="459" text-anchor="middle" class="small">Existing composition</text>
+  <path d="M570 410H609" class="arrow"/>
+  <path d="M330 485V517" class="arrow"/>
+  <path d="M725 485V517" class="arrow"/>
+  <rect x="90" y="518" width="750" height="67" rx="9" class="existing"/>
+  <text x="465" y="546" text-anchor="middle" class="label">Task context / repositories / AI Backend / ProjectFS</text>
+  <text x="465" y="572" text-anchor="middle" class="small">Preserve these foundations; access and orchestration remain broad</text>
+  <rect x="90" y="610" width="750" height="50" rx="9" class="risk"/>
+  <text x="465" y="642" text-anchor="middle" class="label warning">Reverse dependency: storage::kv → SMS::SmsError</text>
+  <text x="90" y="692" class="small warning">Gateway / AI Admin entry points also orchestrate admission and preflight.</text>
+
+  <rect x="960" y="284" width="750" height="54" rx="9" class="target"/>
+  <text x="1335" y="307" text-anchor="middle" class="label">Composition entry point + lifecycle owner</text>
+  <text x="1335" y="329" text-anchor="middle" class="small">Build, restore, start, await shutdown; never a global business container</text>
+  <path d="M1710 311H1726V663H1710" class="control"/>
+  <rect x="960" y="369" width="750" height="50" rx="9" class="box"/>
+  <text x="1335" y="401" text-anchor="middle" class="label">Thin transport adapters: HTTP / gRPC / WebSocket</text>
+  <path d="M1335 419V443" class="arrow"/>
+  <rect x="960" y="444" width="750" height="64" rx="9" class="target"/>
+  <text x="1335" y="471" text-anchor="middle" class="label">Use cases: Task create/delete · Gateway triggers · AI preflight</text>
+  <text x="1335" y="496" text-anchor="middle" class="small">One workflow coordinates business steps, authorization, and compensation</text>
+  <path d="M1335 508V533" class="arrow"/>
+  <rect x="960" y="534" width="750" height="73" rx="9" class="existing"/>
+  <text x="1335" y="563" text-anchor="middle" class="label">Domain APIs: Tasks / Projects / Objects / ProjectFS / AI</text>
+  <text x="1335" y="591" text-anchor="middle" class="small">Cohesive rules and state; private repositories/locks; explicit interfaces</text>
+  <path d="M1335 607V640" class="arrow"/>
+  <rect x="960" y="641" width="750" height="43" rx="9" class="target"/>
+  <text x="1335" y="669" text-anchor="middle" class="body">KV / content adapters: own error contracts, no dependency on SMS</text>
+  <text x="960" y="709" class="small good">A whole use case gains a boundary, not just a renamed central object.</text>
+
+  <line x1="80" y1="735" x2="850" y2="735" stroke="#d6e0e9"/>
+  <line x1="950" y1="735" x2="1720" y2="735" stroke="#d6e0e9"/>
+  <!-- Spearlet execution / Spearlet 执行 -->
+  <text x="80" y="776" class="section">02  Spearlet execution</text>
+  <text x="950" y="776" class="section">02  Spearlet execution</text>
+  <text x="1618" y="776" class="small">P3 / P4</text>
+  <rect x="90" y="803" width="750" height="113" rx="10" class="risk"/>
+  <text x="465" y="838" text-anchor="middle" class="label">TaskExecutionManager</text>
+  <text x="465" y="869" text-anchor="middle" class="body">Admission / replicas / completion / state indexes / statistics</text>
+  <text x="465" y="896" text-anchor="middle" class="body">Shared maps, background loops, and runtime ownership in one type</text>
+  <path d="M285 916V964" class="arrow"/>
+  <path d="M665 916V964" class="arrow"/>
+  <rect x="90" y="965" width="360" height="75" rx="9" class="existing"/>
+  <text x="270" y="995" text-anchor="middle" class="label">Runtime / shared Host ABI</text>
+  <text x="270" y="1023" text-anchor="middle" class="small">Existing Wasmi / WasmEdge adapters</text>
+  <rect x="485" y="965" width="355" height="75" rx="9" class="existing"/>
+  <text x="662" y="995" text-anchor="middle" class="label">Reporter / ArchiveWriter</text>
+  <text x="662" y="1023" text-anchor="middle" class="small">Existing reporting/archive abstractions</text>
+  <text x="90" y="1080" class="small warning">Understanding one invocation involves many manager roles and shared states.</text>
+
+  <rect x="960" y="803" width="750" height="52" rx="9" class="box"/>
+  <text x="1335" y="836" text-anchor="middle" class="label">Transport calls new use cases directly · No compatibility facade</text>
+  <path d="M1335 855V873H1075V894" class="arrow"/>
+  <path d="M1335 855V894" class="arrow"/>
+  <path d="M1335 855V873H1595V894" class="arrow"/>
+  <rect x="960" y="895" width="230" height="77" rx="9" class="target"/>
+  <text x="1075" y="925" text-anchor="middle" class="label">Invocation</text>
+  <text x="1075" y="953" text-anchor="middle" class="body">Admission and invocation</text>
+  <rect x="1220" y="895" width="230" height="77" rx="9" class="target"/>
+  <text x="1335" y="925" text-anchor="middle" class="label">InstanceController</text>
+  <text x="1335" y="953" text-anchor="middle" class="body">Replicas and instances</text>
+  <rect x="1480" y="895" width="230" height="77" rx="9" class="target"/>
+  <text x="1595" y="925" text-anchor="middle" class="label">Completion</text>
+  <text x="1595" y="953" text-anchor="middle" class="body">Terminal state/finalization</text>
+  <path d="M1075 972V998" class="arrow"/>
+  <path d="M1335 972V998" class="arrow"/>
+  <path d="M1595 972V998" class="arrow"/>
+  <rect x="960" y="999" width="750" height="66" rx="9" class="existing"/>
+  <text x="1335" y="1026" text-anchor="middle" class="label">Reuse Runtime / shared Host ABI / Reporter / ArchiveWriter</text>
+  <text x="1335" y="1052" text-anchor="middle" class="small">Each use case receives only the collaborators it needs</text>
+  <text x="960" y="1096" class="small good">Each state has one mutation owner; a separate lifecycle owner joins tasks.</text>
+
+  <line x1="80" y1="1130" x2="850" y2="1130" stroke="#d6e0e9"/>
+  <line x1="950" y1="1130" x2="1720" y2="1130" stroke="#d6e0e9"/>
+  <!-- Shared frontend capabilities / 前端共享能力 -->
+  <text x="80" y="1172" class="section">03  Frontend applications</text>
+  <text x="950" y="1172" class="section">03  Frontend applications</text>
+  <text x="1678" y="1172" class="small">P5</text>
+  <rect x="90" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="250" y="1235" text-anchor="middle" class="label">Web Admin</text>
+  <rect x="520" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="680" y="1235" text-anchor="middle" class="label">Console</text>
+  <path d="M250 1255V1304" class="arrow"/>
+  <path d="M680 1255V1304" class="arrow"/>
+  <rect x="90" y="1305" width="750" height="66" rx="9" class="risk"/>
+  <text x="465" y="1331" text-anchor="middle" class="label">web-admin/src/shared</text>
+  <text x="465" y="1357" text-anchor="middle" class="small warning">Console imports UI, theme, and preferences from another app's source</text>
+  <text x="90" y="1408" class="small warning">Some pages combine listing, forms, and side-effect coordination.</text>
+
+  <rect x="960" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="1120" y="1235" text-anchor="middle" class="label">Web Admin features</text>
+  <rect x="1390" y="1200" width="320" height="55" rx="9" class="box"/>
+  <text x="1550" y="1235" text-anchor="middle" class="label">Console features</text>
+  <path d="M1120 1255V1304" class="arrow"/>
+  <path d="M1550 1255V1304" class="arrow"/>
+  <rect x="960" y="1305" width="750" height="66" rx="9" class="target"/>
+  <text x="1335" y="1331" text-anchor="middle" class="label">packages/web-ui · neutral private local package</text>
+  <text x="1335" y="1357" text-anchor="middle" class="small">UI / theme / i18n preferences / font size; no app dependencies</text>
+  <text x="960" y="1408" class="small good">Separate orchestration, form state, and views; do not duplicate business state.</text>
+
+  <rect x="50" y="1470" width="1700" height="88" rx="14" fill="#e8eff7"/>
+  <text x="80" y="1505" class="label">PREMISE</text>
+  <text x="240" y="1505" class="body">Direct replacement · Update callers together · No legacy architecture/data compatibility · No migrators, dual reads/writes, or switches</text>
+  <text x="80" y="1535" class="small">No mandatory class/trait per box. Test in empty isolated storage; retain persistence, restart recovery, authorization, and concurrency. Never auto-delete user data.</text>
+  <path d="M65 1597H110" class="arrow"/><text x="123" y="1604" class="small">Call / use / import</text>
+  <path d="M345 1597H390" class="control"/><text x="403" y="1604" class="small">Composition / lifecycle</text>
+  <rect x="680" y="1584" width="24" height="24" rx="5" class="risk"/><text x="716" y="1604" class="small">Current coupling</text>
+  <rect x="950" y="1584" width="24" height="24" rx="5" class="target"/><text x="986" y="1604" class="small">Target boundary</text>
+  <rect x="1200" y="1584" width="24" height="24" rx="5" class="existing"/><text x="1236" y="1604" class="small">Preserve existing foundations</text>
+  <text x="60" y="1640" class="small">Compare responsibility and state ownership first, then follow the roadmap. The target is a proposal, not implemented architecture.</text>
+</svg>

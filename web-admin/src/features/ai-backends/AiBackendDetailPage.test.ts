@@ -11,39 +11,38 @@ import {
   resolveBackendProviderFields,
 } from '@/features/ai-backends/AiBackendDetailPage.utils'
 import {
-  AI_BACKEND_FAMILIES,
-  AI_BACKEND_PROVIDER_FAMILIES,
-} from '@/features/ai-backends/backendFamilyRegistry'
+  AI_BACKEND_API_PROFILES,
+  AI_BACKEND_PROVIDERS,
+} from '@/features/ai-backends/backendProfiles'
 
 describe('AiBackendDetailPage helpers', () => {
   it('prefers typed remote config over legacy spec fields for detail summary', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-remote-1',
       display_name: 'Remote OpenAI',
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+      provider_name: AI_BACKEND_PROVIDERS.OPENAI,
       model: 'gpt-4o-mini',
       hosting: 'remote',
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       desired_state: 'enabled',
       management_mode: 'sms_remote',
       credential_ref: null,
       spec: {
         name: 'backend-remote-1',
-        kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+        api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
         operations: ['legacy_operation'],
         features: ['legacy_feature'],
         transports: ['legacy_transport'],
         weight: 100,
         priority: 0,
         base_url: 'https://legacy.example.com/v1',
-        provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+        provider_name: AI_BACKEND_PROVIDERS.OPENAI,
         model: 'gpt-4o-mini',
         credential_ref: 'legacy-credential',
         origin: 0,
         deployment_id: '',
       },
       remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: {
           base_url: 'https://api.openai.com/v1',
           credential_ref: 'openai-prod',
@@ -72,30 +71,30 @@ describe('AiBackendDetailPage helpers', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-local-1',
       display_name: 'Local llama.cpp',
-      provider: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+      provider_name: AI_BACKEND_PROVIDERS.LLAMACPP,
       model: 'llama3.1',
       hosting: 'local',
-      backend_kind: AI_BACKEND_FAMILIES.LLAMACPP,
+      api_profile: AI_BACKEND_API_PROFILES.LLAMACPP,
       desired_state: 'enabled',
       management_mode: 'sms_local',
       credential_ref: null,
       spec: {
         name: 'backend-local-1',
-        kind: AI_BACKEND_FAMILIES.LLAMACPP,
+        api_profile: AI_BACKEND_API_PROFILES.LLAMACPP,
         operations: ['chat_completions'],
         features: [],
         transports: ['http'],
         weight: 100,
         priority: 0,
         base_url: 'http://127.0.0.1:8080/v1',
-        provider: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+        provider_name: AI_BACKEND_PROVIDERS.LLAMACPP,
         model: 'llama3.1',
         credential_ref: null,
         origin: 0,
         deployment_id: '',
       },
       local: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+        runtime: 'llamacpp',
         config: {
           model_url: 'https://models.example.com/llama3.1.gguf',
           model_path: '/models/llama3.1.gguf',
@@ -122,31 +121,40 @@ describe('AiBackendDetailPage helpers', () => {
     ])
   })
 
-  it('keeps qwen remote detail summary on top-level spec fields', () => {
+  it('prefers typed qwen remote config over legacy spec fields for detail summary', () => {
     const backend: AiBackendSummary = {
       backend_id: 'backend-qwen-1',
       display_name: 'Remote Qwen Realtime ASR',
-      provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
+      provider_name: AI_BACKEND_PROVIDERS.QWEN,
       model: 'qwen3-asr-flash-realtime',
       hosting: 'remote',
-      backend_kind: AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS,
+      api_profile: AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS,
       desired_state: 'enabled',
       management_mode: 'sms_remote',
-      credential_ref: 'dashscope-prod',
+      credential_ref: null,
       spec: {
         name: 'backend-qwen-1',
-        kind: AI_BACKEND_FAMILIES.RT_ASR_QWEN_WS,
-        operations: ['speech_to_text'],
-        features: [],
-        transports: ['websocket'],
+        api_profile: AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS,
+        operations: ['legacy_operation'],
+        features: ['legacy_feature'],
+        transports: ['legacy_transport'],
         weight: 100,
         priority: 0,
-        base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
-        provider: AI_BACKEND_PROVIDER_FAMILIES.QWEN,
+        base_url: 'https://legacy.qwen.example/v1',
+        provider_name: AI_BACKEND_PROVIDERS.QWEN,
         model: 'qwen3-asr-flash-realtime',
-        credential_ref: 'dashscope-prod',
+        credential_ref: 'legacy-credential',
         origin: 0,
         deployment_id: '',
+      },
+      remote: {
+        config: {
+          base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
+          credential_ref: 'dashscope-prod',
+          operations: ['speech_to_text'],
+          features: [],
+          transports: ['websocket'],
+        },
       },
       metadata: {},
       labels: {},

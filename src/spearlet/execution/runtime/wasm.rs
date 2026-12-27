@@ -1,11 +1,25 @@
 //! WASM Runtime Implementation
 //! WASM 运行时实现
 //!
-//! This module provides WebAssembly-based execution runtime using Wasmtime.
-//! 该模块使用 Wasmtime 提供基于 WebAssembly 的执行运行时。
+//! This module provides WebAssembly-based execution runtimes.
+//! 该模块提供基于 WebAssembly 的执行运行时。
 
+#[cfg(all(feature = "wasmedge", feature = "wasmi"))]
+compile_error!("Enable only one WASM backend feature at a time: `wasmedge` or `wasmi`");
+
+#[cfg(not(any(feature = "wasmedge", feature = "wasmi")))]
+compile_error!("Enable one WASM backend feature: `wasmedge` or `wasmi`");
+
+mod backends;
+#[cfg(any(feature = "wasmedge", feature = "wasmi"))]
+pub(crate) mod host_abi_surface;
+#[cfg(any(feature = "wasmedge", feature = "wasmi"))]
+pub(crate) mod hostcall_registry;
+pub(crate) mod shared_file_abi;
+pub(crate) mod shared_host_abi;
 #[cfg(feature = "wasmedge")]
-use super::wasm_hostcalls::{build_spear_import, build_spear_import_with_api};
+pub mod wasmedge;
+
 use super::{
     ExecutionContext, InstanceLifecycleEvent, InstanceLifecycleState, Runtime, RuntimeCapabilities,
     RuntimeConfig, RuntimeExecutionResponse, RuntimeType,
@@ -23,15 +37,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 use tracing::debug;
-#[cfg(feature = "wasmedge")]
-use wasmedge_sdk::config::{CommonConfigOptions, ConfigBuilder};
-#[cfg(feature = "wasmedge")]
-use wasmedge_sdk::{params, vm::SyncInst, wasi::WasiModule, Module, Vm};
 
-// Note: In a real implementation, you would use wasmedge crate
-// 注意：在真实实现中，您会使用 wasmedge crate
-// For now, we'll create a mock implementation to avoid adding dependencies
-// 现在，我们将创建一个模拟实现以避免添加依赖项
+// Note: The current runtime supports one backend selected at compile time.
+// 注意：当前运行时一次只支持一个通过编译期 feature 选择的 backend。
 
 /// WASM runtime configuration / WASM 运行时配置
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,10 +69,31 @@ pub struct WasmExecutionConfig {
     pub wasi_allowed_dirs: Vec<String>,
     /// WASI environment variables / WASI 环境变量
     pub wasi_env_vars: HashMap<String, String>,
+    /// WASI stdout/stderr policy / WASI stdout/stderr 策略
+    #[serde(default)]
+    pub wasi_stdio_mode: WasmWasiStdioMode,
     /// Enable multi-threading / 启用多线程
     pub enable_threads: bool,
     /// Maximum number of threads / 最大线程数
     pub max_threads: u32,
+}
+
+/// WASI stdout/stderr policy / WASI stdout/stderr 策略
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WasmWasiStdioMode {
+    /// Inherit the host process stdio / 继承宿主进程 stdio
+    Inherit,
+    /// Capture output into the runtime log pipeline / 将输出捕获到运行时日志链路
+    Capture,
+    /// Discard guest stdio output / 丢弃 guest stdio 输出
+    Discard,
+}
+
+impl Default for WasmWasiStdioMode {
+    fn default() -> Self {
+        Self::Inherit
+    }
 }
 
 /// WASM security configuration / WASM 安全配置
@@ -82,6 +111,14 @@ pub struct WasmSecurityConfig {
     pub enable_fuel: bool,
     /// Fuel limit per execution / 每次执行的燃料限制
     pub fuel_limit: u64,
+    /// Maximum resumable slice count per execution; `0` means unlimited.
+    /// 每次执行允许的最大可恢复分片次数；`0` 表示不限制。
+    #[serde(default = "default_wasm_max_resume_steps")]
+    pub max_resume_steps: u32,
+}
+
+fn default_wasm_max_resume_steps() -> u32 {
+    0
 }
 
 /// WASM optimization configuration / WASM 优化配置
@@ -110,6 +147,7 @@ impl Default for WasmConfig {
                 enable_wasi: true,
                 wasi_allowed_dirs: vec!["/tmp".to_string()],
                 wasi_env_vars: HashMap::new(),
+                wasi_stdio_mode: WasmWasiStdioMode::Inherit,
                 enable_threads: false,
                 max_threads: 1,
             },
@@ -119,7 +157,8 @@ impl Default for WasmConfig {
                 max_execution_time_ms: 30000,             // 30 seconds
                 max_memory_allocation: 128 * 1024 * 1024, // 128MB
                 enable_fuel: true,
-                fuel_limit: 1_000_000,
+                fuel_limit: 0,
+                max_resume_steps: default_wasm_max_resume_steps(),
             },
             optimization_config: WasmOptimizationConfig {
                 enable_jit: true,
@@ -166,6 +205,10 @@ pub struct WasmInstanceHandle {
     pub req_tx: std::sync::mpsc::Sender<WasmWorkerRequest>,
     pub req_rx: Arc<Mutex<Option<std::sync::mpsc::Receiver<WasmWorkerRequest>>>>,
     pub exec_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Retain the WasmEdge instance worker so stop can join after normal or abnormal exit.
+    /// 保留 WasmEdge 实例 worker，让 stop 在正常或异常退出后都能等待完成。
+    #[cfg(feature = "wasmedge")]
+    pub worker_task: Arc<Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 #[derive(Debug)]
@@ -194,7 +237,7 @@ pub struct WasmInstanceState {
     pub initialized: bool,
     /// Current memory usage / 当前内存使用
     pub memory_usage: u64,
-    /// Current fuel remaining / 当前剩余燃料
+    /// Current fuel remaining for facade metrics / 门面指标里展示的当前剩余燃料
     pub fuel_remaining: u64,
     /// Last execution time / 上次执行时间
     pub last_execution_time: Option<std::time::SystemTime>,
@@ -232,6 +275,7 @@ impl Default for WasmExecutionStats {
 }
 
 /// WASM runtime implementation / WASM 运行时实现
+#[derive(Clone)]
 pub struct WasmRuntime {
     /// WASM configuration / WASM 配置
     config: WasmConfig,
@@ -267,13 +311,18 @@ impl WasmRuntime {
             tracing::warn!("Failed to create WASM cache directory: {}", e);
         }
 
-        Ok(Self {
+        let runtime = Self {
             config: wasm_config,
             runtime_config: runtime_config.clone(),
             module_cache: Arc::new(Mutex::new(HashMap::new())),
             instance_lifecycle_sender: Arc::new(parking_lot::RwLock::new(None)),
             archive_writer: Arc::new(parking_lot::RwLock::new(None)),
-        })
+        };
+        debug!(
+            backend = runtime.backend_name(),
+            "initialized wasm runtime backend"
+        );
+        Ok(runtime)
     }
 
     /// Clone the bound lifecycle sender if one is available.
@@ -307,19 +356,6 @@ impl WasmRuntime {
         });
     }
 
-    /// Convert a panic payload into a readable string.
-    /// 将 panic 载荷转换为可读字符串。
-    #[cfg(feature = "wasmedge")]
-    fn panic_payload_to_string(payload: Box<dyn std::any::Any + Send>) -> String {
-        if let Some(message) = payload.downcast_ref::<&'static str>() {
-            return (*message).to_string();
-        }
-        if let Some(message) = payload.downcast_ref::<String>() {
-            return message.clone();
-        }
-        "wasm worker panicked".to_string()
-    }
-
     /// Parse a supported task artifact URI into an SMS download path.
     /// 将受支持的任务产物 URI 解析为 SMS 下载路径。
     fn parse_artifact_sms_path(uri: &str) -> Option<(Option<String>, String, String)> {
@@ -340,6 +376,18 @@ impl WasmRuntime {
         }
 
         None
+    }
+
+    /// Return the compile-time selected backend name.
+    /// 返回当前编译期选中的 backend 名称。
+    fn backend_name(&self) -> &'static str {
+        backends::selected_backend_name()
+    }
+
+    /// Preflight the artifact against the compile-time selected backend host ABI surface.
+    /// 根据编译期选中的 backend host ABI 能力对制品做预检。
+    fn precheck_selected_backend_host_abi(&self, module_bytes: &[u8]) -> ExecutionResult<()> {
+        backends::precheck_host_abi(self, module_bytes)
     }
 
     /// Load WASM module from bytes / 从字节加载 WASM 模块
@@ -388,64 +436,6 @@ impl WasmRuntime {
         Ok(module_handle)
     }
 
-    /// Run a host ABI preflight before the instance is exposed to the manager.
-    /// 在实例暴露给 manager 之前执行一次 host ABI 预检。
-    #[cfg(feature = "wasmedge")]
-    fn precheck_wasm_host_abi(&self, module_bytes: &[u8]) -> ExecutionResult<()> {
-        use std::collections::HashMap;
-        use wasmedge_sdk::Store;
-
-        let config = ConfigBuilder::new(CommonConfigOptions::default().threads(true))
-            .build()
-            .map_err(|error| ExecutionError::RuntimeError {
-                message: format!("wasmedge config error: {}", error),
-            })?;
-
-        let mut wasi_module =
-            WasiModule::create(None, None, None).map_err(|error| ExecutionError::RuntimeError {
-                message: format!("wasi module create error: {}", error),
-            })?;
-        let mut spear_import = build_spear_import()?;
-
-        let mut instances: HashMap<String, &mut dyn SyncInst> = HashMap::new();
-        instances.insert(wasi_module.name().to_string(), wasi_module.as_mut());
-        instances.insert("spear".to_string(), &mut spear_import);
-
-        let store =
-            Store::new(Some(&config), instances).map_err(|error| ExecutionError::RuntimeError {
-                message: format!("wasmedge store error: {}", error),
-            })?;
-        let mut vm = Vm::new(store);
-        let module = Module::from_bytes(None, module_bytes).map_err(|error| {
-            ExecutionError::RuntimeError {
-                message: format!("wasmedge module error: {}", error),
-            }
-        })?;
-        let required_spear_imports = module
-            .imports()
-            .into_iter()
-            .filter(|import| import.module_name().as_ref() == "spear")
-            .map(|import| import.name().into_owned())
-            .collect::<Vec<_>>();
-
-        vm.register_module(Some("abi_preflight"), module)
-            .map_err(|error| ExecutionError::InvalidConfiguration {
-                message: format!(
-                    "WASM host ABI precheck failed: {}. The artifact likely expects unsupported host imports. {}",
-                    error,
-                    if required_spear_imports.is_empty() {
-                        "No `spear` imports were declared in the module.".to_string()
-                    } else {
-                        format!(
-                            "Required `spear` imports: {}.",
-                            required_spear_imports.join(", ")
-                        )
-                    }
-                ),
-            })?;
-        Ok(())
-    }
-
     /// Create WASM instance from module / 从模块创建 WASM 实例
     async fn create_wasm_instance(
         &self,
@@ -473,390 +463,40 @@ impl WasmRuntime {
             req_tx,
             req_rx: Arc::new(Mutex::new(Some(req_rx))),
             exec_lock: Arc::new(tokio::sync::Mutex::new(())),
+            #[cfg(feature = "wasmedge")]
+            worker_task: Arc::new(Mutex::new(None)),
         };
 
         Ok(instance_handle)
     }
 
-    #[cfg(feature = "wasmedge")]
-    async fn maybe_start_wasm_worker(
+    /// Execute one export through the compile-time selected backend.
+    /// 通过编译期选中的 backend 执行一个导出函数。
+    async fn execute_selected_backend_function(
         &self,
         instance: &Arc<TaskInstance>,
-        wasm_handle: &Arc<WasmInstanceHandle>,
-    ) -> ExecutionResult<()> {
-        let req_rx = wasm_handle.req_rx.lock().await.take();
-        let Some(req_rx) = req_rx else {
-            return Ok(());
-        };
-
-        use std::collections::HashMap;
-        use wasmedge_sdk::Store;
-
-        let c = ConfigBuilder::new(CommonConfigOptions::default().threads(true))
-            .build()
-            .map_err(|e| ExecutionError::RuntimeError {
-                message: format!("wasmedge config error: {}", e),
-            })?;
-
-        let bytes = if wasm_handle
-            .module_handle
-            .module_bytes
-            .starts_with(&[0x00, 0x61, 0x73, 0x6d])
-        {
-            wasm_handle.module_handle.module_bytes.clone()
-        } else {
-            return Err(ExecutionError::InvalidConfiguration {
-                message: "Invalid WASM module format".to_string(),
-            });
-        };
-
-        let runtime_config = self.runtime_config.clone();
-        let handle_module_name = wasm_handle.module_handle.module_name.clone();
-        let task_id = instance.task_id.clone();
-        let instance_id = instance.id().to_string();
-        let task_policy = std::sync::Arc::new(
-            crate::spearlet::mcp::task_subset::parse_task_config(&instance.config.task_config),
-        );
-        let archive_writer = self.archive_writer.read().clone();
-        let lifecycle_sender = self.lifecycle_sender();
-        let instance_for_events = instance.clone();
-        let startup_wait_ms = self
-            .runtime_config
-            .resource_pool
-            .instance_creation_timeout_ms;
-        let (startup_tx, startup_rx) = std::sync::mpsc::channel::<ExecutionResult<()>>();
-
-        let worker = move || {
-            let mut startup_tx = Some(startup_tx);
-            let worker_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                Self::emit_instance_lifecycle_event(
-                    lifecycle_sender.as_ref(),
-                    &instance_for_events,
-                    InstanceLifecycleState::Starting,
-                    None,
-                    Some("start"),
-                    HashMap::new(),
-                );
-
-                let mut wasi_module = match WasiModule::create(None, None, None) {
-                    Ok(module) => module,
-                    Err(error) => {
-                        let error = ExecutionError::RuntimeError {
-                            message: format!("wasi module create error: {}", error),
-                        };
-                        let reason = error.to_string();
-                        Self::emit_instance_lifecycle_event(
-                            lifecycle_sender.as_ref(),
-                            &instance_for_events,
-                            InstanceLifecycleState::FatalExit,
-                            Some(reason),
-                            Some("start"),
-                            HashMap::new(),
-                        );
-                        if let Some(tx) = startup_tx.take() {
-                            let _ = tx.send(Err(error));
-                        }
-                        return;
-                    }
-                };
-                let mut instances: HashMap<String, &mut dyn SyncInst> = HashMap::new();
-                instances.insert(wasi_module.name().to_string(), wasi_module.as_mut());
-
-                let mut spear_import = match build_spear_import_with_api(
-                    runtime_config,
-                    task_id.clone(),
-                    task_policy.clone(),
-                    instance_id.clone(),
-                    archive_writer.clone(),
-                ) {
-                    Ok(import) => import,
-                    Err(error) => {
-                        let error = ExecutionError::RuntimeError {
-                            message: format!("build spear import error: {}", error),
-                        };
-                        let reason = error.to_string();
-                        Self::emit_instance_lifecycle_event(
-                            lifecycle_sender.as_ref(),
-                            &instance_for_events,
-                            InstanceLifecycleState::FatalExit,
-                            Some(reason),
-                            Some("start"),
-                            HashMap::new(),
-                        );
-                        if let Some(tx) = startup_tx.take() {
-                            let _ = tx.send(Err(error));
-                        }
-                        return;
-                    }
-                };
-                let spear_name = "spear".to_string();
-                let spear_inst: &mut dyn SyncInst = &mut spear_import;
-                instances.insert(spear_name, spear_inst);
-
-                let store = match Store::new(Some(&c), instances) {
-                    Ok(store) => store,
-                    Err(error) => {
-                        let error = ExecutionError::RuntimeError {
-                            message: format!("wasmedge store error: {}", error),
-                        };
-                        let reason = error.to_string();
-                        Self::emit_instance_lifecycle_event(
-                            lifecycle_sender.as_ref(),
-                            &instance_for_events,
-                            InstanceLifecycleState::FatalExit,
-                            Some(reason),
-                            Some("start"),
-                            HashMap::new(),
-                        );
-                        if let Some(tx) = startup_tx.take() {
-                            let _ = tx.send(Err(error));
-                        }
-                        return;
-                    }
-                };
-                let mut vm = Vm::new(store);
-                let module = match Module::from_bytes(None, &bytes) {
-                    Ok(module) => module,
-                    Err(error) => {
-                        let error = ExecutionError::RuntimeError {
-                            message: format!("wasmedge module error: {}", error),
-                        };
-                        let reason = error.to_string();
-                        Self::emit_instance_lifecycle_event(
-                            lifecycle_sender.as_ref(),
-                            &instance_for_events,
-                            InstanceLifecycleState::FatalExit,
-                            Some(reason),
-                            Some("start"),
-                            HashMap::new(),
-                        );
-                        if let Some(tx) = startup_tx.take() {
-                            let _ = tx.send(Err(error));
-                        }
-                        return;
-                    }
-                };
-                if let Err(error) = vm.register_module(Some(&handle_module_name), module) {
-                    let error = ExecutionError::RuntimeError {
-                        message: format!("wasmedge register module error: {}", error),
-                    };
-                    let reason = error.to_string();
-                    Self::emit_instance_lifecycle_event(
-                        lifecycle_sender.as_ref(),
-                        &instance_for_events,
-                        InstanceLifecycleState::FatalExit,
-                        Some(reason),
-                        Some("start"),
-                        HashMap::new(),
-                    );
-                    if let Some(tx) = startup_tx.take() {
-                        let _ = tx.send(Err(error));
-                    }
-                    return;
-                }
-
-                Self::emit_instance_lifecycle_event(
-                    lifecycle_sender.as_ref(),
-                    &instance_for_events,
-                    InstanceLifecycleState::Ready,
-                    None,
-                    Some("start"),
-                    HashMap::new(),
-                );
-                if let Some(tx) = startup_tx.take() {
-                    let _ = tx.send(Ok(()));
-                }
-
-                let mut stop_requested = false;
-                while let Ok(r) = req_rx.recv() {
-                    match r {
-                        WasmWorkerRequest::Stop { reply_tx } => {
-                            stop_requested = true;
-                            let _ = reply_tx.send(Ok(Vec::new()));
-                            break;
-                        }
-                        WasmWorkerRequest::Invoke {
-                            execution_id,
-                            function_name,
-                            timeout_ms,
-                            context_data,
-                            completion_tx,
-                            reply_tx,
-                        } => {
-                            let start = std::time::Instant::now();
-                            let ctx_key_preview =
-                                context_data.keys().take(10).cloned().collect::<Vec<_>>();
-                            tracing::debug!(
-                                instance_id = %instance_id,
-                                module_name = %handle_module_name,
-                                function_name = %function_name,
-                                timeout_ms = timeout_ms.unwrap_or(0),
-                                ctx_keys_len = context_data.len(),
-                                ctx_keys = ?ctx_key_preview,
-                                "wasm.worker.invoke.start"
-                            );
-                            crate::spearlet::execution::host_api::set_current_wasm_execution_id(
-                                Some(execution_id.clone()),
-                            );
-                            let res = {
-                                let out = if let Some(_timeout_ms) = timeout_ms {
-                                    #[cfg(all(target_os = "linux", not(target_env = "musl")))]
-                                    {
-                                        vm.run_func_with_timeout(
-                                            Some(&handle_module_name),
-                                            &function_name,
-                                            params!(),
-                                            std::time::Duration::from_millis(_timeout_ms),
-                                        )
-                                    }
-                                    #[cfg(not(all(
-                                        target_os = "linux",
-                                        not(target_env = "musl")
-                                    )))]
-                                    {
-                                        let _ = _timeout_ms;
-                                        vm.run_func(
-                                            Some(&handle_module_name),
-                                            &function_name,
-                                            params!(),
-                                        )
-                                    }
-                                } else {
-                                    vm.run_func(
-                                        Some(&handle_module_name),
-                                        &function_name,
-                                        params!(),
-                                    )
-                                };
-
-                                match out {
-                                    Ok(values) => Ok(format!("{:?}", values).into_bytes()),
-                                    Err(e) => {
-                                        if let Some(s) = crate::spearlet::execution::host_api::termination::instance_termination_registry().read_termination_request(&instance_id) {
-                                            Err(ExecutionError::InstanceDestroyed {
-                                                message: s
-                                                    .message
-                                                    .unwrap_or_else(|| "instance destroyed".to_string()),
-                                            })
-                                        } else if let Some(s) = crate::spearlet::execution::host_api::termination::execution_termination_registry().read_termination_request(&execution_id) {
-                                            Err(ExecutionError::ExecutionTerminated {
-                                                message: s
-                                                    .message
-                                                    .unwrap_or_else(|| "execution terminated".to_string()),
-                                            })
-                                        } else {
-                                            Err(ExecutionError::RuntimeError {
-                                                message: format!("wasmedge exec error: {}", e),
-                                            })
-                                        }
-                                    }
-                                }
-                            };
-                            crate::spearlet::execution::host_api::set_current_wasm_execution_id(
-                                None,
-                            );
-                            crate::spearlet::execution::host_api::termination::clear_execution_termination_request(&execution_id);
-                            let elapsed_ms = start.elapsed().as_millis() as u64;
-                            tracing::debug!(
-                                execution_id = %execution_id,
-                                instance_id = %instance_id,
-                                module_name = %handle_module_name,
-                                function_name = %function_name,
-                                elapsed_ms = elapsed_ms,
-                                ok = res.is_ok(),
-                                "wasm.worker.invoke.done"
-                            );
-                            if let Some(tx) = completion_tx {
-                                let (status, output, error_message) = match &res {
-                                    Ok(v) => (
-                                        crate::spearlet::execution::runtime::ExecutionStatus::Completed,
-                                        v.clone(),
-                                        None,
-                                    ),
-                                    Err(e) => (
-                                        crate::spearlet::execution::runtime::ExecutionStatus::Failed,
-                                        Vec::new(),
-                                        Some(e.to_string()),
-                                    ),
-                                };
-                                let _ = tx.send(
-                                    crate::spearlet::execution::runtime::ExecutionCompletionEvent {
-                                        execution_id: execution_id.clone(),
-                                        execution_status: status,
-                                        completed_at_ms: chrono::Utc::now().timestamp_millis(),
-                                        duration_ms: elapsed_ms,
-                                        output,
-                                        error_message,
-                                        runtime_metadata: std::collections::HashMap::new(),
-                                    },
-                                );
-                            }
-                            let _ = reply_tx.send(res);
-                        }
-                    }
-                }
-
-                let terminal_state = if stop_requested {
-                    InstanceLifecycleState::Stopped
-                } else {
-                    InstanceLifecycleState::FatalExit
-                };
-                let terminal_reason = if stop_requested {
-                    None
-                } else {
-                    Some("wasm worker channel closed".to_string())
-                };
-                Self::emit_instance_lifecycle_event(
-                    lifecycle_sender.as_ref(),
-                    &instance_for_events,
-                    terminal_state,
-                    terminal_reason,
-                    Some("worker_loop"),
-                    HashMap::new(),
-                );
-            }));
-
-            if let Err(panic_payload) = worker_result {
-                let reason = Self::panic_payload_to_string(panic_payload);
-                Self::emit_instance_lifecycle_event(
-                    lifecycle_sender.as_ref(),
-                    &instance_for_events,
-                    InstanceLifecycleState::FatalExit,
-                    Some(reason.clone()),
-                    Some("worker_panic"),
-                    HashMap::new(),
-                );
-                if let Some(tx) = startup_tx.take() {
-                    let _ = tx.send(Err(ExecutionError::RuntimeError { message: reason }));
-                }
-            }
-        };
-
-        let handle =
-            tokio::runtime::Handle::try_current().map_err(|_| ExecutionError::RuntimeError {
-                message: "tokio runtime is required to start wasm worker".to_string(),
-            })?;
-        std::mem::drop(handle.spawn_blocking(worker));
-        let startup = tokio::time::timeout(
-            Duration::from_millis(startup_wait_ms),
-            tokio::task::spawn_blocking(move || startup_rx.recv()),
+        instance_handle: &WasmInstanceHandle,
+        execution_id: &str,
+        function_name: &str,
+        timeout_ms: Option<u64>,
+        context_data: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> ExecutionResult<Vec<u8>> {
+        backends::execute_function(
+            self,
+            instance,
+            instance_handle,
+            execution_id,
+            function_name,
+            timeout_ms,
+            context_data,
         )
         .await
-        .map_err(|_| ExecutionError::ExecutionTimeout {
-            timeout_ms: startup_wait_ms,
-        })?
-        .map_err(|e| ExecutionError::RuntimeError {
-            message: format!("wasm worker startup join error: {}", e),
-        })?
-        .map_err(|e| ExecutionError::RuntimeError {
-            message: format!("wasm worker startup channel error: {}", e),
-        })?;
-        startup
     }
 
     /// Execute WASM function / 执行 WASM 函数
     async fn execute_wasm_function(
         &self,
+        instance: &Arc<TaskInstance>,
         instance_handle: &WasmInstanceHandle,
         execution_id: &str,
         function_name: &str,
@@ -866,76 +506,17 @@ impl WasmRuntime {
     ) -> ExecutionResult<Vec<u8>> {
         let start_time = Instant::now();
 
-        #[cfg(feature = "wasmedge")]
         let _ = input_data;
-        #[cfg(not(feature = "wasmedge"))]
-        let _ = (execution_id, timeout_ms, context_data);
-
-        #[cfg(feature = "wasmedge")]
-        let output = {
-            let _exec_guard = match instance_handle.exec_lock.try_lock() {
-                Ok(g) => g,
-                Err(_) => {
-                    return Err(ExecutionError::InvalidRequest {
-                        message: "another execution already in progress".to_string(),
-                    });
-                }
-            };
-            {
-                let mut state = instance_handle.state.lock().await;
-                state.last_execution_time = Some(std::time::SystemTime::now());
-                state.is_running = true;
-                state.current_function = Some(function_name.to_string());
-            }
-            let (tx, rx) = std::sync::mpsc::channel::<ExecutionResult<Vec<u8>>>();
-            let req = WasmWorkerRequest::Invoke {
-                execution_id: execution_id.to_string(),
-                function_name: function_name.to_string(),
-                timeout_ms,
-                context_data: context_data.clone(),
-                completion_tx: None,
-                reply_tx: tx,
-            };
-            let send_res = instance_handle.req_tx.send(req);
-            if send_res.is_err() {
-                return Err(ExecutionError::RuntimeError {
-                    message: "wasm instance thread unavailable".to_string(),
-                });
-            }
-            let join = tokio::task::spawn_blocking(move || rx.recv());
-            let recv_res = match timeout_ms {
-                None => join.await,
-                Some(timeout_ms) => {
-                    match tokio::time::timeout(Duration::from_millis(timeout_ms), join).await {
-                        Ok(v) => v,
-                        Err(_) => return Err(ExecutionError::ExecutionTimeout { timeout_ms }),
-                    }
-                }
-            };
-            let recv_res = recv_res.map_err(|e| ExecutionError::RuntimeError {
-                message: e.to_string(),
-            })?;
-            let bytes: Vec<u8> = match recv_res {
-                Ok(Ok(b)) => b,
-                Ok(Err(e)) => return Err(e),
-                Err(e) => {
-                    return Err(ExecutionError::RuntimeError {
-                        message: e.to_string(),
-                    })
-                }
-            };
-            bytes
-        };
-        #[cfg(not(feature = "wasmedge"))]
-        let output = {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            format!(
-                "WASM function '{}' executed with {} bytes input",
+        let output = self
+            .execute_selected_backend_function(
+                instance,
+                instance_handle,
+                execution_id,
                 function_name,
-                input_data.len()
+                timeout_ms,
+                context_data,
             )
-            .into_bytes()
-        };
+            .await?;
 
         let execution_time = start_time.elapsed();
         let execution_time_ms = execution_time.as_millis() as u64;
@@ -948,13 +529,6 @@ impl WasmRuntime {
             stats.average_execution_time_ms =
                 stats.total_execution_time_ms as f64 / stats.total_executions as f64;
             stats.fuel_consumed += 1000; // Mock fuel consumption / 模拟燃料消耗
-        }
-
-        // Reset running state / 重置运行状态
-        {
-            let mut state = instance_handle.state.lock().await;
-            state.is_running = false;
-            state.current_function = None;
         }
 
         Ok(output)
@@ -976,7 +550,15 @@ impl WasmRuntime {
             );
             metrics.insert(
                 "fuel_remaining".to_string(),
-                serde_json::Value::Number(serde_json::Number::from(state.fuel_remaining)),
+                if self.config.security_config.fuel_limit == 0 {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::Value::Number(serde_json::Number::from(state.fuel_remaining))
+                },
+            );
+            metrics.insert(
+                "fuel_budget_unlimited".to_string(),
+                serde_json::Value::Bool(self.config.security_config.fuel_limit == 0),
             );
             metrics.insert(
                 "initialized".to_string(),
@@ -1194,8 +776,7 @@ impl Runtime for WasmRuntime {
 
         // Preflight the artifact against the current host ABI before instance creation succeeds.
         // 在实例创建成功前，先对当前 host ABI 做一次 artifact 预检。
-        #[cfg(feature = "wasmedge")]
-        self.precheck_wasm_host_abi(&module_bytes_vec)?;
+        self.precheck_selected_backend_host_abi(&module_bytes_vec)?;
 
         // Load WASM module / 加载 WASM 模块
         let module_handle = self.load_wasm_module(&module_bytes_vec).await?;
@@ -1212,21 +793,25 @@ impl Runtime for WasmRuntime {
     async fn start_instance(&self, instance: &Arc<TaskInstance>) -> ExecutionResult<()> {
         debug!("WasmRuntime::start_instance instance_id={}", instance.id());
         // WASM instance is ready to execute when created / WASM 实例在创建时就准备好执行
-        #[cfg(feature = "wasmedge")]
-        {
-            let wasm_handle = instance
-                .get_runtime_handle::<WasmInstanceHandle>()
-                .ok_or_else(|| ExecutionError::RuntimeError {
-                    message: "No WASM instance handle found".to_string(),
-                })?;
-            self.maybe_start_wasm_worker(instance, &wasm_handle).await?;
-        }
+        let wasm_handle = instance
+            .get_runtime_handle::<WasmInstanceHandle>()
+            .ok_or_else(|| ExecutionError::RuntimeError {
+                message: "No WASM instance handle found".to_string(),
+            })?;
+        backends::ensure_instance_started(self, instance, &wasm_handle).await?;
         instance.set_status(InstanceStatus::Running);
         Ok(())
     }
 
     async fn stop_instance(&self, instance: &Arc<TaskInstance>) -> ExecutionResult<()> {
         debug!("WasmRuntime::stop_instance instance_id={}", instance.id());
+        // Signal before waiting for the worker lock so blocked hostcalls can exit.
+        // 等待 worker 锁前先发送信号，让阻塞的 hostcall 能够退出。
+        crate::spearlet::execution::host_api::termination::register_instance_destruction_request(
+            instance.id(),
+            -libc::ECANCELED,
+            Some("wasm instance stopping".into()),
+        );
         instance.set_status(InstanceStatus::Stopping);
         Self::emit_instance_lifecycle_event(
             self.lifecycle_sender().as_ref(),
@@ -1237,60 +822,12 @@ impl Runtime for WasmRuntime {
             HashMap::new(),
         );
 
-        #[cfg(not(feature = "wasmedge"))]
-        {
-            // Fall through to the shared stopped-state epilogue below.
-            // 这里直接落到下面统一的 stopped 收尾逻辑，避免不同 feature 分支重复状态更新。
-        }
-
-        #[cfg(feature = "wasmedge")]
-        {
-            let wasm_handle = instance
-                .get_runtime_handle::<WasmInstanceHandle>()
-                .ok_or_else(|| ExecutionError::RuntimeError {
-                    message: "No WASM instance handle found".to_string(),
-                })?;
-
-            let mut rx_guard = wasm_handle.req_rx.lock().await;
-            if rx_guard.is_some() {
-                let _ = rx_guard.take();
-                drop(rx_guard);
-                {
-                    let mut state = wasm_handle.state.lock().await;
-                    state.is_running = false;
-                    state.current_function = None;
-                }
-                instance.set_status(InstanceStatus::Stopped);
-                Self::emit_instance_lifecycle_event(
-                    self.lifecycle_sender().as_ref(),
-                    instance,
-                    InstanceLifecycleState::Stopped,
-                    None,
-                    Some("stop"),
-                    HashMap::new(),
-                );
-                return Ok(());
-            }
-            drop(rx_guard);
-
-            let _g = wasm_handle.exec_lock.lock().await;
-            let (tx, rx) = std::sync::mpsc::channel::<ExecutionResult<Vec<u8>>>();
-            let req = WasmWorkerRequest::Stop { reply_tx: tx };
-            if let Err(error) = wasm_handle.req_tx.send(req) {
-                tracing::warn!(
-                    instance_id = %instance.id(),
-                    error = %error,
-                    "wasm worker already unavailable during stop; treating as stopped"
-                );
-            } else {
-                let _ = tokio::task::spawn_blocking(move || rx.recv()).await;
-            }
-            {
-                let mut state = wasm_handle.state.lock().await;
-                state.is_running = false;
-                state.current_function = None;
-            }
-        }
+        let wasm_handle = instance
+            .get_runtime_handle::<WasmInstanceHandle>()
+            .ok_or_else(|| ExecutionError::RuntimeError {
+                message: "No WASM instance handle found".to_string(),
+            })?;
+        backends::stop_instance(self, instance, &wasm_handle).await?;
         instance.set_status(InstanceStatus::Stopped);
         Self::emit_instance_lifecycle_event(
             self.lifecycle_sender().as_ref(),
@@ -1322,8 +859,7 @@ impl Runtime for WasmRuntime {
                 message: "No WASM instance handle found".to_string(),
             })?;
 
-        #[cfg(feature = "wasmedge")]
-        self.maybe_start_wasm_worker(instance, &wasm_handle).await?;
+        backends::ensure_instance_started(self, instance, &wasm_handle).await?;
 
         let function_name = if context.function_name.is_empty()
             || context.function_name == DEFAULT_ENTRY_FUNCTION_NAME
@@ -1377,25 +913,13 @@ impl Runtime for WasmRuntime {
                 state.current_function = Some(function_name.clone());
             }
 
-            let (tx, _rx) = std::sync::mpsc::channel::<ExecutionResult<Vec<u8>>>();
-            let req = WasmWorkerRequest::Invoke {
-                execution_id: context.execution_id.clone(),
-                function_name: function_name.clone(),
-                timeout_ms: if context.timeout_ms > 0 {
-                    Some(context.timeout_ms)
-                } else {
-                    None
-                },
-                context_data: context.context_data.clone(),
-                completion_tx: context.completion_tx.clone(),
-                reply_tx: tx,
-            };
-            wasm_handle
-                .req_tx
-                .send(req)
-                .map_err(|e| ExecutionError::RuntimeError {
-                    message: e.to_string(),
-                })?;
+            backends::dispatch_async_execution(
+                self,
+                instance,
+                &wasm_handle,
+                &context,
+                &function_name,
+            )?;
 
             let duration = start_time.elapsed();
             let duration_ms = duration.as_millis() as u64;
@@ -1423,6 +947,7 @@ impl Runtime for WasmRuntime {
 
         let result = self
             .execute_wasm_function(
+                instance,
                 &wasm_handle,
                 &context.execution_id,
                 &function_name,
@@ -1475,7 +1000,9 @@ impl Runtime for WasmRuntime {
 
         // Check if WASM instance is initialized / 检查 WASM 实例是否已初始化
         let state = wasm_handle.state.lock().await;
-        let is_healthy = state.initialized && state.fuel_remaining > 0;
+        let has_available_fuel_budget =
+            self.config.security_config.fuel_limit == 0 || state.fuel_remaining > 0;
+        let is_healthy = state.initialized && has_available_fuel_budget;
 
         instance.record_health_check(is_healthy);
         Ok(is_healthy)
@@ -1595,13 +1122,46 @@ impl Runtime for WasmRuntime {
 }
 
 #[cfg(test)]
+fn test_merge_json_object(target: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (target, patch) {
+        (serde_json::Value::Object(target_map), serde_json::Value::Object(patch_map)) => {
+            for (key, value) in patch_map {
+                test_merge_json_object(
+                    target_map
+                        .entry(key.clone())
+                        .or_insert(serde_json::Value::Null),
+                    value,
+                );
+            }
+        }
+        (target_slot, patch_value) => {
+            *target_slot = patch_value.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+fn test_rt_cfg_with_wasm_settings(mut wasm_settings: serde_json::Value) -> RuntimeConfig {
+    let mut default_wasm_settings = serde_json::to_value(WasmConfig::default()).unwrap();
+    test_merge_json_object(&mut default_wasm_settings, &wasm_settings);
+    wasm_settings = default_wasm_settings;
+    let mut settings = HashMap::new();
+    settings.insert("wasm".to_string(), wasm_settings);
+    RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings,
+        global_environment: HashMap::new(),
+        spearlet_config: None,
+        resource_pool: super::ResourcePoolConfig::default(),
+    }
+}
+
+#[cfg(test)]
 mod wasm_runtime_thread_tests {
     use super::*;
     use crate::spearlet::execution::instance::{
         InstanceConfig, InstanceResourceLimits, NetworkConfig,
     };
-    #[cfg(feature = "wasmedge")]
-    use wasmedge_sdk::{wat2wasm, Module};
 
     #[test]
     fn test_wasm_config_default() {
@@ -1609,8 +1169,29 @@ mod wasm_runtime_thread_tests {
         assert_eq!(config.cache_directory, "/tmp/spearlet/wasm_cache");
         assert_eq!(config.max_module_size_bytes, 100 * 1024 * 1024);
         assert!(config.execution_config.enable_wasi);
+        assert_eq!(
+            config.execution_config.wasi_stdio_mode,
+            WasmWasiStdioMode::Inherit
+        );
         assert!(config.security_config.enable_sandbox);
+        assert_eq!(config.security_config.fuel_limit, 0);
+        assert_eq!(config.security_config.max_resume_steps, 0);
         assert!(config.optimization_config.enable_jit);
+    }
+
+    #[test]
+    fn test_wasm_execution_config_deserializes_missing_wasi_stdio_mode() {
+        let value = serde_json::json!({
+            "max_stack_size": 1024,
+            "max_heap_size": 2048,
+            "enable_wasi": true,
+            "wasi_allowed_dirs": [],
+            "wasi_env_vars": {},
+            "enable_threads": false,
+            "max_threads": 1
+        });
+        let config: WasmExecutionConfig = serde_json::from_value(value).expect("execution config");
+        assert_eq!(config.wasi_stdio_mode, WasmWasiStdioMode::Inherit);
     }
 
     #[test]
@@ -1814,204 +1395,6 @@ mod wasm_runtime_thread_tests {
             }
         });
     }
-
-    #[cfg(feature = "wasmedge")]
-    fn wat_bytes(wat: &str) -> Vec<u8> {
-        wat2wasm(wat.as_bytes()).expect("compile wat").to_vec()
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_precheck_accepts_supported_spear_imports() {
-        let runtime = WasmRuntime::new(&RuntimeConfig {
-            runtime_type: RuntimeType::Wasm,
-            settings: HashMap::new(),
-            global_environment: HashMap::new(),
-            spearlet_config: None,
-            resource_pool: super::super::ResourcePoolConfig::default(),
-        })
-        .unwrap();
-        let bytes = wat_bytes(
-            r#"(module
-                (type $create_t (func (result i32)))
-                (import "spear" "cchat_create" (func $cchat_create (type $create_t)))
-                (func $dummy (result i32) i32.const 0)
-                (export "dummy" (func $dummy))
-            )"#,
-        );
-
-        runtime.precheck_wasm_host_abi(&bytes).unwrap();
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_precheck_rejects_unsupported_spear_imports() {
-        let runtime = WasmRuntime::new(&RuntimeConfig {
-            runtime_type: RuntimeType::Wasm,
-            settings: HashMap::new(),
-            global_environment: HashMap::new(),
-            spearlet_config: None,
-            resource_pool: super::super::ResourcePoolConfig::default(),
-        })
-        .unwrap();
-        let bytes = wat_bytes(
-            r#"(module
-                (type $write_json_t (func (param i32 i32 i32 i32 i32) (result i32)))
-                (import "spear" "cchat_write_json_msg" (func $cchat_write_json_msg (type $write_json_t)))
-                (func $dummy (result i32) i32.const 0)
-                (export "dummy" (func $dummy))
-            )"#,
-        );
-
-        let error = runtime.precheck_wasm_host_abi(&bytes).unwrap_err();
-        match error {
-            ExecutionError::InvalidConfiguration { message } => {
-                assert!(message.contains("WASM host ABI precheck failed"));
-                assert!(message.contains("cchat_write_json_msg"));
-            }
-            other => panic!("expected InvalidConfiguration error, got {:?}", other),
-        }
-    }
-
-    #[cfg(feature = "wasmedge")]
-    fn link_wat(wat: &str) {
-        use super::super::wasm_hostcalls::build_spear_import;
-        use wasmedge_sdk::config::{CommonConfigOptions, ConfigBuilder};
-        use wasmedge_sdk::{wat2wasm, Store, Vm};
-
-        let bytes = wat2wasm(wat.as_bytes()).unwrap();
-        let c = ConfigBuilder::new(CommonConfigOptions::default())
-            .build()
-            .unwrap();
-        let spear_import = build_spear_import().unwrap();
-        let mut imports = HashMap::new();
-        let spear_static = Box::leak(Box::new(spear_import));
-        imports.insert("spear".to_string(), spear_static);
-        let store = Store::new(Some(&c), imports).unwrap();
-        let mut vm = Vm::new(store);
-
-        // In wasmedge-sdk 0.14, ImportObject registration needs to be handled differently
-        // This test needs to be updated to use the new API pattern
-        // For now, we'll comment out this line to avoid compilation errors
-        let module = Module::from_bytes(None, bytes).unwrap();
-        let _vm = vm.register_module(Some("extern"), module).unwrap();
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_link_time_now_ms() {
-        let wat = r#"(module
-            (type $t (func (result i64)))
-            (import "spear" "time_now_ms" (func $time_now_ms (type $t)))
-            (func $dummy (result i32) i32.const 0)
-            (export "dummy" (func $dummy))
-        )"#;
-        link_wat(wat);
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_link_wall_time_s() {
-        let wat = r#"(module
-            (type $t (func (result i64)))
-            (import "spear" "wall_time_s" (func $wall_time_s (type $t)))
-            (func $dummy (result i32) i32.const 0)
-            (export "dummy" (func $dummy))
-        )"#;
-        link_wat(wat);
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_link_random_i64() {
-        let wat = r#"(module
-            (type $t (func (result i64)))
-            (import "spear" "random_i64" (func $random_i64 (type $t)))
-            (func $dummy (result i32) i32.const 0)
-            (export "dummy" (func $dummy))
-        )"#;
-        link_wat(wat);
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_link_sleep_ms() {
-        let wat = r#"(module
-            (type $t (func (param i32)))
-            (import "spear" "sleep_ms" (func $sleep_ms (type $t)))
-            (func $dummy (result i32) i32.const 0)
-            (export "dummy" (func $dummy))
-        )"#;
-        link_wat(wat);
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_link_cchat_hostcalls() {
-        let wat = r#"(module
-            (type $create_t (func (result i32)))
-            (type $write_msg_t (func (param i32 i32 i32 i32 i32) (result i32)))
-            (type $write_fn_t (func (param i32 i32 i32 i32) (result i32)))
-            (type $ctl_t (func (param i32 i32 i32 i32) (result i32)))
-            (type $send_t (func (param i32 i32) (result i32)))
-            (type $recv_t (func (param i32 i32 i32) (result i32)))
-            (type $close_t (func (param i32) (result i32)))
-            (import "spear" "cchat_create" (func $cchat_create (type $create_t)))
-            (import "spear" "cchat_write_msg" (func $cchat_write_msg (type $write_msg_t)))
-            (import "spear" "cchat_write_fn" (func $cchat_write_fn (type $write_fn_t)))
-            (import "spear" "cchat_ctl" (func $cchat_ctl (type $ctl_t)))
-            (import "spear" "cchat_send" (func $cchat_send (type $send_t)))
-            (import "spear" "cchat_recv" (func $cchat_recv (type $recv_t)))
-            (import "spear" "cchat_close" (func $cchat_close (type $close_t)))
-            (func $dummy (result i32) i32.const 0)
-            (export "dummy" (func $dummy))
-        )"#;
-        link_wat(wat);
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_link_rtasr_mic_hostcalls() {
-        let wat = r#"(module
-            (type $create_t (func (result i32)))
-            (type $ctl_t (func (param i32 i32 i32 i32) (result i32)))
-            (type $write_t (func (param i32 i32 i32) (result i32)))
-            (type $read_t (func (param i32 i32 i32) (result i32)))
-            (type $close_t (func (param i32) (result i32)))
-            (import "spear" "rtasr_create" (func $rtasr_create (type $create_t)))
-            (import "spear" "rtasr_ctl" (func $rtasr_ctl (type $ctl_t)))
-            (import "spear" "rtasr_write" (func $rtasr_write (type $write_t)))
-            (import "spear" "rtasr_read" (func $rtasr_read (type $read_t)))
-            (import "spear" "rtasr_close" (func $rtasr_close (type $close_t)))
-            (import "spear" "mic_create" (func $mic_create (type $create_t)))
-            (import "spear" "mic_ctl" (func $mic_ctl (type $ctl_t)))
-            (import "spear" "mic_read" (func $mic_read (type $read_t)))
-            (import "spear" "mic_close" (func $mic_close (type $close_t)))
-            (func $dummy (result i32) i32.const 0)
-            (export "dummy" (func $dummy))
-        )"#;
-        link_wat(wat);
-    }
-
-    #[cfg(feature = "wasmedge")]
-    #[test]
-    fn test_link_fd_epoll_fullname_hostcalls() {
-        let wat = r#"(module
-            (type $ep_create_t (func (result i32)))
-            (type $ep_ctl_t (func (param i32 i32 i32 i32) (result i32)))
-            (type $ep_wait_t (func (param i32 i32 i32 i32) (result i32)))
-            (type $ep_close_t (func (param i32) (result i32)))
-            (type $fd_ctl_t (func (param i32 i32 i32 i32) (result i32)))
-            (import "spear" "spear_epoll_create" (func $ep_create (type $ep_create_t)))
-            (import "spear" "spear_epoll_ctl" (func $ep_ctl (type $ep_ctl_t)))
-            (import "spear" "spear_epoll_wait" (func $ep_wait (type $ep_wait_t)))
-            (import "spear" "spear_epoll_close" (func $ep_close (type $ep_close_t)))
-            (import "spear" "spear_fd_ctl" (func $fd_ctl (type $fd_ctl_t)))
-            (func $dummy (result i32) i32.const 0)
-            (export "dummy" (func $dummy))
-        )"#;
-        link_wat(wat);
-    }
 }
 
 #[cfg(test)]
@@ -2020,9 +1403,7 @@ mod wasm_runtime_tests {
     use crate::spearlet::execution::archive::{
         ArchiveAppendResult, ArchiveArtifact, ArchiveError, ArchiveLogLine, ExecutionArchiveWriter,
     };
-    use crate::spearlet::execution::host_api::{
-        clear_wasm_logs_by_execution, set_current_wasm_execution_id, DefaultHostApi,
-    };
+    use crate::spearlet::execution::host_api::{clear_wasm_logs_by_execution, DefaultHostApi};
     use crate::spearlet::execution::instance::{
         InstanceConfig, InstanceResourceLimits, InstanceStatus, NetworkConfig, TaskInstance,
     };
@@ -2054,6 +1435,19 @@ mod wasm_runtime_tests {
             max_concurrent_requests: 1,
             request_timeout_ms: 1000,
         }
+    }
+
+    fn test_module_bytes_returning_zero() -> Vec<u8> {
+        wat::parse_str(
+            r#"
+            (module
+                (func (export "main") (result i32)
+                    i32.const 0
+                )
+            )
+            "#,
+        )
+        .expect("valid wat")
     }
 
     #[derive(Debug, Default)]
@@ -2104,9 +1498,9 @@ mod wasm_runtime_tests {
         clear_wasm_logs_by_execution(execution_id);
 
         let api = DefaultHostApi::new(rt_cfg()).with_instance_id("inst-1".to_string());
-        set_current_wasm_execution_id(Some(execution_id.to_string()));
+        api.set_scoped_execution_id(Some(execution_id.to_string()));
         api.wasm_log_write("info", "hello-from-wasm");
-        set_current_wasm_execution_id(None);
+        api.set_scoped_execution_id(None);
 
         let mut runtime_log_cursor = 0;
         let mut archive_next_seq = 1;
@@ -2142,9 +1536,9 @@ mod wasm_runtime_tests {
         clear_wasm_logs_by_execution(execution_id);
 
         let api = DefaultHostApi::new(rt_cfg()).with_instance_id("inst-1".to_string());
-        set_current_wasm_execution_id(Some(execution_id.to_string()));
+        api.set_scoped_execution_id(Some(execution_id.to_string()));
         api.wasm_log_write("info", "stale-log");
-        set_current_wasm_execution_id(None);
+        api.set_scoped_execution_id(None);
         assert!(
             !crate::spearlet::execution::host_api::get_wasm_logs_by_execution(
                 execution_id,
@@ -2180,7 +1574,7 @@ mod wasm_runtime_tests {
             compilation_time: std::time::SystemTime::now(),
             exported_functions: vec!["main".to_string()],
             memory_usage: 0,
-            module_bytes: vec![],
+            module_bytes: test_module_bytes_returning_zero(),
         };
 
         let state = WasmInstanceState {
@@ -2201,7 +1595,7 @@ mod wasm_runtime_tests {
                         break;
                     }
                     WasmWorkerRequest::Invoke { reply_tx, .. } => {
-                        let _ = reply_tx.send(Ok(b"[]".to_vec()));
+                        let _ = reply_tx.send(Ok(b"[0]".to_vec()));
                     }
                 }
             }
@@ -2215,10 +1609,17 @@ mod wasm_runtime_tests {
             req_tx: tx,
             req_rx: Arc::new(Mutex::new(None)),
             exec_lock: Arc::new(tokio::sync::Mutex::new(())),
+            #[cfg(feature = "wasmedge")]
+            worker_task: Arc::new(Mutex::new(None)),
         };
+        let instance = Arc::new(TaskInstance::new(
+            "task-1".to_string(),
+            dummy_instance_config(),
+        ));
 
         let out = rt
             .execute_wasm_function(
+                &instance,
                 &handle,
                 "exec-test",
                 "main",
@@ -2228,7 +1629,7 @@ mod wasm_runtime_tests {
             )
             .await
             .unwrap();
-        assert_eq!(out, b"[]");
+        assert_eq!(out, b"[0]");
         let s = handle.state.lock().await.clone();
         assert!(!s.is_running);
         assert!(s.current_function.is_none());
@@ -2248,7 +1649,7 @@ mod wasm_runtime_tests {
             compilation_time: std::time::SystemTime::now(),
             exported_functions: vec!["main".to_string()],
             memory_usage: 0,
-            module_bytes: vec![],
+            module_bytes: test_module_bytes_returning_zero(),
         };
 
         let state = WasmInstanceState {
@@ -2284,12 +1685,19 @@ mod wasm_runtime_tests {
             req_tx: tx,
             req_rx: Arc::new(Mutex::new(None)),
             exec_lock: Arc::new(tokio::sync::Mutex::new(())),
+            #[cfg(feature = "wasmedge")]
+            worker_task: Arc::new(Mutex::new(None)),
         };
+        let instance = Arc::new(TaskInstance::new(
+            "task-1".to_string(),
+            dummy_instance_config(),
+        ));
 
         let _hold = handle.exec_lock.lock().await;
         // Attempt an execution while lock is held; should fail fast
         let h2 = rt
             .execute_wasm_function(
+                &instance,
                 &handle,
                 "exec-test",
                 "main",
@@ -2357,6 +1765,8 @@ mod wasm_runtime_tests {
             req_tx: tx,
             req_rx: Arc::new(Mutex::new(None)),
             exec_lock: Arc::new(tokio::sync::Mutex::new(())),
+            #[cfg(feature = "wasmedge")]
+            worker_task: Arc::new(Mutex::new(None)),
         };
         instance.set_runtime_handle(Arc::new(handle));
 
@@ -2364,5 +1774,49 @@ mod wasm_runtime_tests {
         assert_eq!(instance.status(), InstanceStatus::Running);
         rt.stop_instance(&instance).await.unwrap();
         assert_eq!(instance.status(), InstanceStatus::Stopped);
+    }
+
+    #[tokio::test]
+    async fn test_unlimited_fuel_budget_keeps_instance_healthy_and_reports_unlimited_metric() {
+        let rt = WasmRuntime::new(&test_rt_cfg_with_wasm_settings(serde_json::json!({
+            "security_config": {
+                "fuel_limit": 0
+            }
+        })))
+        .unwrap();
+        let inst_cfg = dummy_instance_config();
+        let instance = Arc::new(TaskInstance::new(
+            inst_cfg.task_id.clone(),
+            inst_cfg.clone(),
+        ));
+        let handle = rt
+            .create_wasm_instance(
+                WasmModuleHandle {
+                    module_id: uuid::Uuid::new_v4().to_string(),
+                    module_name: "user_module".to_string(),
+                    module_size: 0,
+                    module_hash: "h".to_string(),
+                    compilation_time: std::time::SystemTime::now(),
+                    exported_functions: vec!["main".to_string()],
+                    memory_usage: 0,
+                    module_bytes: test_module_bytes_returning_zero(),
+                },
+                &inst_cfg,
+            )
+            .await
+            .expect("instance handle");
+        instance.set_runtime_handle(Arc::new(handle));
+
+        assert!(rt.health_check(&instance).await.expect("health check"));
+
+        let metrics = rt.get_metrics(&instance).await.expect("metrics");
+        assert_eq!(
+            metrics.get("fuel_remaining"),
+            Some(&serde_json::Value::Null)
+        );
+        assert_eq!(
+            metrics.get("fuel_budget_unlimited"),
+            Some(&serde_json::Value::Bool(true))
+        );
     }
 }

@@ -93,7 +93,9 @@ impl KvAiBackendRepository {
         T: DeserializeOwned,
     {
         match self.kv.get(&key.to_string()).await? {
-            Some(bytes) => serialization::deserialize(&bytes).map(Some),
+            Some(bytes) => serialization::deserialize(&bytes)
+                .map(Some)
+                .map_err(SmsError::from),
             None => Ok(None),
         }
     }
@@ -104,7 +106,10 @@ impl KvAiBackendRepository {
         T: serde::Serialize,
     {
         let bytes = serialization::serialize(value)?;
-        self.kv.put(&key.to_string(), &bytes).await
+        self.kv
+            .put(&key.to_string(), &bytes)
+            .await
+            .map_err(SmsError::from)
     }
 
     /// Load records from a prefix of primary keys / 从主键前缀加载记录
@@ -168,7 +173,10 @@ impl AiBackendRepository for KvAiBackendRepository {
     }
 
     async fn delete_backend(&self, backend_id: &str) -> Result<bool, SmsError> {
-        self.kv.delete(&keys::backend(backend_id)).await
+        self.kv
+            .delete(&keys::backend(backend_id))
+            .await
+            .map_err(SmsError::from)
     }
 
     async fn upsert_placement(
@@ -252,7 +260,10 @@ impl AiBackendRepository for KvAiBackendRepository {
                 ))
                 .await?;
         }
-        self.kv.delete(&keys::placement(placement_id)).await
+        self.kv
+            .delete(&keys::placement(placement_id))
+            .await
+            .map_err(SmsError::from)
     }
 
     async fn upsert_node_status(
@@ -303,7 +314,10 @@ impl AiBackendRepository for KvAiBackendRepository {
         self.kv
             .delete(&keys::status_by_backend(backend_id, node_uuid))
             .await?;
-        self.kv.delete(&keys::status(backend_id, node_uuid)).await
+        self.kv
+            .delete(&keys::status(backend_id, node_uuid))
+            .await
+            .map_err(SmsError::from)
     }
 }
 
@@ -311,8 +325,8 @@ impl AiBackendRepository for KvAiBackendRepository {
 mod tests {
     use super::*;
     use crate::sms::ai_backends::model::{
-        AiBackendDesiredStateModel, AiBackendHostingModel, AiBackendManagementModeModel,
-        AiBackendNodeRuntimeStatusModel, AiBackendSpecModel,
+        AiBackendNodeRuntimeStatusModel, AiBackendSpecModel, BackendDesiredState, BackendHosting,
+        BackendManagementMode,
     };
     use crate::storage::MemoryKvStore;
     use std::collections::BTreeMap;
@@ -321,23 +335,23 @@ mod tests {
         AiBackendRecordModel {
             backend_id: "backend-1".to_string(),
             display_name: "Backend 1".to_string(),
-            provider: "openai".to_string(),
+            provider_name: "openai".to_string(),
             model: "gpt-4.1".to_string(),
-            hosting: AiBackendHostingModel::Remote,
-            backend_kind: "openai-compatible".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
-            management_mode: AiBackendManagementModeModel::SmsRemote,
+            hosting: BackendHosting::Remote,
+            api_profile: "chat_http".to_string(),
+            desired_state: BackendDesiredState::Enabled,
+            management_mode: BackendManagementMode::SmsRemote,
             credential_ref: Some("cred-1".to_string()),
             spec: AiBackendSpecModel {
                 name: "backend-backend-1".to_string(),
-                kind: "openai-compatible".to_string(),
-                operations: vec!["chat".to_string()],
+                api_profile: "chat_http".to_string(),
+                operations: vec!["chat_completions".to_string()],
                 features: vec!["stream".to_string()],
                 transports: vec!["http".to_string()],
                 weight: 1,
                 priority: 0,
                 base_url: "https://example.com".to_string(),
-                provider: "openai".to_string(),
+                provider_name: "openai".to_string(),
                 model: "gpt-4.1".to_string(),
                 credential_ref: "cred-1".to_string(),
                 origin: 0,
@@ -358,7 +372,7 @@ mod tests {
             placement_id: "placement-1".to_string(),
             backend_id: "backend-1".to_string(),
             node_uuid: "node-1".to_string(),
-            desired_state: AiBackendDesiredStateModel::Enabled,
+            desired_state: BackendDesiredState::Enabled,
             weight_override: Some(10),
             priority_override: Some(5),
             generation: 1,
@@ -394,7 +408,7 @@ mod tests {
             runtime_backend_name: "backend-backend-1".to_string(),
             endpoint: "https://example.com".to_string(),
             available: true,
-            operations: vec!["chat".to_string()],
+            operations: vec!["chat_completions".to_string()],
             features: vec!["stream".to_string()],
             transports: vec!["http".to_string()],
             last_heartbeat_at_ms: 2,

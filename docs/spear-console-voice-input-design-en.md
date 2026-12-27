@@ -303,12 +303,12 @@ Rationale:
 
 Current sample landing:
 
-- `samples/wasm-c/user_stream_voice_chat.c`: implements the state machine and rtasr/cchat calls
-- `samples/wasm-c/user_stream_live_caption.c`: implements the voice-to-transcript path without the downstream chat step
-- `samples/wasm-js/user_stream_voice_chat/src/entry.mjs`: JS-first version of the voice-chat flow
-- `samples/wasm-js/user_stream_live_caption/src/entry.mjs`: JS-first version of the live-caption flow
-- `samples/wasm-rust/user_stream_live_caption/src/main.rs`: Rust-first version of the live-caption flow, built around Rust SDK `epoll` wrappers and strongly typed modules
-- `samples/wasm-rust/user_stream_voice_chat/src/main.rs`: Rust-first version of the voice-chat flow, built around Rust SDK `epoll` wrappers, RTASR helpers, and a downstream chat-completion adapter
+- `examples/guests/c/user_stream_voice_chat.c`: implements the state machine and rtasr/cchat calls
+- `examples/guests/c/user_stream_live_caption.c`: implements the voice-to-transcript path without the downstream chat step
+- `examples/guests/js/user_stream_voice_chat/src/entry.mjs`: JS-first version of the voice-chat flow
+- `examples/guests/js/user_stream_live_caption/src/entry.mjs`: JS-first version of the live-caption flow
+- `examples/guests/rust/user_stream_live_caption/src/main.rs`: Rust-first version of the live-caption flow, built around Rust SDK `epoll` wrappers and strongly typed modules
+- `examples/guests/rust/user_stream_voice_chat/src/main.rs`: Rust-first version of the voice-chat flow, built around Rust SDK `epoll` wrappers, RTASR helpers, and a downstream chat-completion adapter
 
 MVP implementation notes:
 - First, validate “voice → text” only: after voice COMMIT, write the final transcript back to `stream_id=1` (no LLM).

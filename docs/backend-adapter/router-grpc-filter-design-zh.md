@@ -4,7 +4,7 @@
 
 设计目标是匹配当前分层路径：
 
-`Normalize -> CanonicalRequestEnvelope -> Router -> BackendAdapter`
+`Normalize -> AiRequest -> Router -> BackendAdapter`
 
 参考：
 - `routing-zh.md`：能力过滤与选择策略（LB/Fallback/Hedge/Mirror）
@@ -116,9 +116,9 @@ pub struct FinalActionTrace {
 }
 
 impl RouterFilterStreamHub {
-    pub fn try_filter_candidates_blocking(
+    pub async fn try_filter_candidates(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         candidates: &mut Vec<&BackendInstance>,
         decision_timeout_ms: u64,
     ) -> Result<(FilterResponse, FilterTrace), CanonicalError>;
@@ -139,6 +139,9 @@ impl RouterFilterStreamHub {
 
 ### 4.2 Router::route 的集成细节
 
+`Router::route` 通过异步 oneshot 等待 filter。完成、超时或取消都会移除 waiter
+注册，不再使用同步 `recv_timeout`。
+
 对 `Router` 的最小侵入改动（不强引入新的“大抽象”）：
 
 ```rust
@@ -153,7 +156,7 @@ pub struct Router {
 
 ```rust
 fn apply_grpc_filter(
-    req: &CanonicalRequestEnvelope,
+    req: &AiRequest,
     candidates: &mut Vec<&BackendInstance>,
     hub: &RouterFilterStreamHub,
 ) -> Result<FilterTrace, CanonicalError>;

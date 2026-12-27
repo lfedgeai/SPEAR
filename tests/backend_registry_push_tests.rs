@@ -13,7 +13,8 @@ async fn backend_snapshot_report_and_query_works() {
         backend: "memory".to_string(),
         ..Default::default()
     })
-    .await;
+    .await
+    .unwrap();
 
     let snapshot = NodeBackendSnapshot {
         node_uuid: "node-1".to_string(),
@@ -22,14 +23,14 @@ async fn backend_snapshot_report_and_query_works() {
         backends: vec![BackendInfo {
             spec: Some(BackendSpec {
                 name: "openai-chat".to_string(),
-                kind: "chat_http".to_string(),
+                api_profile: "chat_http".to_string(),
                 operations: vec!["chat_completions".to_string()],
                 features: vec![],
                 transports: vec!["http".to_string()],
                 weight: 100,
                 priority: 0,
                 base_url: "https://api.openai.com/v1".to_string(),
-                provider: "openai".to_string(),
+                provider_name: "openai".to_string(),
                 model: String::new(),
                 hosting: BackendHosting::Remote as i32,
                 credential_ref: String::new(),

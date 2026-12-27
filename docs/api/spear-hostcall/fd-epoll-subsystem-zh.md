@@ -11,6 +11,12 @@
 
 Realtime ASR 只是该子系统上的一个具体 fd 类型（`RtAsrFd`）。ASR 特有协议与参数在 [realtime-asr-epoll-zh.md](./realtime-asr-epoll-zh.md) 描述。
 
+文件 ASR 在同一 FD 表和 epoll 契约下增加 `AsrRequest` / `AsrResponse`。
+六接口、单次发送的所有权和本地取消约定见
+[file-asr-zh.md](./file-asr-zh.md)。完成设置 `IN`，失败同时设置 `ERR`。
+通用 close 取消进行中的工作；调用结束清理文件 ASR 资源，即使 WasmEdge 实例被复用。
+Epoll 在扫描就绪状态之前记录唤醒序号，避免并发完成导致丢失唤醒。
+
 ---
 
 ## 1. 术语
@@ -174,7 +180,7 @@ status JSON（示例）：
   - `epoll.rs`：epfd + watch set + wait/wakeup
   - `ctl.rs`：`spear_fd_ctl` 通用实现
   - `errno.rs`：errno 与 buffer-too-small 约定
-  - `memory.rs`：线性内存读写工具（与 wasm_hostcalls glue 共享）
+  - `memory.rs`：线性内存读写工具（与 `wasmedge_hostcalls_impl.rs` glue 共享）
 - `src/spearlet/execution/stream/`
   - `rtasr.rs`：`RtAsrFd` 具体实现（依赖 fd_table/epoll）
 
@@ -259,7 +265,7 @@ pub struct FdTable {
 
 - `alloc(kind, flags, inner) -> fd`
 - `get(fd) -> Arc<Mutex<FdEntry>>`
-- `close(fd) -> Result<(), errno>`
+- `close(fd) -> Result<(), errno>`：关闭后除了设置 `closed/HUP` 与通知 watcher，还应把条目从 `FdTable.entries` 中移除，避免关闭过的 fd 在长生命周期 execution 中持续堆积
 - `register_watcher(fd, epfd)` / `unregister_watcher(fd, epfd)`
 
 #### 4.2.6 `Pollable`（实现面约束）
@@ -376,9 +382,15 @@ loop {
 ### 6.2 映射规则
 
 - `cchat_create`：alloc `ChatSession` entry，返回 fd
-- `cchat_send`：alloc `ChatResponse` entry，后台/同步写入 bytes 后置 `EPOLLIN` 并 notify
-- `cchat_recv`：从 `ChatResponse` entry 取 bytes 输出
-- `cchat_close`：统一走 `FdTable.close`（或保持旧 close 但内部调用）
+- `cchat_send`：普通发送分配 pending `ChatResponse`，在任务作用域执行；
+  完成时写入 bytes，设置 `EPOLLIN`（错误还设置 `EPOLLERR`），然后 notify。
+  AUTO_TOOL_CALL 仍在 guest 回调边界等待。
+- `cchat_recv`：读取 `ChatResponse` 缓存；非阻塞读取 pending 响应返回 `-EAGAIN`
+- `cchat_close`：内部统一走 `FdTable.close`
+
+关闭响应会取消对应工作；普通并发发送使用独立 session 快照。
+参见当前 [chat 生命周期契约](./chat-completion-zh.md)；下述选项属于设计建议，
+不代表额外的兼容 API。
 
 ### 6.4 允许的破坏性变更范围（建议）
 
@@ -395,7 +407,7 @@ loop {
    - 允许将 `cchat_close` 退化为对 `spear_fd_ctl(FD_CTL_CLOSE)` 的包装，或直接废弃 `cchat_close`
 
 4. **send/recv 语义变更以支持异步/streaming**
-   - 允许将 `cchat_send` 变为“立即返回 response fd + 后台产出响应”的异步语义
+   - 普通 `cchat_send` 已实现：返回 pending response fd，后台产出响应
    - 允许将 `cchat_recv` 变为“对 response fd 的通用 read”式语义（例如未来的 `spear_fd_read`），从而与 rtasr 的 read 模式对齐
 
 ### 6.5 破坏性变更的受影响文件（必须同步更新）
@@ -407,7 +419,7 @@ loop {
   - `docs/api/spear-hostcall/chat-completion-en.md`
 - C SDK 与样例：
   - `sdk/c/include/spear.h`
-  - `samples/wasm-c/chat_completion.c`
+  - `examples/guests/c/chat_completion.c`
 - Rust 代码中的链接/行为测试：
   - `src/spearlet/execution/runtime/wasm.rs`（WAT 导入符号测试）
   - `src/spearlet/execution/host_api.rs`（cchat pipeline 单测）

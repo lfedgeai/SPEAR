@@ -6,6 +6,32 @@
 
 ## 工具选择
 
+### 模块化重构后的可复现基线
+
+先在两个前端目录分别运行 `npm ci`，然后从仓库根目录独立执行：
+
+```bash
+npm --prefix web-admin run coverage -- --maxWorkers=2
+npm --prefix web-console run coverage -- --maxWorkers=2
+CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_INCREMENTAL=false bash scripts/cargo.sh llvm-cov --locked --no-default-features --features wasmi --lib --json --summary-only --output-path target/coverage/wasmi-lib.json -- --test-threads=1
+```
+
+单独运行 Rust 命令前先创建 `target/coverage`。V8 将未被测试导入的 `src` TypeScript/TSX 文件纳入分母，排除测试文件和类型声明。两端分别在 `target/coverage` 的独立子目录写入 HTML、LCOV 和 JSON 摘要。共享 UI 是独立包，不计入两个应用的分母。默认 `make test` 不开启覆盖率。
+
+| 测试范围 | 通过数 | 行覆盖率 | 分支覆盖率 |
+| --- | ---: | ---: | ---: |
+| Rust 库，仅 Wasmi | 1070 | 52,554/69,143（76.01%） | 未采集 |
+| 其中：SMS（`src/sms/`） | 不单独计数 | 23,167/29,914（77.45%） | 未采集 |
+| 其中：Spearlet（`src/spearlet/`） | 不单独计数 | 28,657/38,101（75.21%） | 未采集 |
+| Admin | 266 | 1,931/2,738（70.52%） | 2,209/3,409（64.79%） |
+| Console | 76 | 722/961（75.13%） | 506/781（64.78%） |
+
+两个模块均取自同一份 `wasmi-lib.json`：按源码目录分别累加已覆盖行和可执行行后相除，不取逐文件百分比的平均值。两项已包含在 Rust 库总计中，不代表两个服务各自的端到端测试；其余 Rust 源码贡献 730/1,128 行。
+
+语音和对象 API 补测批次未改生产代码或覆盖率配置。13 条 Console 用例验证采集释放、重采样、PCM 字节和逐段发送；16 条 Admin 用例验证对象元数据与分页、二进制传输、生命周期请求及失败响应。相比上一轮，两端分别多覆盖 128 行/40 个分支、45 行/71 个分支。单测模拟浏览器设备和 HTTP 边界，不要求麦克风或已部署的存储服务；Rust 数值沿用前一轮。
+
+Rust 采用 LLVM 默认文件范围，**含参与编译的测试代码**，不是纯生产代码覆盖率，也不代表 WasmEdge、RocksDB 或集成测试矩阵。补测前 Console 为 586/961 行、456/781 分支。三条[连接生命周期用例](../web-console/src/hooks/connectionLifecycle.test.tsx)验证发送被拒、失败重试和重连后迟到事件隔离，使连接 hook 从 71/79 行提升至 79/79 行，从 17/31 分支提升至 25/31 分支。这些数字是比较基线，不是门槛。
+
 我们使用 `cargo-llvm-cov` 作为主要的代码覆盖率工具。它跨平台（macOS/Linux）可用，并与 LLVM 工具链集成良好。
 
 `cargo-tarpaulin` 仍然保留作为历史/备用方案（主要适用于 Linux 环境）。

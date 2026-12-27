@@ -1,5 +1,7 @@
 # SPEAR Metadata Server Code Cleanup Documentation
 
+> Historical cleanup note. The cleanup described here has already landed; this document is retained as change history only.
+
 ## Overview
 
 This document records the code cleanup work performed on the SPEAR Metadata Server project, specifically focusing on the removal of duplicate methods in `SmsServiceImpl`.

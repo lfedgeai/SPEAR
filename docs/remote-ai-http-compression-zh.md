@@ -26,4 +26,4 @@ expected value at line 1 column 1
 
 ## 验证方式
 
-- 已新增回归测试：本地返回一个 gzip 压缩的 JSON 响应，并验证 `post_json_blocking(...)` 返回的 body 已被正确解压且可以成功解析。
+- 回归测试在本地返回一个 gzip 压缩的 JSON 响应，并验证 `post_json(...).await` 返回的 body 已被正确解压且可以成功解析。

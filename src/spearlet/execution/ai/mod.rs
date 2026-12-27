@@ -1,18 +1,18 @@
+pub mod audio;
 pub mod backends;
 pub mod debug_capture;
 pub mod engine_holder;
 pub mod ir;
 pub mod media_ref;
 pub mod normalize;
+pub mod realtime;
 pub mod router;
 pub mod streaming;
 
 use std::fmt;
 use std::sync::Arc;
 
-use crate::spearlet::execution::ai::ir::{
-    CanonicalRequestEnvelope, CanonicalResponseEnvelope, Payload,
-};
+use crate::spearlet::execution::ai::ir::{AiRequest, AiResponse, Payload};
 use crate::spearlet::execution::ai::router::debug::RouterDebugSnapshot;
 use crate::spearlet::execution::ai::router::Router;
 use crate::spearlet::execution::ai::streaming::StreamingInvocation;
@@ -22,7 +22,7 @@ pub struct AiEngine {
     router: Arc<Router>,
 }
 
-fn has_missing_model(req: &CanonicalRequestEnvelope) -> bool {
+fn has_missing_model(req: &AiRequest) -> bool {
     match &req.payload {
         Payload::ChatCompletions(p) => p.model.trim().is_empty(),
         Payload::Embeddings(p) => p
@@ -48,10 +48,7 @@ fn has_missing_model(req: &CanonicalRequestEnvelope) -> bool {
     }
 }
 
-fn with_default_model(
-    req: &CanonicalRequestEnvelope,
-    default_model: Option<&str>,
-) -> Option<CanonicalRequestEnvelope> {
+fn with_default_model(req: &AiRequest, default_model: Option<&str>) -> Option<AiRequest> {
     let m = default_model.map(|s| s.trim()).filter(|s| !s.is_empty())?;
     if !has_missing_model(req) {
         return None;
@@ -105,18 +102,11 @@ impl AiEngine {
         crate::spearlet::execution::ai::router::debug::snapshot(self.router.as_ref())
     }
 
-    pub fn invoke(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<CanonicalResponseEnvelope, crate::spearlet::execution::ExecutionError> {
-        req.validate_basic().map_err(|e| {
-            crate::spearlet::execution::ExecutionError::InvalidRequest { message: e.message }
-        })?;
-        let inst = self.router.route(req).map_err(|e| {
-            crate::spearlet::execution::ExecutionError::NotSupported {
-                operation: e.message,
-            }
-        })?;
+    /// Route and invoke without choosing a task executor; preserve canonical errors.
+    /// 路由并调用，不选择任务执行器，保留规范错误。
+    pub async fn invoke(&self, req: &AiRequest) -> Result<AiResponse, ir::CanonicalError> {
+        req.validate_basic()?;
+        let inst = self.router.route(req).await?;
         let req2 = with_default_model(
             req,
             if inst.spec.model.trim().is_empty() {
@@ -126,23 +116,15 @@ impl AiEngine {
             },
         );
         let req_used = req2.as_ref().unwrap_or(req);
-        inst.adapter.invoke(req_used).map_err(|e| {
-            crate::spearlet::execution::ExecutionError::RuntimeError { message: e.message }
-        })
+        inst.adapter.invoke(req_used).await
     }
 
-    pub fn invoke_streaming(
+    pub async fn prepare_streaming(
         &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<StreamingInvocation, crate::spearlet::execution::ExecutionError> {
-        req.validate_basic().map_err(|e| {
-            crate::spearlet::execution::ExecutionError::InvalidRequest { message: e.message }
-        })?;
-        let inst = self.router.route(req).map_err(|e| {
-            crate::spearlet::execution::ExecutionError::NotSupported {
-                operation: e.message,
-            }
-        })?;
+        req: &AiRequest,
+    ) -> Result<StreamingInvocation, ir::CanonicalError> {
+        req.validate_basic()?;
+        let inst = self.router.route(req).await?;
 
         let req2 = with_default_model(
             req,
@@ -153,11 +135,7 @@ impl AiEngine {
             },
         );
         let req_used = req2.as_ref().unwrap_or(req);
-        let plan = inst.adapter.streaming_plan(req_used).map_err(|e| {
-            crate::spearlet::execution::ExecutionError::NotSupported {
-                operation: e.message,
-            }
-        })?;
+        let plan = inst.adapter.streaming_plan(req_used)?;
         Ok(StreamingInvocation {
             backend: inst.spec.name.clone(),
             plan,
@@ -170,7 +148,7 @@ mod tests {
     use super::*;
     use crate::ai_backend_types::BACKEND_PROVIDER_INTERNAL;
     use crate::spearlet::execution::ai::backends::stub::StubBackendAdapter;
-    use crate::spearlet::execution::ai::backends::KIND_STUB;
+    use crate::spearlet::execution::ai::backends::API_PROFILE_INTERNAL_STUB;
     use crate::spearlet::execution::ai::ir::{
         ChatCompletionsPayload, ChatMessage, Operation, Requirements, ResultPayload, RoutingHints,
     };
@@ -183,19 +161,19 @@ mod tests {
     use serde_json::Value;
     use std::collections::HashMap;
 
-    #[test]
-    fn test_invoke_fills_default_model_from_backend_instance() {
+    #[tokio::test]
+    async fn test_invoke_fills_default_model_from_backend_instance() {
         let inst = BackendInstance {
             spec: crate::proto::sms::BackendSpec {
                 name: "stub".to_string(),
-                kind: KIND_STUB.to_string(),
+                api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
                 operations: vec!["chat_completions".to_string()],
                 features: vec![],
                 transports: vec!["in_process".to_string()],
                 weight: 100,
                 priority: 0,
                 base_url: String::new(),
-                provider: BACKEND_PROVIDER_INTERNAL.to_string(),
+                provider_name: BACKEND_PROVIDER_INTERNAL.to_string(),
                 model: "default-model".to_string(),
                 hosting: crate::proto::sms::BackendHosting::NodeLocal as i32,
                 credential_ref: String::new(),
@@ -217,7 +195,7 @@ mod tests {
         );
         let ai = AiEngine::new(router);
 
-        let req = CanonicalRequestEnvelope {
+        let req = AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -240,7 +218,7 @@ mod tests {
             extra: HashMap::new(),
         };
 
-        let resp = ai.invoke(&req).unwrap();
+        let resp = ai.invoke(&req).await.unwrap();
         let ResultPayload::Payload(v) = resp.result else {
             panic!("expected payload");
         };

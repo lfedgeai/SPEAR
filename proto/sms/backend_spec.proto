@@ -17,18 +17,21 @@ enum BackendOrigin {
 
 message BackendSpec {
   string name = 1;
-  string kind = 2;
+  // Implemented protocol profile, independent of vendor identity.
+  // 已实现的协议 profile，与厂商身份独立。
+  string api_profile = 2;
   repeated string operations = 3;
   repeated string features = 4;
   repeated string transports = 5;
   uint32 weight = 6;
   int32 priority = 7;
   string base_url = 8;
-  string provider = 9;
+  // Open provider identity; never inferred from the protocol.
+  // 开放的厂商身份，绝不从协议推断。
+  string provider_name = 9;
   string model = 10;
   BackendHosting hosting = 11;
   string credential_ref = 12;
   BackendOrigin origin = 13;
   string deployment_id = 14;
 }
-

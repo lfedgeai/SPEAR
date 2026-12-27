@@ -1,5 +1,7 @@
 # InstanceManager Cleanup Documentation
 
+> Historical cleanup note. The cleanup described here has already landed; this document is retained as change history only.
+
 ## Overview / 概述
 
 This document records the cleanup of the unused `InstanceManager` component from the Spear communication system. The `InstanceManager` was identified as redundant code that was not being used in the actual business logic.

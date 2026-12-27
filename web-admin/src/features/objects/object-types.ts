@@ -22,6 +22,31 @@ export type ObjectClassification = {
   taskExecutableTypes: ObjectExecutableType[]
 }
 
+export type ObjectConsumerKind = 'task_executable' | 'project_file'
+
+export type ObjectConsumerStatus = 'active'
+
+export type ObjectConsumer = {
+  /** Consumer kind currently exposed by the backend / 后端当前暴露的使用者类型 */
+  kind: ObjectConsumerKind
+  /** Stable consumer identifier / 稳定的使用者标识 */
+  consumerId: string
+  /** Human-readable display name / 面向用户的展示名称 */
+  consumerDisplayName: string
+  /** Lifecycle status of the consumer relationship / 使用关系的生命周期状态 */
+  consumerStatus: ObjectConsumerStatus
+  /** Referencing task identifier when the consumer is a task / 当使用者是 task 时的任务标识 */
+  taskId?: string
+  /** Referencing Project for file grants / 文件授权所属的 Project */
+  projectId?: string
+  /** Referencing task name when available / 可用时的引用任务名称 */
+  taskName?: string
+  /** Public task status string / 对外展示的任务状态字符串 */
+  taskStatus?: string
+  /** Referencing task endpoint when available / 可用时的引用任务 endpoint */
+  endpoint?: string
+}
+
 export type ObjectSummary = {
   /** Logical object key / 逻辑对象键 */
   key: string
@@ -48,6 +73,12 @@ export type ObjectSummary = {
 export type ObjectDetail = ObjectSummary & {
   /** Created timestamp in epoch seconds / 创建时间戳（秒） */
   createdAt?: number
+  /** Number of active object consumers / 活跃对象使用者数量 */
+  activeConsumerCount?: number
+  /** Whether normal delete is currently blocked / 当前普通删除是否被阻断 */
+  blockingDelete?: boolean
+  /** Consumer kinds currently referencing this object / 当前引用该对象的使用者类型 */
+  consumerKinds?: ObjectConsumerKind[]
   /** Raw backend payload for troubleshooting / 用于排障的原始后端载荷 */
   raw?: Record<string, unknown>
 }
@@ -76,4 +107,15 @@ export type ListObjectsResult = {
   nextPageToken?: string
   /** Total items when available / 可用时的总数 */
   totalCount?: number
+}
+
+export type ObjectConsumersResult = {
+  /** Object key used for the lookup / 本次查询使用的对象 key */
+  key: string
+  /** Active consumers currently referencing the object / 当前引用该对象的活跃使用者 */
+  consumers: ObjectConsumer[]
+  /** Count of active consumers / 活跃使用者数量 */
+  activeConsumerCount: number
+  /** Whether deletion is blocked by those consumers / 是否被这些使用者阻断删除 */
+  blockingDelete: boolean
 }

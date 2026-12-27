@@ -40,7 +40,11 @@ mod task_test_utils {
     }
 
     /// Create a test gRPC server / 创建测试gRPC服务器
-    pub async fn create_test_grpc_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    pub async fn create_test_grpc_server() -> (
+        SocketAddr,
+        tokio::task::JoinHandle<()>,
+        Arc<spear_next::sms::object_consumers::ObjectConsumerRepository>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
 
@@ -49,12 +53,20 @@ mod task_test_utils {
             ..Default::default()
         };
         let sms_service =
-            spear_next::sms::service::SmsServiceImpl::with_storage_config(&storage_config).await;
+            spear_next::sms::service::SmsServiceImpl::with_storage_config(&storage_config)
+                .await
+                .unwrap();
+        let consumers = sms_service.object_consumer_repository();
 
         let handle = tokio::spawn(async move {
             let sms_service_node = sms_service.clone();
             let sms_service_task = sms_service.clone();
             Server::builder()
+                .add_service(
+                    spear_next::proto::sms::project_service_server::ProjectServiceServer::new(
+                        sms_service.clone(),
+                    ),
+                )
                 .add_service(NodeServiceServer::new(sms_service_node))
                 .add_service(TaskServiceServer::new(sms_service_task))
                 .add_service(PlacementServiceServer::new(sms_service))
@@ -66,13 +78,13 @@ mod task_test_utils {
         // Wait for server to start / 等待服务器启动
         sleep(Duration::from_millis(500)).await;
 
-        (addr, handle)
+        (addr, handle, consumers)
     }
 
     /// Create a test HTTP server / 创建测试HTTP服务器
-    pub async fn create_test_http_server() -> (TestServer, tokio::task::JoinHandle<()>) {
+    pub async fn create_test_http_server() -> (TestServer, tokio::task::JoinHandle<()>, String) {
         // Start a test gRPC server / 启动测试gRPC服务器
-        let (grpc_addr, grpc_handle) = create_test_grpc_server().await;
+        let (grpc_addr, grpc_handle, consumers) = create_test_grpc_server().await;
 
         // Connect to the test gRPC server / 连接到测试gRPC服务器
         let channel = tonic::transport::Channel::from_shared(format!("http://{}", grpc_addr))
@@ -81,6 +93,18 @@ mod task_test_utils {
             .await
             .expect("Failed to connect to test gRPC server");
 
+        // Every fixture owns a real Project / 每个夹具使用真实 Project
+        let project = spear_next::proto::sms::project_service_client::ProjectServiceClient::new(
+            channel.clone(),
+        )
+        .create_project(spear_next::proto::sms::CreateProjectRequest {
+            parent_project_id: String::new(),
+            name: "http-tasks".into(),
+            description: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
         let sms_client =
             spear_next::proto::sms::node_service_client::NodeServiceClient::new(channel.clone());
         let task_client =
@@ -127,6 +151,9 @@ mod task_test_utils {
             .to_string_lossy()
             .to_string();
         let state = GatewayState {
+            object_consumer_repository: consumers,
+            project_client: spear_next::proto::sms::project_service_client::ProjectServiceClient::new(channel.clone()),
+            project_fs_client: spear_next::proto::sms::project_file_system_service_client::ProjectFileSystemServiceClient::new(channel.clone()),
             config: Arc::new(SmsConfig::default()),
             node_client: sms_client,
             task_client,
@@ -144,23 +171,24 @@ mod task_test_utils {
             backend_registry_client,
             ai_backend_control_plane_client,
             admin_credential_client,
-            stream_sessions: spear_next::sms::gateway::StreamSessionStore::new(),
-            execution_stream_pool: spear_next::sms::gateway::ExecutionStreamPool::new(),
+            execution_stream_registry: spear_next::sms::gateway::ExecutionStreamRegistry::new(),
             cancel_token: CancellationToken::new(),
             max_upload_bytes: 64 * 1024 * 1024,
-            blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone()),
+            blob_store: spear_next::sms::blob_store::local_fs_blob_store(objects_dir.clone(), std::sync::Arc::new(spear_next::sms::object_consumers::ObjectConsumerRepository::new(std::sync::Arc::new(spear_next::storage::MemoryKvStore::new())))).await.expect("initialize test Objects store"),
+            session_trigger_store: spear_next::sms::session_trigger_store::SessionTriggerStore::default(),
         };
 
         // Create HTTP router / 创建HTTP路由器
         let app = create_gateway_router(state);
         let server = TestServer::new(app.into_make_service()).unwrap();
 
-        (server, grpc_handle)
+        (server, grpc_handle, project.project_id)
     }
 
     /// Generate test task JSON / 生成测试任务JSON
-    pub fn generate_test_task_json() -> serde_json::Value {
+    pub fn generate_test_task_json(project_id: &str) -> serde_json::Value {
         json!({
+            "project_id": project_id,
             "name": "test-task",
             "description": "A test task for integration testing",
             "priority": "normal",
@@ -181,10 +209,10 @@ async fn test_task_lifecycle() {
     task_test_utils::init_test_tracing();
 
     // Create test server / 创建测试服务器
-    let (server, _grpc_handle) = task_test_utils::create_test_http_server().await;
+    let (server, _grpc_handle, project_id) = task_test_utils::create_test_http_server().await;
 
     // Test 1: Register a task / 测试1：注册任务
-    let task_data = task_test_utils::generate_test_task_json();
+    let task_data = task_test_utils::generate_test_task_json(&project_id);
     let response = server.post("/api/v1/tasks").json(&task_data).await;
 
     response.assert_status_ok();
@@ -239,14 +267,26 @@ async fn test_task_lifecycle() {
         .await;
 
     response.assert_status_ok();
+    let delete_response: serde_json::Value = response.json();
+    assert_eq!(delete_response["success"], true);
+    assert!(delete_response["message"].is_string());
 
-    // Test 5: Verify task enters deleting state / 测试5：验证任务进入删除中状态
+    // Test 5: Verify eager deletion removes the task immediately when no runtime cleanup blocks it.
+    // 测试5：验证在没有运行态清理阻塞时，急切删除会立即移除任务。
     let response = server.get(&format!("/api/v1/tasks/{}", task_id)).await;
 
+    response.assert_status_not_found();
+    let missing_task: serde_json::Value = response.json();
+    assert_eq!(missing_task["error"], "TASK_NOT_FOUND");
+    assert_eq!(missing_task["message"], "Task not found");
+
+    // Test 6: Verify deleted task disappears from list results as well.
+    // 测试6：验证已删除任务也会从列表结果中消失。
+    let response = server.get("/api/v1/tasks").await;
     response.assert_status_ok();
-    let deleting_task: serde_json::Value = response.json();
-    assert_eq!(deleting_task["task_id"], task_id);
-    assert_eq!(deleting_task["status"], "deleting");
+    let tasks_list: serde_json::Value = response.json();
+    let tasks = tasks_list["tasks"].as_array().unwrap();
+    assert!(tasks.iter().all(|task| task["task_id"] != task_id));
 }
 
 #[tokio::test]
@@ -255,10 +295,11 @@ async fn test_task_list_with_filters() {
     task_test_utils::init_test_tracing();
 
     // Create test server / 创建测试服务器
-    let (server, _grpc_handle) = task_test_utils::create_test_http_server().await;
+    let (server, _grpc_handle, project_id) = task_test_utils::create_test_http_server().await;
 
     // Register multiple tasks / 注册多个任务
     let task1 = json!({
+        "project_id": project_id,
         "name": "task-1",
         "description": "First test task",
         "priority": "high",
@@ -268,6 +309,7 @@ async fn test_task_list_with_filters() {
     });
 
     let task2 = json!({
+        "project_id": project_id,
         "name": "task-2",
         "description": "Second test task",
         "priority": "low",
@@ -343,10 +385,11 @@ async fn test_task_error_handling() {
     task_test_utils::init_test_tracing();
 
     // Create test server / 创建测试服务器
-    let (server, _grpc_handle) = task_test_utils::create_test_http_server().await;
+    let (server, _grpc_handle, project_id) = task_test_utils::create_test_http_server().await;
 
     // Test 1: Submit task with invalid data / 测试1：提交无效数据的任务
     let invalid_task = json!({
+        "project_id": project_id,
         "invalid_field": "invalid_value"
     });
 
@@ -377,13 +420,14 @@ async fn test_task_sequential_operations() {
     task_test_utils::init_test_tracing();
 
     // Create test server / 创建测试服务器
-    let (server, _grpc_handle) = task_test_utils::create_test_http_server().await;
+    let (server, _grpc_handle, project_id) = task_test_utils::create_test_http_server().await;
 
     // Register multiple tasks sequentially / 顺序注册多个任务
     let mut task_ids = vec![];
 
     for i in 0..5 {
         let task_data = json!({
+            "project_id": project_id,
             "name": format!("sequential-task-{}", i),
             "description": format!("Sequential test task number {}", i),
             "priority": if i % 2 == 0 { "high" } else { "normal" },
@@ -424,10 +468,10 @@ async fn test_task_content_types() {
     task_test_utils::init_test_tracing();
 
     // Create test server / 创建测试服务器
-    let (server, _grpc_handle) = task_test_utils::create_test_http_server().await;
+    let (server, _grpc_handle, project_id) = task_test_utils::create_test_http_server().await;
 
     // Test JSON content type / 测试JSON内容类型
-    let task_data = task_test_utils::generate_test_task_json();
+    let task_data = task_test_utils::generate_test_task_json(&project_id);
     let response = server
         .post("/api/v1/tasks")
         .content_type("application/json")

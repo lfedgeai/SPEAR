@@ -54,27 +54,22 @@ pub(super) async fn resolve_node_channel(
 /// Resolve one SMS node uuid into a Spearlet HTTP base URL.
 /// 将一个 SMS 节点 uuid 解析为 Spearlet HTTP 基础地址。
 pub(super) async fn resolve_node_http_target(
-    state: &GatewayState,
+    node_client: &mut crate::proto::sms::node_service_client::NodeServiceClient<Channel>,
     node_uuid: &str,
-) -> Result<ResolvedNodeHttpTarget, Json<serde_json::Value>> {
+) -> Result<ResolvedNodeHttpTarget, String> {
     use crate::proto::sms::GetNodeRequest;
 
-    let mut node_client = state.node_client.clone();
-    let node_resp = match node_client
+    let node_resp = node_client
         .get_node(GetNodeRequest {
             uuid: node_uuid.to_string(),
         })
         .await
-    {
-        Ok(r) => r.into_inner(),
-        Err(e) => return Err(Json(json!({"success": false, "message": e.to_string()}))),
-    };
-    if !node_resp.found {
-        return Err(Json(json!({"success": false, "message": "node not found"})));
-    }
-    let Some(node) = node_resp.node else {
-        return Err(Json(json!({"success": false, "message": "node not found"})));
-    };
+        .map_err(|status| status.to_string())?
+        .into_inner();
+    let node = node_resp
+        .node
+        .filter(|_| node_resp.found)
+        .ok_or_else(|| "node not found".to_owned())?;
 
     let http_port = if node.http_port > 0 {
         node.http_port as u16

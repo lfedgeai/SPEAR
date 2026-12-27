@@ -1,10 +1,9 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use parking_lot::RwLock;
 use serde::Serialize;
-use tokio::sync::oneshot;
 use tokio::time::interval;
 use tokio_stream::StreamExt;
 use tokio_util::sync::CancellationToken;
@@ -114,63 +113,19 @@ pub struct CredentialSyncService {
     poll_interval: Duration,
     cancel: CancellationToken,
     applied_revision: AtomicU64,
-    started: AtomicBool,
-    self_weak: Weak<CredentialSyncService>,
 }
 
 impl CredentialSyncService {
     pub fn new(sms_channel: Channel, poll_interval: Duration) -> Arc<Self> {
-        Arc::new_cyclic(|weak| Self {
+        Arc::new(Self {
             sms_channel,
             poll_interval: poll_interval.max(Duration::from_secs(1)),
             cancel: CancellationToken::new(),
             applied_revision: AtomicU64::new(0),
-            started: AtomicBool::new(false),
-            self_weak: weak.clone(),
         })
     }
 
-    pub fn start(&self) {
-        if self.started.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        GLOBAL_CREDENTIAL_SYNC_STATUS
-            .get_or_init(CredentialSyncStatusState::default)
-            .mark_started();
-        if let Some(svc) = self.self_weak.upgrade() {
-            svc.spawn();
-        }
-    }
-
-    pub fn shutdown(&self) {
-        self.cancel.cancel();
-        global_dynamic_credentials().clear();
-        GLOBAL_CREDENTIAL_SYNC_STATUS
-            .get_or_init(CredentialSyncStatusState::default)
-            .mark_stopped();
-    }
-
-    fn spawn(self: &Arc<Self>) {
-        let svc = self.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move { svc.run_loop().await });
-        } else {
-            std::thread::spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("build credential sync runtime");
-                let (tx, rx) = oneshot::channel::<()>();
-                let _ = tx;
-                rt.block_on(async move {
-                    let _ = rx;
-                    svc.run_loop().await;
-                });
-            });
-        }
-    }
-
-    async fn run_loop(self: Arc<Self>) {
+    async fn run_loop(&self) {
         let mut backoff_ms: u64 = 200;
         let mut cursor_revision: u64 = 0;
         loop {
@@ -311,17 +266,23 @@ impl CredentialSyncService {
     }
 }
 
+#[async_trait::async_trait]
 impl Controller for CredentialSyncService {
     fn name(&self) -> &'static str {
         "credential_sync"
     }
 
-    fn start(&self) {
-        CredentialSyncService::start(self)
+    async fn serve(&self) -> std::io::Result<()> {
+        let status = GLOBAL_CREDENTIAL_SYNC_STATUS.get_or_init(CredentialSyncStatusState::default);
+        status.mark_started();
+        tokio::select! { biased; _ = self.cancel.cancelled() => {}, _ = self.run_loop() => {} }
+        global_dynamic_credentials().clear();
+        status.mark_stopped();
+        Ok(())
     }
 
     fn shutdown(&self) {
-        CredentialSyncService::shutdown(self)
+        self.cancel.cancel();
     }
 }
 

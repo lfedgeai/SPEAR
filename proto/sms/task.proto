@@ -11,6 +11,26 @@ enum TaskStatus {
   TASK_STATUS_DELETING = 4;     // Task is being deleted / 任务删除中
 }
 
+// Task runtime readiness derived from dependency validation / 基于依赖校验推导的任务运行就绪度
+enum TaskReadiness {
+  TASK_READINESS_UNKNOWN = 0;   // Validation has not finished yet / 校验尚未完成
+  TASK_READINESS_READY = 1;     // Dependencies satisfy the runtime path / 依赖满足运行主路径
+  TASK_READINESS_DEGRADED = 2;  // Task is usable but some optional dependencies are missing / 任务可用但部分可选依赖缺失
+  TASK_READINESS_BLOCKED = 3;   // Task cannot be routed or placed safely / 任务当前不能安全路由或调度
+}
+
+// Dependency failure class for task readiness / 任务就绪度的依赖失败分类
+enum TaskDependencyFailureClass {
+  TASK_DEPENDENCY_FAILURE_NONE = 0;                 // No dependency failure / 无依赖失败
+  TASK_DEPENDENCY_FAILURE_ARTIFACT_MISSING = 1;     // Referenced object/blob is missing / 引用的对象或 blob 缺失
+  TASK_DEPENDENCY_FAILURE_ARTIFACT_UNFETCHABLE = 2; // Referenced URI exists but is not fetchable here / 引用的 URI 在当前环境不可获取
+  TASK_DEPENDENCY_FAILURE_EXECUTABLE_MISSING = 3;   // Local executable path is missing / 本地可执行路径缺失
+  TASK_DEPENDENCY_FAILURE_CREDENTIAL_MISSING = 4;   // Referenced credential does not exist / 引用的凭证不存在
+  TASK_DEPENDENCY_FAILURE_CREDENTIAL_DISABLED = 5;  // Referenced credential is disabled / 引用的凭证已禁用
+  TASK_DEPENDENCY_FAILURE_CONFIG_INVALID = 6;       // Task config/reference is malformed / 任务配置或引用格式非法
+  TASK_DEPENDENCY_FAILURE_RUNTIME_UNSUPPORTED = 7;  // Current runtime cannot support the reference / 当前运行时不支持该引用
+}
+
 // Task priority enumeration / 任务优先级枚举
 enum TaskPriority {
   TASK_PRIORITY_UNKNOWN = 0;  // Unknown priority / 未知优先级
@@ -88,6 +108,25 @@ message Task {
   string deletion_reason = 21;           // Deletion reason / 删除原因
   uint32 desired_replicas = 22;          // Desired instance replica count / 期望实例副本数
   TaskSchedulingStrategy scheduling_strategy = 23; // Replica scheduling strategy / 副本调度策略
+  string project_id = 24;               // Required immutable project ownership / 必填且不可变的项目归属
+}
+
+// Task operational state derived from runtime dependency validation / 基于运行时依赖校验推导的任务运行态
+message TaskOperationalState {
+  string task_id = 1;                               // Task identifier / 任务标识
+  TaskReadiness readiness = 2;                      // Effective runtime readiness / 实际运行就绪度
+  TaskDependencyFailureClass failure_class = 3;     // Dominant dependency failure / 主导依赖失败分类
+  string message = 4;                               // Human-readable diagnostic / 可读诊断信息
+  int64 checked_at_ms = 5;                          // Validation timestamp / 校验时间戳
+  bool bootstrap_blocked = 6;                       // Whether bootstrap/placement must stop / 是否必须阻止启动或调度
+  map<string, string> details = 7;                  // Extra diagnostic details / 额外诊断细节
+}
+
+// Read-model view that binds the declared task snapshot with derived runtime state /
+// 将 task 声明快照与派生运行态绑定在一起的读模型视图
+message TaskView {
+  Task task = 1;                                    // Declared task snapshot / task 声明快照
+  TaskOperationalState operational_state = 2;       // Derived runtime state / 派生运行态
 }
 
 // Task registration request / 任务注册请求
@@ -104,6 +143,7 @@ message RegisterTaskRequest {
   TaskExecutable executable = 10;        // Executable descriptor / 可执行描述
   uint32 desired_replicas = 11;          // Desired instance replica count / 期望实例副本数
   TaskSchedulingStrategy scheduling_strategy = 12; // Replica scheduling strategy / 副本调度策略
+  string project_id = 13;               // Existing project required / 必须指定已存在的项目
 }
 
 // Resolve task by endpoint / 通过 endpoint 解析任务
@@ -111,9 +151,16 @@ message ResolveEndpointRequest {
   string endpoint = 1; // Endpoint name / Endpoint 名称
 }
 
+// Endpoint resolution result that keeps the matched task and current routing decision together /
+// 将命中的 task 与当前路由决策绑定在一起的 endpoint 解析结果
+message TaskResolution {
+  TaskView item = 1;                                  // Matched task view / 命中的 task 视图
+  bool routable = 2;                                  // Whether routing may proceed / 当前是否允许路由
+}
+
 message ResolveEndpointResponse {
-  bool found = 1; // Whether task is found / 是否找到任务
-  Task task = 2;  // Task details / 任务详情
+  bool matched = 1;                                   // Whether endpoint matched a task / endpoint 是否匹配到 task
+  TaskResolution resolution = 2;                      // Resolution result / 解析结果
 }
 
 // Task registration response / 任务注册响应
@@ -122,24 +169,6 @@ message RegisterTaskResponse {
   string message = 2;                    // Response message / 响应消息
   string task_id = 3;                    // Assigned task ID (UUID v4, present only if success) / 分配的任务ID（UUID v4，仅在成功时返回）
   Task task = 4;                         // Registered task details / 注册的任务详情
-}
-
-// Task event kind / 任务事件类型
-enum TaskEventKind {
-  TASK_EVENT_KIND_UNKNOWN = 0;
-  TASK_EVENT_KIND_CREATE = 1;
-  TASK_EVENT_KIND_UPDATE = 2;
-  TASK_EVENT_KIND_CANCEL = 3;
-}
-
-// Task event for subscription / 任务事件（用于订阅）
-// Event ids stay stable even though the node-bound field was removed from the payload.
-message TaskEvent {
-  int64 event_id = 1;           // Monotonic event id per node / 每节点单调递增事件ID
-  int64 ts = 2;                 // Event timestamp (epoch seconds) / 事件时间戳
-  string task_id = 4;           // Task ID / 任务ID
-  TaskEventKind kind = 5;       // Event kind / 事件类型
-  optional string execution_id = 7;         // Optional execution identifier / 可选的执行标识符
 }
 
 // Ack response / 确认响应
@@ -155,12 +184,13 @@ message ListTasksRequest {
   string q = 6;                          // Search query across task fields / 跨任务字段的搜索关键字
   string sort_by = 7;                    // Sort field / 排序字段
   bool sort_desc = 8;                    // Descending order / 是否降序
+  string project_id = 9;                 // Exact project filter before pagination; empty means all / 分页前精确项目过滤，空表示全部
 }
 
 // List tasks response / 列出任务响应
 message ListTasksResponse {
-  repeated Task tasks = 1;               // List of tasks / 任务列表
-  int32 total_count = 2;                 // Total number of tasks / 任务总数
+  repeated TaskView items = 1;                      // Task views / task 视图列表
+  int32 total_count = 2;                            // Total number of tasks / 任务总数
 }
 
 // Get task request / 获取任务请求
@@ -171,7 +201,7 @@ message GetTaskRequest {
 // Get task response / 获取任务响应
 message GetTaskResponse {
   bool found = 1;                        // Whether task was found / 是否找到任务
-  Task task = 2;                         // Task details / 任务详情
+  TaskView item = 2;                     // Task view / task 视图
 }
 
 // Unregister task request / 注销任务请求

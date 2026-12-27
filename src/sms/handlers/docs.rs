@@ -368,8 +368,258 @@ pub async fn openapi_spec() -> Json<serde_json::Value> {
                         }
                     }
                 }
-            }
-            ,
+            },
+            "/api/v1/tasks/{task_id}/gateway-sessions": {
+                "get": {
+                    "summary": "List gateway session snapshots for one task",
+                    "parameters": [
+                        {
+                            "name": "task_id",
+                            "in": "path",
+                            "required": true,
+                            "schema": {"type": "string"}
+                        },
+                        {
+                            "name": "endpoint",
+                            "in": "query",
+                            "schema": {"type": "string"}
+                        },
+                        {
+                            "name": "status",
+                            "in": "query",
+                            "schema": {"type": "string", "enum": ["open", "closed"]}
+                        },
+                        {
+                            "name": "limit",
+                            "in": "query",
+                            "schema": {"type": "integer", "minimum": 1, "maximum": 200}
+                        },
+                        {
+                            "name": "page_token",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                            "description": "Stable cursor returned by the previous gateway session page"
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "Gateway session snapshots for the task with explicit pagination and retention metadata"
+                        },
+                        "400": {
+                            "description": "Unsupported query filter"
+                        }
+                    }
+                }
+            },
+            "/api/v1/tasks/{task_id}/gateway-sessions/{session_id}": {
+                "get": {
+                    "summary": "Get one aggregated gateway session detail view",
+                    "parameters": [
+                        {
+                            "name": "task_id",
+                            "in": "path",
+                            "required": true,
+                            "schema": {"type": "string"}
+                        },
+                        {
+                            "name": "session_id",
+                            "in": "path",
+                            "required": true,
+                            "schema": {"type": "string"}
+                        },
+                        {
+                            "name": "trigger_limit",
+                            "in": "query",
+                            "schema": {"type": "integer", "minimum": 1, "maximum": 200}
+                        },
+                        {
+                            "name": "trigger_page_token",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                            "description": "Stable cursor returned by the previous trigger page for this session detail view"
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "Aggregated gateway session detail and related triggers with explicit trigger pagination and retention metadata"
+                        },
+                        "404": {
+                            "description": "Gateway session not found under the task"
+                        }
+                    }
+                }
+            },
+            "/api/v1/tasks/{task_id}/gateway-triggers": {
+                "get": {
+                    "summary": "List gateway trigger snapshots for one task",
+                    "parameters": [
+                        {
+                            "name": "task_id",
+                            "in": "path",
+                            "required": true,
+                            "schema": {"type": "string"}
+                        },
+                        {
+                            "name": "session_id",
+                            "in": "query",
+                            "schema": {"type": "string"}
+                        },
+                        {
+                            "name": "status",
+                            "in": "query",
+                            "schema": {"type": "string", "enum": ["pending", "submitted", "failed"]}
+                        },
+                        {
+                            "name": "limit",
+                            "in": "query",
+                            "schema": {"type": "integer", "minimum": 1, "maximum": 200}
+                        },
+                        {
+                            "name": "page_token",
+                            "in": "query",
+                            "schema": {"type": "string"},
+                            "description": "Stable cursor returned by the previous gateway trigger page"
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "Gateway trigger snapshots for the task with explicit pagination and retention metadata"
+                        },
+                        "400": {
+                            "description": "Unsupported query filter"
+                        }
+                    }
+                }
+            },
+            "/api/v1/tasks/{task_id}/gateway-triggers/system": {
+                "post": {
+                    "summary": "Submit one explicit system gateway trigger for the task",
+                    "requestBody": {
+                        "required": false,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "target_function": {
+                                            "type": "string",
+                                            "description": "Optional target function for the trigger; defaults to the runtime default entry"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "parameters": [
+                        {
+                            "name": "task_id",
+                            "in": "path",
+                            "required": true,
+                            "schema": {"type": "string"}
+                        }
+                    ],
+                    "responses": {
+                        "202": {
+                            "description": "System trigger accepted and bound to a new execution"
+                        },
+                        "404": {
+                            "description": "Task not found"
+                        },
+                        "502": {
+                            "description": "Task lookup or execution visibility failed"
+                        },
+                        "503": {
+                            "description": "No idle capacity or invoke submission failed"
+                        }
+                    }
+                }
+            },
+            "/api/v1/tasks/{task_id}/gateway-triggers/schedule": {
+                "post": {
+                    "summary": "Submit one explicit schedule gateway trigger for the task",
+                    "requestBody": {
+                        "required": false,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "target_function": {
+                                            "type": "string",
+                                            "description": "Optional target function for the trigger; defaults to the runtime default entry"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "parameters": [
+                        {
+                            "name": "task_id",
+                            "in": "path",
+                            "required": true,
+                            "schema": {"type": "string"}
+                        }
+                    ],
+                    "responses": {
+                        "202": {
+                            "description": "Schedule trigger accepted and bound to a new execution"
+                        },
+                        "404": {
+                            "description": "Task not found"
+                        },
+                        "502": {
+                            "description": "Task lookup or execution visibility failed"
+                        },
+                        "503": {
+                            "description": "No idle capacity or invoke submission failed"
+                        }
+                    }
+                }
+            },
+            "/api/v1/tasks/{task_id}/gateway-triggers/webhook": {
+                "post": {
+                    "summary": "Submit one explicit webhook gateway trigger for the task",
+                    "requestBody": {
+                        "required": false,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "target_function": {
+                                            "type": "string",
+                                            "description": "Optional target function for the trigger; defaults to the runtime default entry"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "parameters": [
+                        {
+                            "name": "task_id",
+                            "in": "path",
+                            "required": true,
+                            "schema": {"type": "string"}
+                        }
+                    ],
+                    "responses": {
+                        "202": {
+                            "description": "Webhook trigger accepted and bound to a new execution"
+                        },
+                        "404": {
+                            "description": "Task not found"
+                        },
+                        "502": {
+                            "description": "Task lookup or execution visibility failed"
+                        },
+                        "503": {
+                            "description": "No idle capacity or invoke submission failed"
+                        }
+                    }
+                }
+            },
             "/api/v1/placement/invocations/place": {
                 "post": {
                     "summary": "Place an invocation and return candidate nodes",

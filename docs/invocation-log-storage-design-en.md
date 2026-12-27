@@ -1,5 +1,7 @@
 # Invocation Log Persistence & Viewing Design
 
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
 ## Background
 
 Today, a user-triggered run in Web Admin (`POST /admin/api/executions`) returns `invocation_id`/`execution_id`, but there is no first-class, user-facing way to persist and view per-invocation logs (stdout/stderr and runtime/system events). This makes troubleshooting and auditing hard.
@@ -118,7 +120,7 @@ Related docs:
 
 ## Global Artifact Upload Setting
 
-- SMS now persists a global execution-archive setting in the admin KV store under a dedicated key, with `execution_artifacts_enabled=true` as the default safe value for backward compatibility.
+- SMS now persists a global execution-archive setting in the metadata KV store under a dedicated key, with `execution_artifacts_enabled=true` as the default safe value for backward compatibility.
 - A new [`GlobalSettingsService`](../proto/sms/global_settings.proto) gRPC contract exposes get/update operations for this setting, so SMS, Spearlet, and Web Admin share one control-plane source of truth.
 - Web Admin now exposes `GET` and `PUT /admin/api/settings/execution-archive`, and the Settings page lets operators toggle `Enable execution artifact uploads` without editing node-local config files.
 - `SmsExecutionArchiveWriter` now refreshes that global setting through SMS with a short TTL cache before calling `put_artifact(...)`; when the setting is disabled, artifact uploads are skipped while execution logs continue to flow normally.

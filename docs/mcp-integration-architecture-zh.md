@@ -50,7 +50,7 @@
 ### 组件
 
 1. **MCP Registry（SMS，控制面）**
-   - SMS 维护一份内存态的 MCP server registry 快照，并把权威主数据持久化到 admin KV。
+   - SMS 维护一份内存态的 MCP server registry 快照，并把权威主数据持久化到 metadata KV。
    - SMS 支持从目录扫描 `*.toml`/`*.json` 启动加载（bootstrap），并把导入结果写入同一份持久化 registry。
    - Spearlet 通过 gRPC 从 SMS 拉取 registry，并在本地缓存快照。
 
@@ -75,7 +75,7 @@
 
 ## MCP Server 注册中心
 
-注册中心的权威存储在 SMS；Spearlet 不应持久化注册数据，只做缓存，而 MCP registry 的持久化由 SMS admin KV 负责。
+注册中心的权威存储在 SMS；Spearlet 不应持久化注册数据，只做缓存，而 MCP registry 的持久化由 SMS metadata KV 负责。
 
 ### 注册记录建议字段
 
@@ -289,7 +289,7 @@
 
 由于注册中心权威存储在 SMS，推荐由 SMS 负责加载 MCP server 注册文件并写入（upsert）注册中心。
 
-SMS 会把 MCP registry 记录持久化到 admin KV，同时支持在启动时加载 bootstrap 文件，并把内容 upsert 到同一份持久化 registry。
+SMS 会把 MCP registry 记录持久化到 metadata KV，同时支持在启动时加载 bootstrap 文件，并把内容 upsert 到同一份持久化 registry。
 
 #### 1.1) 从可配置目录加载 MCP Server 配置（推荐）
 
@@ -298,7 +298,7 @@ SMS 会把 MCP registry 记录持久化到 admin KV，同时支持在启动时�
 设计建议：
 
 - 仅在 SMS 的 config 中提供一个目录路径（或 CLI flag）。
-- SMS 启动时先从 admin KV 恢复已持久化的 MCP server 记录。
+- SMS 启动时先从 metadata KV 恢复已持久化的 MCP server 记录。
 - 然后扫描该目录下的配置文件，并将每个文件解析出的 server record upsert 到注册中心（以 `server_id` 为主键）。
 - 这些 bootstrap upsert 也会同步写回持久化 registry，因此目录管理和 Web Admin 动态管理最终收敛到同一个事实源。
 - 可选 reload：SIGHUP、定时轮询、或 Web Admin/CLI 触发重新扫描。

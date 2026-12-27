@@ -1,3 +1,6 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { i18n, useTranslation } from '../../i18n'
 /**
  * Unified AI backends list page.
  * 统一 AI backend 列表页。
@@ -24,35 +27,35 @@ import {
 } from '@/api/ai-backends'
 import { listNodes } from '@/api/nodes'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
+import { Button } from '@spear/web-ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
+import { Input } from '@spear/web-ui/input'
+import { ListSummary } from '@/features/shared/ListSummary'
+import { useListTotal } from '@/features/shared/useListTotal'
 
 import AiBackendEditorDialog from './AiBackendEditorDialog'
 import BackendTemplatePickerDialog from './BackendTemplatePickerDialog'
 import type { PlacementPolicyInput } from './AiBackendEditorForm'
-import {
-  AI_BACKEND_PROVIDER_FAMILIES,
-  getAiBackendProviderLabel,
-  REMOTE_PROVIDER_FAMILY_OPTIONS,
-} from './backendFamilyRegistry'
+import { getAiBackendProviderLabel } from './backendProfiles'
 import { getAiBackendTemplate, type AiBackendTemplateId } from './backendTemplates'
 import TemplateBackendCreateDialog from './TemplateBackendCreateDialog'
 
 function StateBadge(props: { state: string }) {
-  if (props.state === 'enabled') return <Badge variant="success">enabled</Badge>
-  if (props.state === 'disabled') return <Badge variant="secondary">disabled</Badge>
+  const { t: tr } = useTranslation('ai-backends')
+  if (props.state === 'enabled') return <Badge variant="success">{tr('enabled')}</Badge>
+  if (props.state === 'disabled') return <Badge variant="secondary">{tr('disabled')}</Badge>
   return <Badge variant="secondary">{props.state}</Badge>
 }
 
 function AvailabilityBadge(props: { readyNodes: number }) {
-  if (props.readyNodes > 0) return <Badge variant="success">available</Badge>
-  return <Badge variant="secondary">unavailable</Badge>
+  const { t: tr } = useTranslation('ai-backends')
+  if (props.readyNodes > 0) return <Badge variant="success">{tr('available')}</Badge>
+  return <Badge variant="secondary">{tr('unavailable')}</Badge>
 }
 
 function summarizeBackendStatusReason(statuses: AiBackendNodeStatusSnapshot[] | undefined): string {
   if (!statuses || statuses.length === 0) {
-    return 'no node status'
+    return i18n.t('ai-backends:message_no_node_status')
   }
 
   const priorityOrder: Array<AiBackendNodeStatusSnapshot['status']> = [
@@ -82,18 +85,18 @@ function summarizeBackendStatusReason(statuses: AiBackendNodeStatusSnapshot[] | 
     return label
   }
   if (sameReasonCount > 1) {
-    return `${label} (${sameReasonCount} nodes)`
+    return i18n.t('ai-backends:format_v0_v1_nodes', { v0: label, v1: sameReasonCount })
   }
   return `${label} (${primary.node_uuid})`
 }
 
 export default function AiBackendsPage() {
+  const { t: tr } = useTranslation('ai-backends')
   const queryClient = useQueryClient()
   const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false)
-  const [selectedCreateTemplateId, setSelectedCreateTemplateId] = useState<AiBackendTemplateId | null>(
-    null,
-  )
+  const [selectedCreateTemplateId, setSelectedCreateTemplateId] =
+    useState<AiBackendTemplateId | null>(null)
   const [editingBackend, setEditingBackend] = useState<AiBackendSummary | null>(null)
   const [viewMode, setViewMode] = useState<'backends' | 'models'>('backends')
   const [search, setSearch] = useState('')
@@ -111,6 +114,12 @@ export default function AiBackendsPage() {
     selectedCreateTemplate?.input_mode === 'guided' ? selectedCreateTemplate : undefined
   const customCreateTemplate =
     selectedCreateTemplate?.input_mode === 'custom' ? selectedCreateTemplate : undefined
+  const overall = useListTotal([viewMode === 'backends' ? 'ai-backends' : 'ai-model-views'], async () => {
+    const result = viewMode === 'backends'
+      ? await listAiBackends({ limit: 1 })
+      : await listAiModelViews({ limit: 1 })
+    return result.success ? result.total_count : undefined
+  })
 
   const query = useQuery({
     queryKey: ['ai-backends', search, hostingFilter, stateFilter, pageSize, page],
@@ -138,7 +147,10 @@ export default function AiBackendsPage() {
   })
 
   const createMutation = useMutation({
-    mutationFn: async (input: { backend: WriteAiBackendInput; placementPolicy?: PlacementPolicyInput }) => {
+    mutationFn: async (input: {
+      backend: WriteAiBackendInput
+      placementPolicy?: PlacementPolicyInput
+    }) => {
       const targetNodeUuids =
         input.placementPolicy?.scope === 'all_nodes'
           ? (await listNodes({ sort_by: 'last_heartbeat', order: 'desc', limit: 200 })).nodes.map(
@@ -147,15 +159,12 @@ export default function AiBackendsPage() {
           : input.placementPolicy?.node_uuids || []
 
       if (input.placementPolicy && targetNodeUuids.length === 0) {
-        throw new Error('No nodes available for placement')
+        throw new Error(i18n.t('ai-backends:message_no_nodes_available_for_placement'))
       }
 
-      const supportsRemotePreflight =
-        input.backend.hosting === 'remote' &&
-        REMOTE_PROVIDER_FAMILY_OPTIONS.includes(input.backend.provider)
+      const supportsRemotePreflight = input.backend.hosting === 'remote'
       const supportsLocalPreflight =
-        input.backend.hosting === 'local' &&
-        input.backend.provider === AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP
+        input.backend.hosting === 'local' && input.backend.api_profile === 'llamacpp'
       if ((supportsRemotePreflight || supportsLocalPreflight) && targetNodeUuids.length > 0) {
         const preflight = await preflightAiBackend({
           backend: input.backend,
@@ -164,18 +173,24 @@ export default function AiBackendsPage() {
             targetNodeUuids.length <= 1 ? 'single_node_strict' : 'sampled_strict',
           requested_checks:
             input.backend.hosting === 'remote'
-              ? ['connectivity', 'auth', 'model_access']
+              ? input.backend.api_profile === 'ollama_chat'
+                ? ['connectivity', 'model_access']
+                // Filetrans probes upload authorization without a paid job.
+                // Filetrans 探测上传权限，不创建付费任务。
+                : input.backend.api_profile === 'asr_qwen_http'
+                  ? ['connectivity', 'auth']
+                : ['connectivity', 'auth', 'model_access']
               : undefined,
         })
         if (!preflight.success) {
-          throw new Error(preflight.message || 'AI backend preflight failed')
+          throw new Error(preflight.message || i18n.t('ai-backends:message_ai_backend_preflight_failed'))
         }
       }
 
       const response = await createAiBackend(input.backend)
-      if (!response.success) throw new Error(response.message || 'Failed to create AI backend')
+      if (!response.success) throw new Error(response.message || i18n.t('ai-backends:message_failed_to_create_ai_backend'))
       const backendId = response.backend?.backend_id
-      if (!backendId) throw new Error('Backend created without backend_id')
+      if (!backendId) throw new Error(i18n.t('ai-backends:message_backend_created_without_backend_id'))
 
       if (input.placementPolicy) {
         await Promise.all(
@@ -188,7 +203,9 @@ export default function AiBackendsPage() {
               priority_override: input.placementPolicy?.priority_override,
             })
             if (!placementResponse.success) {
-              throw new Error(placementResponse.message || `Failed to create placement for ${nodeUuid}`)
+              throw new Error(
+                placementResponse.message || i18n.t('ai-backends:format_failed_to_create_placement_for_v0', { v0: nodeUuid }),
+              )
             }
           }),
         )
@@ -196,8 +213,9 @@ export default function AiBackendsPage() {
       return response
     },
     onSuccess: async () => {
-      toast.success('AI backend created')
+      toast.success(i18n.t('ai-backends:message_ai_backend_created'))
       await query.refetch()
+      await overall.refetch()
       await queryClient.invalidateQueries({ queryKey: ['ai-model-views'] })
     },
   })
@@ -205,12 +223,13 @@ export default function AiBackendsPage() {
   const updateMutation = useMutation({
     mutationFn: async (input: { backendId: string; payload: WriteAiBackendInput }) => {
       const response = await updateAiBackend(input.backendId, input.payload)
-      if (!response.success) throw new Error(response.message || 'Failed to update AI backend')
+      if (!response.success) throw new Error(response.message || i18n.t('ai-backends:message_failed_to_update_ai_backend'))
       return response
     },
     onSuccess: async () => {
-      toast.success('AI backend updated')
+      toast.success(i18n.t('ai-backends:message_ai_backend_updated'))
       await query.refetch()
+      await overall.refetch()
       await queryClient.invalidateQueries({ queryKey: ['ai-model-views'] })
     },
   })
@@ -218,12 +237,13 @@ export default function AiBackendsPage() {
   const deleteMutation = useMutation({
     mutationFn: async (backendId: string) => {
       const response = await deleteAiBackend(backendId)
-      if (!response.success) throw new Error(response.message || 'Failed to delete AI backend')
+      if (!response.success) throw new Error(response.message || i18n.t('ai-backends:message_failed_to_delete_ai_backend'))
       return response
     },
     onSuccess: async () => {
-      toast.success('AI backend deleted')
+      toast.success(i18n.t('ai-backends:message_ai_backend_deleted'))
       await query.refetch()
+      await overall.refetch()
       await queryClient.invalidateQueries({ queryKey: ['ai-model-views'] })
     },
   })
@@ -232,13 +252,14 @@ export default function AiBackendsPage() {
     mutationFn: async (input: { backendId: string; desiredState: 'enabled' | 'disabled' }) => {
       const response = await setAiBackendDesiredState(input.backendId, input.desiredState)
       if (!response.success) {
-        throw new Error(response.message || 'Failed to change desired state')
+        throw new Error(response.message || i18n.t('ai-backends:message_failed_to_change_desired_state'))
       }
       return response
     },
     onSuccess: async () => {
-      toast.success('Desired state updated')
+      toast.success(i18n.t('ai-backends:message_desired_state_updated'))
       await query.refetch()
+      await overall.refetch()
       await queryClient.invalidateQueries({ queryKey: ['ai-model-views'] })
     },
   })
@@ -270,34 +291,30 @@ export default function AiBackendsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="text-lg font-semibold">AI Backends</div>
-          <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            Control-plane write resources with an embedded aggregated model view.
-          </div>
+          <div className="text-lg font-semibold">{tr('ai_backends')}</div>
+          <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('control_plane_write_resources_with_an_embedded_aggregated_model_view')} </div>
         </div>
         <div className="flex items-center gap-2">
           <Button
             variant="secondary"
-            onClick={() => (viewMode === 'backends' ? query.refetch() : modelQuery.refetch())}
-          >
-            Refresh
-          </Button>
+            onClick={() => Promise.all([viewMode === 'backends' ? query.refetch() : modelQuery.refetch(), overall.refetch()])}
+          >{tr('refresh')} </Button>
           <Button
             onClick={() => {
               setEditingBackend(null)
               setTemplatePickerOpen(true)
             }}
-          >
-            Add Backend
-          </Button>
+          >{tr('add_backend')} </Button>
         </div>
       </div>
 
+      <ListSummary total={overall.data} loading={overall.isPending} error={overall.isError}
+        scope={tr(viewMode === 'backends' ? 'shared:summary.scopes.backends' : 'shared:summary.scopes.models')} />
       <Card>
         <CardHeader>
-          <CardTitle>View</CardTitle>
+          <CardTitle>{tr('view')}</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-wrap items-center gap-2">
           <Button
@@ -306,39 +323,35 @@ export default function AiBackendsPage() {
               setViewMode('backends')
               setPage(1)
             }}
-          >
-            Backends
-          </Button>
+          >{tr('backends')} </Button>
           <Button
             variant={viewMode === 'models' ? 'default' : 'secondary'}
             onClick={() => {
               setViewMode('models')
               setPage(1)
             }}
-          >
-            Model Views
-          </Button>
+          >{tr('model_views')} </Button>
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Filters</CardTitle>
+          <CardTitle>{tr('filters')}</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 md:grid-cols-4">
           <div className="space-y-1">
-            <div className="text-sm font-medium">Search</div>
+            <div className="text-sm font-medium">{tr('search')}</div>
             <Input
               value={search}
               onChange={(event) => {
                 setSearch(event.target.value)
                 setPage(1)
               }}
-              placeholder="name / provider / model / backend id"
+              placeholder={tr('name_provider_model_backend_id')}
             />
           </div>
           <div className="space-y-1">
-            <div className="text-sm font-medium">Hosting</div>
+            <div className="text-sm font-medium">{tr('hosting')}</div>
             <select
               className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
               value={hostingFilter}
@@ -347,14 +360,14 @@ export default function AiBackendsPage() {
                 setPage(1)
               }}
             >
-              <option value="all">all</option>
-              <option value="remote">remote</option>
-              <option value="local">local</option>
+              <option value="all">{tr('all')}</option>
+              <option value="remote">{tr('remote')}</option>
+              <option value="local">{tr('local')}</option>
             </select>
           </div>
           <div className="space-y-1">
             <div className="text-sm font-medium">
-              {viewMode === 'backends' ? 'Desired state' : 'Availability'}
+              {viewMode === 'backends' ? tr('desired_state') : tr('availability')}
             </div>
             <select
               className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
@@ -368,22 +381,22 @@ export default function AiBackendsPage() {
                 setPage(1)
               }}
             >
-              <option value="all">all</option>
+              <option value="all">{tr('all')}</option>
               {viewMode === 'backends' ? (
                 <>
-                  <option value="enabled">enabled</option>
-                  <option value="disabled">disabled</option>
+                  <option value="enabled">{tr('enabled')}</option>
+                  <option value="disabled">{tr('disabled')}</option>
                 </>
               ) : (
                 <>
-                  <option value="available">available</option>
-                  <option value="unavailable">unavailable</option>
+                  <option value="available">{tr('available')}</option>
+                  <option value="unavailable">{tr('unavailable')}</option>
                 </>
               )}
             </select>
           </div>
           <div className="space-y-1">
-            <div className="text-sm font-medium">Page size</div>
+            <div className="text-sm font-medium">{tr('page_size')}</div>
             <select
               className="h-9 w-full rounded-[calc(var(--radius)-4px)] border border-[hsl(var(--input))] bg-[hsl(var(--background))] px-3 text-sm"
               value={String(pageSize)}
@@ -405,40 +418,40 @@ export default function AiBackendsPage() {
         <CardHeader>
           <CardTitle>
             {viewMode === 'backends'
-              ? `Backends (${backends.length}/${totalCount})`
-              : `Model Views (${modelViews.length}/${totalCount})`}
+              ? i18n.t('ai-backends:format_backends_v0_v1', { v0: backends.length, v1: totalCount })
+              : i18n.t('ai-backends:format_model_views_v0_v1', { v0: modelViews.length, v1: totalCount })}
           </CardTitle>
         </CardHeader>
         <CardContent>
           {viewMode === 'backends' && query.isLoading ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Loading…</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('loading')}</div>
           ) : viewMode === 'models' && modelQuery.isLoading ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Loading…</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('loading')}</div>
           ) : viewMode === 'backends' && query.isError ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Failed to load.</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('failed_to_load')}</div>
           ) : viewMode === 'models' && modelQuery.isError ? (
-            <div className="text-sm text-[hsl(var(--muted-foreground))]">Failed to load.</div>
+            <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('failed_to_load')}</div>
           ) : viewMode === 'backends' && !query.data?.success ? (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">
-              {query.data?.message || 'Failed to load.'}
+              {query.data?.message || tr('failed_to_load')}
             </div>
           ) : viewMode === 'models' && !modelQuery.data?.success ? (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">
-              {modelQuery.data?.message || 'Failed to load.'}
+              {modelQuery.data?.message || tr('failed_to_load')}
             </div>
           ) : totalCount > 0 && viewMode === 'backends' ? (
             <div className="overflow-auto rounded-[var(--radius)] border border-[hsl(var(--border))]">
               <table className="w-full text-sm">
                 <thead className="bg-[hsl(var(--muted))] text-left text-xs text-[hsl(var(--muted-foreground))]">
                   <tr>
-                    <th className="px-3 py-2">Name</th>
-                    <th className="px-3 py-2">Provider / Model</th>
-                    <th className="px-3 py-2">Hosting</th>
-                    <th className="px-3 py-2">Backend family</th>
-                    <th className="px-3 py-2">Desired State</th>
-                    <th className="px-3 py-2">Status reason</th>
-                    <th className="px-3 py-2">Generation</th>
-                    <th className="px-3 py-2">Actions</th>
+                    <th className="px-3 py-2">{tr('name')}</th>
+                    <th className="px-3 py-2">{tr('provider_model')}</th>
+                    <th className="px-3 py-2">{tr('hosting')}</th>
+                    <th className="px-3 py-2">{tr('api_profile')}</th>
+                    <th className="px-3 py-2">{tr('desired_state_79')}</th>
+                    <th className="px-3 py-2">{tr('status_reason')}</th>
+                    <th className="px-3 py-2">{tr('generation')}</th>
+                    <th className="px-3 py-2">{tr('actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -458,21 +471,23 @@ export default function AiBackendsPage() {
                         </div>
                       </td>
                       <td className="px-3 py-2">
-                        <div className="text-xs">{getAiBackendProviderLabel(backend.provider)}</div>
+                        <div className="text-xs">
+                          {getAiBackendProviderLabel(backend.provider_name)}
+                        </div>
                         <div className="font-mono text-xs text-[hsl(var(--muted-foreground))]">
                           {backend.model}
                         </div>
                       </td>
                       <td className="px-3 py-2 font-mono text-xs">{backend.hosting}</td>
-                      <td className="px-3 py-2 font-mono text-xs">{backend.backend_kind}</td>
+                      <td className="px-3 py-2 font-mono text-xs">{backend.api_profile}</td>
                       <td className="px-3 py-2">
                         <StateBadge state={backend.desired_state} />
                       </td>
                       <td className="px-3 py-2">
                         <div className="max-w-[240px] truncate text-xs text-[hsl(var(--muted-foreground))]">
                           {statusReasonQuery.isLoading
-                            ? 'Loading…'
-                            : statusReasonByBackendId[backend.backend_id] || 'no node status'}
+                            ? tr('loading')
+                            : statusReasonByBackendId[backend.backend_id] || tr('no_node_status')}
                         </div>
                       </td>
                       <td className="px-3 py-2 text-xs">{backend.generation}</td>
@@ -483,11 +498,9 @@ export default function AiBackendsPage() {
                             size="sm"
                             onClick={() => {
                               setEditingBackend(backend)
-                            setEditDialogOpen(true)
+                              setEditDialogOpen(true)
                             }}
-                          >
-                            Edit
-                          </Button>
+                          >{tr('edit')} </Button>
                           <Button
                             variant="secondary"
                             size="sm"
@@ -499,18 +512,16 @@ export default function AiBackendsPage() {
                               })
                             }}
                           >
-                            {backend.desired_state === 'enabled' ? 'Disable' : 'Enable'}
+                            {backend.desired_state === 'enabled' ? tr('disable') : tr('enable')}
                           </Button>
                           <Button
                             variant="destructive"
                             size="sm"
                             onClick={async () => {
-                              if (!window.confirm(`Delete backend ${backend.display_name}?`)) return
+                              if (!window.confirm(i18n.t('ai-backends:format_delete_backend_v0', { v0: backend.display_name }))) return
                               await deleteMutation.mutateAsync(backend.backend_id)
                             }}
-                          >
-                            Delete
-                          </Button>
+                          >{tr('delete')} </Button>
                         </div>
                       </td>
                     </tr>
@@ -523,23 +534,25 @@ export default function AiBackendsPage() {
               <table className="w-full text-sm">
                 <thead className="bg-[hsl(var(--muted))] text-left text-xs text-[hsl(var(--muted-foreground))]">
                   <tr>
-                    <th className="px-3 py-2">Provider / Model</th>
-                    <th className="px-3 py-2">Hosting</th>
-                    <th className="px-3 py-2">Availability</th>
-                    <th className="px-3 py-2">Ready Nodes</th>
-                    <th className="px-3 py-2">Enabled Nodes</th>
-                    <th className="px-3 py-2">Backends</th>
-                    <th className="px-3 py-2">Actions</th>
+                    <th className="px-3 py-2">{tr('provider_model')}</th>
+                    <th className="px-3 py-2">{tr('hosting')}</th>
+                    <th className="px-3 py-2">{tr('availability')}</th>
+                    <th className="px-3 py-2">{tr('ready_nodes_83')}</th>
+                    <th className="px-3 py-2">{tr('enabled_nodes_84')}</th>
+                    <th className="px-3 py-2">{tr('backends')}</th>
+                    <th className="px-3 py-2">{tr('actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {modelViews.map((view) => (
                     <tr
-                      key={`${view.hosting}:${view.provider}:${view.model}`}
+                      key={`${view.hosting}:${view.provider_name}:${view.model}`}
                       className="border-t border-[hsl(var(--border))]"
                     >
                       <td className="px-3 py-2">
-                        <div className="font-medium">{getAiBackendProviderLabel(view.provider)}</div>
+                        <div className="font-medium">
+                          {getAiBackendProviderLabel(view.provider_name)}
+                        </div>
                         <div className="font-mono text-xs text-[hsl(var(--muted-foreground))]">
                           {view.model}
                         </div>
@@ -555,11 +568,9 @@ export default function AiBackendsPage() {
                       <td className="px-3 py-2 text-xs">{view.backend_ids.length}</td>
                       <td className="px-3 py-2">
                         <Link
-                          to={`/ai-models/${encodeURIComponent(view.hosting)}/${encodeURIComponent(view.provider)}/${encodeURIComponent(view.model)}`}
+                          to={`/ai-models/${encodeURIComponent(view.hosting)}/${encodeURIComponent(view.provider_name)}/${encodeURIComponent(view.model)}`}
                           className="text-sm text-[hsl(var(--primary))] hover:underline"
-                        >
-                          View details
-                        </Link>
+                        >{tr('view_details')} </Link>
                       </td>
                     </tr>
                   ))}
@@ -570,14 +581,13 @@ export default function AiBackendsPage() {
             (viewMode === 'models' && modelQuery.data?.success) ? (
             <div className="text-sm text-[hsl(var(--muted-foreground))]">
               {viewMode === 'backends'
-                ? 'No AI backends matched the current filters.'
-                : 'No model views matched the current filters.'}
+                ? tr('no_ai_backends_matched_the_current_filters')
+                : tr('no_model_views_matched_the_current_filters')}
             </div>
           ) : null}
           {totalCount > pageSize ? (
             <div className="mt-3 flex items-center justify-between gap-3 text-sm">
-              <div className="text-[hsl(var(--muted-foreground))]">
-                Page {currentPage} / {totalPages}
+              <div className="text-[hsl(var(--muted-foreground))]">{tr('page')} {currentPage} / {totalPages}
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -585,17 +595,13 @@ export default function AiBackendsPage() {
                   size="sm"
                   disabled={currentPage <= 1}
                   onClick={() => setPage((current) => Math.max(1, current - 1))}
-                >
-                  Previous
-                </Button>
+                >{tr('previous')} </Button>
                 <Button
                   variant="secondary"
                   size="sm"
                   disabled={currentPage >= totalPages}
                   onClick={() => setPage((current) => Math.min(totalPages, current + 1))}
-                >
-                  Next
-                </Button>
+                >{tr('next')} </Button>
               </div>
             </div>
           ) : null}

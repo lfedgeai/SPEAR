@@ -1,10 +1,13 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { i18n, useTranslation } from '../../i18n'
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 import { deleteTask } from '@/api/tasks'
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { Input } from '@spear/web-ui/input'
 
 type DeleteTaskDialogProps = {
   /** Whether the dialog is open / 对话框是否打开 */
@@ -24,6 +27,7 @@ type DeleteTaskDialogProps = {
  * 确认并提交协同 task 删除请求。
  */
 export default function DeleteTaskDialog(props: DeleteTaskDialogProps) {
+  const { t: tr } = useTranslation('tasks')
   const [reason, setReason] = useState('')
   const [force, setForce] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -42,27 +46,27 @@ export default function DeleteTaskDialog(props: DeleteTaskDialogProps) {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className="w-[min(560px,calc(100vw-24px))]">
         <DialogHeader
-          title="Delete task"
-          description="This requests coordinated runtime cleanup and then removes the task from SMS."
+          title={tr('delete_task')}
+          description={tr('this_requests_coordinated_runtime_cleanup_and_then_removes_the_task_from_sm')}
         />
         <div className="space-y-3">
           <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Task ID</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('task_id')}</div>
               <div className="font-mono text-xs">{props.taskId || '-'}</div>
             </div>
             <div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">Task name</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('task_name')}</div>
               <div className="truncate text-sm">{props.taskName || '-'}</div>
             </div>
           </div>
 
           <div className="space-y-1">
-            <div className="text-xs text-[hsl(var(--muted-foreground))]">Reason (optional)</div>
+            <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('reason_optional')}</div>
             <Input
               value={reason}
               onChange={(event) => setReason(event.target.value)}
-              placeholder="Reason for deletion"
+              placeholder={tr('reason_for_deletion')}
             />
           </div>
 
@@ -74,10 +78,8 @@ export default function DeleteTaskDialog(props: DeleteTaskDialogProps) {
               className="mt-0.5"
             />
             <div>
-              <div className="font-medium">Force runtime cleanup</div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                Stops instances that still belong to this task before final deletion.
-              </div>
+              <div className="font-medium">{tr('force_runtime_cleanup')}</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('stops_instances_that_still_belong_to_this_task_before_final_deletion')} </div>
             </div>
           </label>
 
@@ -88,9 +90,7 @@ export default function DeleteTaskDialog(props: DeleteTaskDialogProps) {
               variant="secondary"
               onClick={() => props.onOpenChange(false)}
               disabled={submitting}
-            >
-              Cancel
-            </Button>
+            >{tr('cancel')} </Button>
             <Button
               variant="destructive"
               disabled={submitting || !props.taskId}
@@ -105,20 +105,20 @@ export default function DeleteTaskDialog(props: DeleteTaskDialogProps) {
                     force,
                   })
                   if (!resp.success) {
-                    setError(resp.message || 'Delete task failed')
+                    setError(resp.message || i18n.t('tasks:message_delete_task_failed'))
                     return
                   }
-                  toast.success(resp.message || 'Task deletion requested')
+                  toast.success(resp.message || i18n.t('tasks:message_task_deletion_requested'))
                   props.onOpenChange(false)
                   props.onDeleted?.()
                 } catch (err) {
-                  setError(String((err as { message?: string } | null)?.message || err || 'Delete task failed'))
+                  setError(String((err as { message?: string } | null)?.message || err || i18n.t('tasks:message_delete_task_failed')))
                 } finally {
                   setSubmitting(false)
                 }
               }}
             >
-              {submitting ? 'Deleting…' : 'Delete'}
+              {submitting ? tr('deleting') : tr('delete')}
             </Button>
           </div>
         </div>

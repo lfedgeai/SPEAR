@@ -65,7 +65,7 @@ spec:
               mountPath: /var/lib/spear
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: http
             initialDelaySeconds: 2
             periodSeconds: 5
@@ -153,7 +153,7 @@ spec:
               mountPath: /var/lib/spear
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: http
             initialDelaySeconds: 2
             periodSeconds: 5

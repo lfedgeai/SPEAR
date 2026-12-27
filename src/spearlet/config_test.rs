@@ -39,6 +39,7 @@ mod tests {
         let config = SpearletConfig::default();
 
         assert_eq!(config.node_name, "spearlet-node");
+        assert_eq!(config.host_runtime_worker_threads, 2);
         assert_eq!(config.grpc.addr.to_string(), "0.0.0.0:50052");
         assert_eq!(config.http.server.addr.to_string(), "0.0.0.0:8081");
         assert_eq!(config.storage.backend, "memory"); // Updated to match new default / 更新以匹配新的默认值
@@ -54,11 +55,15 @@ mod tests {
     fn test_backend_report_interval_from_toml() {
         let cfg: AppConfig = toml::from_str(
             r#"
+[spearlet]
+host_runtime_worker_threads = 6
+
 [spearlet.ai]
 backend_report_interval_ms = 12345
 "#,
         )
         .expect("parse config");
+        assert_eq!(cfg.spearlet.host_runtime_worker_threads, 6);
         assert_eq!(cfg.spearlet.ai.backend_report_interval_ms, 12_345);
     }
 
@@ -89,7 +94,6 @@ backend_report_interval_ms = 12345
         assert_eq!(config.backend, "memory"); // Updated to match new default / 更新以匹配新的默认值
         assert_eq!(config.data_dir, "./data/spearlet");
         assert_eq!(config.max_cache_size_mb, 512);
-        assert!(config.compression_enabled);
         assert_eq!(config.max_object_size, 64 * 1024 * 1024); // 64MB
     }
 
@@ -122,7 +126,7 @@ backend_report_interval_ms = 12345
             http_addr: Some("127.0.0.1:8082".to_string()),
             sms_grpc_addr: Some("127.0.0.1:50050".to_string()),
             sms_http_addr: None,
-            storage_backend: Some("sled".to_string()),
+            storage_backend: Some("rocksdb".to_string()),
             storage_path: Some("./test-data".to_string()),
             local_models_dir: None,
             auto_register: Some(true),
@@ -143,7 +147,7 @@ backend_report_interval_ms = 12345
         let config = result.unwrap();
         assert_eq!(config.spearlet.node_name, "cli-node");
         assert_eq!(config.spearlet.sms_grpc_addr, "127.0.0.1:50050");
-        assert_eq!(config.spearlet.storage.backend, "sled");
+        assert_eq!(config.spearlet.storage.backend, "rocksdb");
         assert_eq!(config.spearlet.storage.data_dir, "./test-data");
         assert!(config.spearlet.auto_register);
         assert_eq!(config.spearlet.logging.level, "debug");
@@ -178,7 +182,6 @@ addr = "127.0.0.1:8083"
 backend = "rocksdb"
 data_dir = "/tmp/spearlet-data"
 max_cache_size_mb = 512
-compression_enabled = false
 max_object_size = 20971520
 
 [spearlet.logging]
@@ -228,7 +231,6 @@ file = "/tmp/spearlet.log"
         assert_eq!(config.spearlet.storage.backend, "rocksdb");
         assert_eq!(config.spearlet.storage.data_dir, "/tmp/spearlet-data");
         assert_eq!(config.spearlet.storage.max_cache_size_mb, 512);
-        assert!(!config.spearlet.storage.compression_enabled);
         assert_eq!(config.spearlet.storage.max_object_size, 20971520);
         assert_eq!(config.spearlet.logging.level, "trace");
         assert_eq!(config.spearlet.logging.format, "text");
@@ -264,10 +266,9 @@ swagger_enabled = true
 addr = "0.0.0.0:8081"
 
 [spearlet.storage]
-backend = "sled"
+backend = "rocksdb"
 data_dir = "/tmp/file-data"
 max_cache_size_mb = 100
-compression_enabled = true
 max_object_size = 1048576
 
 [spearlet.logging]
@@ -343,10 +344,9 @@ swagger_enabled = false
 addr = "127.0.0.1:8090"
 
 [spearlet.storage]
-backend = "sled"
+backend = "rocksdb"
 data_dir = "/tmp/home-spearlet"
 max_cache_size_mb = 256
-compression_enabled = true
 max_object_size = 10485760
 
 [spearlet.logging]
@@ -769,7 +769,8 @@ api_key_env = "OPENAI_CHAT_API_KEY"
 
 [[spearlet.ai.backends]]
 name = "openai-chat"
-kind = "chat_http"
+api_profile = "chat_http"
+provider_name = "openai"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 credential_ref = "openai_chat"
@@ -780,6 +781,11 @@ transports = ["http"]
         let cfg: AppConfig = toml::from_str(s).unwrap();
         assert_eq!(cfg.spearlet.ai.credentials.len(), 1);
         assert_eq!(cfg.spearlet.ai.backends.len(), 1);
+        // Credential source kind remains independent of the backend protocol.
+        // 凭据来源 kind 与 backend 协议保持独立。
+        assert_eq!(cfg.spearlet.ai.credentials[0].kind, "env");
+        assert_eq!(cfg.spearlet.ai.backends[0].api_profile, "chat_http");
+        cfg.spearlet.ai.backends[0].typed_view().unwrap();
         assert_eq!(
             cfg.spearlet.ai.backends[0].credential_ref.as_deref(),
             Some("openai_chat")

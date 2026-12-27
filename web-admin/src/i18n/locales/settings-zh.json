@@ -1,0 +1,22 @@
+{
+  "settings": "设置",
+  "local_browser_preferences_and_global_sms_settings": "浏览器本地偏好与全局 SMS 设置",
+  "admin_token": "管理员令牌",
+  "optional_bearer_token": "可选的 Bearer 令牌",
+  "save": "保存",
+  "clear": "清除",
+  "sent_as_authorization_bearer_lt_token_gt": "以 Authorization: Bearer <token> 发送。",
+  "execution_artifacts": "执行产物",
+  "enable_execution_artifacts": "启用执行产物",
+  "enable_execution_artifact_uploads": "启用执行产物上传",
+  "controls_whether_spearlet_uploads_execution_artifacts_such_as_backend_captu": "控制 spearlet 是否向 SMS 上传后端捕获等执行产物。已连接的 spearlet 会在下次刷新设置后应用变更。",
+  "save_changes": "保存更改",
+  "reset": "重置",
+  "current_persisted_value": "当前持久化值：",
+  "loading": "加载中…",
+  "enabled": "已启用",
+  "disabled": "已禁用",
+  "message_saved": "已保存",
+  "message_failed_to_update_execution_archive_settings": "更新执行归档设置失败",
+  "message_cleared": "已清除"
+}

@@ -1,89 +1,47 @@
-# Task Events Subscriber
+# Task State Reconciliation
 
-## Overview
+[中文](task-events-subscriber-zh.md) · [Assignment reconciliation](assignment-reconciliation-en.md)
 
-SPEARlet includes a streaming Task Events subscriber that connects to the SMS `EventsService`, subscribes to the global task unified event stream, and filters task lifecycle events from `sms.TaskEvent` payloads. It persists a cursor to ensure resumable processing across restarts and handles automatic reconnection with configurable backoff.
+## Scope
 
-## Components
+`TaskStateReconciler` replaces the Spearlet Task event subscriber and durable cursor. Correct cleanup depends on SMS authoritative Task state, not delivery of an individual event. No broker, new RPC, tombstone store, or compatibility subscriber is introduced.
 
-- `TaskEventSubscriber`: Maintains configuration and the last processed event sequence cursor.
-- Node UUID derivation: Uses `node_name` if it is a valid UUID; otherwise derives a stable UUIDv5 from `grpc.addr`, `grpc.port`, and `node_name`.
-- Cursor persistence: Stores `after_seq` under `storage.data_dir` with filename pattern `task_events_cursor_{node_uuid}.json`.
+New Tasks are materialized on demand by existing assignment and invocation paths, not broadcast to every Spearlet. This change does not add live Task configuration replacement.
 
-## Key Behaviors
+## Read and Cleanup
 
-- Connects to SMS via `sms_grpc_addr` using gRPC and subscribes to `EventsService.SubscribeEvents` with a `ResourceType::Task` selector and `after_seq`.
-- Streams events; on each event:
-  - Updates `after_seq` in memory and persists to disk.
-  - Only handles unified events where `resource_type == Task` and the payload decodes as `sms.TaskEvent`.
-  - For `Create` events, fetches task details via `GetTask` and materializes the task locally.
-  - For `Update` events, re-fetches the task snapshot from SMS and refreshes local materialization.
-  - For `Cancel` events, triggers local task runtime cleanup and deletion acknowledgment.
-- No longer filters by task-level `node_uuid`; every SPEARlet receives task control-plane events and only cleans up its own local task/instance state.
-- Automatically reconnects on stream or connection errors, waiting `sms_connect_retry_ms` between attempts.
+With SMS connectivity enabled, the existing `ControllerGroup` starts lifecycle reconciliation immediately and every 15 seconds, independently of assignment polling and event transport.
 
-## Configuration
+1. Enumerate local SMS-owned Tasks (`InvocationType::ExistingTask`); temporary `NewTask` invocations are excluded.
+2. Call existing `TaskService.GetTask` with a 5-second read timeout.
+3. Preserve local state on RPC errors, timeouts, missing payloads, mismatched IDs, unknown status, or contradictory responses.
+4. Only a valid `Deleting` snapshot or `found=false, item=None` response authorizes full runtime cleanup.
+5. Reuse `delete_task_runtime`: drain/destroy instances, remove the local Task and its artifact membership, clear replica targets, then send the existing best-effort deletion acknowledgment.
 
-Relevant `SpearletConfig` fields:
+A failed Task does not block checks for other Tasks. Incomplete cleanup remains retryable on subsequent polls. Local Tasks absent from the manager are not recreated by lifecycle checks.
 
-```toml
-[spearlet]
-node_name = "spearlet-node"
-sms_grpc_addr = "127.0.0.1:50051"
-auto_register = true
-heartbeat_interval = 30
-cleanup_interval = 300
-sms_connect_timeout_ms = 15000
-sms_connect_retry_ms = 500
-reconnect_total_timeout_ms = 300000
+Zero replicas alone are not deletion. Lifecycle queries share the assignment synchronization mutex; full cleanup shares the per-Task replica lock. Stopping Tasks cannot scale up through replica reconciliation.
 
-[spearlet.grpc]
-addr = "0.0.0.0:50052"
+The existing `ReconcileTaskAssignmentsNow` hint checks lifecycle state before assignment state. A lifecycle read failure fails that hint; independent assignment polling still runs.
 
-[spearlet.http]
-cors_enabled = true
-swagger_enabled = true
+## SMS Completion
 
-[spearlet.storage]
-backend = "memory"
-data_dir = "./data/spearlet"
-```
+The existing SMS assignment reconciliation loop also scans persisted Task snapshots for `Deleting` and retries `complete_task_deletion_inner`. Active instance records defer completion. Once eligible, the existing finalizer releases object consumers, removes Task snapshot/operational state, orphans mailbox state, and removes assignments.
 
-Environment variables supported: `SPEARLET_SMS_ADDR`, `SPEARLET_SMS_CONNECT_TIMEOUT_MS`, `SPEARLET_SMS_CONNECT_RETRY_MS`, `SPEARLET_RECONNECT_TOTAL_TIMEOUT_MS`, `SPEARLET_STORAGE_DATA_DIR`.
+This persisted deletion intent survives lost acknowledgments and SMS restart without a separate retry queue. Failed instance deregistration still relies on existing instance expiry/reconciliation; this change does not introduce a multi-node acknowledgment protocol.
 
-## Usage
+## Limits and Deployment
 
-Start the subscriber during SPEARlet initialization:
+- Polling is sequential and 15 seconds is not a convergence SLA. Shutdown stops future rounds and lets the current round finish; the synchronous controller API does not await a join.
+- Public Task/Instance/Execution event publishing and subscription are removed; see [public event transport retirement](event-transport-retirement-en.md). Index commits remain explicit and atomic.
+- Spearlet no longer reads or writes `task_events_cursor_{node_uuid}.json`. Existing cursor files, databases, buckets, and data volumes are not deleted automatically.
+- Deploy matching SMS and Spearlet versions; no mixed-version compatibility layer is retained.
 
-```rust
-use std::sync::Arc;
-use spear_next::spearlet::{config::SpearletConfig, task_events::TaskEventSubscriber};
+## Code and Tests
 
-let config = Arc::new(SpearletConfig::default());
-let subscriber = TaskEventSubscriber::new(config.clone());
-subscriber.start().await; // runs in background
-```
-
-The subscriber persists a cursor to `storage.data_dir`, enabling resubscription from the last processed event after restart.
-
-## Error Handling & Resilience
-
-- Retries connection on failure with `sms_connect_retry_ms` delay.
-- Handles stream errors gracefully, resubscribing after delay.
-- Does not depend on task-level `node_uuid` routing; local cleanup only applies to task/instance state materialized on the current node.
-- Cursor file directory is created on demand if missing.
-
-## Testing
-
-- Cursor roundtrip test: `src/spearlet/task_events_test.rs` verifies `store_cursor` and `load_cursor` behavior.
-- Integration tests should simulate SMS event streaming and reconnection scenarios.
-
-## Code References
-
-- `src/spearlet/task_events.rs:44` — subscriber startup and reconnect loop
-- `src/spearlet/task_events.rs:76` — event handling and task fetch on Create
-- `src/spearlet/config.rs:259` — default configuration values
-
----
-
-This document ensures alignment of documentation with the latest Task Events subscriber implementation.
+- [Lifecycle controller](../src/spearlet/task_sync.rs) and [controller tests](../src/spearlet/task_sync/tests.rs): immediate polling, shutdown, and operation without EventsService.
+- [Authoritative read](../src/spearlet/execution/manager/task_sync.rs).
+- [Real RPC tests](../src/spearlet/execution/manager/task_sync_tests.rs): full cleanup, missing versus live zero-replica Tasks, malformed/error/timeout preservation, failure isolation, and temporary Task exclusion.
+- [Materialization and cleanup tests](../src/spearlet/task_sync_materialization_tests.rs): retain artifact identity and removal assertions from the former subscriber tests.
+- [SMS periodic completion tests](../src/sms/task_assignment_rpc/tests.rs): active instances defer deletion, then periodic reconciliation completes without an acknowledgment RPC.
+- [Persisted deletion restart tests](../src/sms/task_status_test.rs): deleting snapshots remain non-routable after reopening storage.

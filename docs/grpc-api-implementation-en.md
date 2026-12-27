@@ -1,125 +1,139 @@
-# gRPC API Implementation for Task and ObjectRef Services
+# gRPC API Implementation for SMS Task Service
 
 ## Overview
 
-This document describes the implementation of gRPC-based Task and ObjectRef services in the SMS (SPEAR Metadata Server) project. The implementation provides both gRPC and HTTP REST API interfaces for managing computational tasks and object references.
+This document describes the current SMS gRPC and HTTP gateway surface for task registration, querying, endpoint resolution, and coordinated deletion.
+
+The old standalone `ObjectRefService` is no longer part of the active SMS API surface. Task executable sources are now modeled directly inside `task.proto` through `TaskExecutableReference`, `TaskObjectReference`, and `TaskUriReference`.
 
 ## Architecture
 
 ### Service Layer Architecture
 
-The implementation follows a layered architecture:
+The current request path is:
 
-```
+```text
 HTTP REST API (Gateway)
     ↓
-HTTP Handlers
+HTTP handlers
     ↓
-gRPC Services (TaskService, ObjectRefService)
+gRPC TaskService
     ↓
-Storage Layer (KV Store)
+Task application / query layer
+    ↓
+KV-backed repositories and runtime coordination
 ```
 
 ### Key Components
 
-1. **Proto Definitions** (`proto/sms/`)
-   - `task.proto`: Defines Task-related messages and TaskService
-   - `objectref.proto`: Defines ObjectRef-related messages and ObjectRefService
-   - `sms.proto`: Main service definition combining all services
+1. **Proto definitions** (`proto/sms/`)
+   - `task.proto`: task lifecycle, query, endpoint resolution, readiness, and executable references
+   - `project.proto` / `project_fs.proto`: adjacent project-facing domains, separate from task transport
 
-2. **Service Implementations** (`src/services/`)
-   - `TaskService`: Manages task lifecycle (submit, list, get, stop, kill)
-   - `ObjectRefService`: Manages object references (put, get, list, addref, removeref, pin, unpin)
+2. **Task RPC implementation** (`src/sms/task_rpc.rs`)
+   - Adapts gRPC requests into task application and query flows
+   - Returns `TaskView` and `TaskResolution` read models
 
-3. **HTTP Gateway** (`src/http/`)
-   - HTTP handlers that translate REST API calls to gRPC service calls
-   - Route configuration for REST endpoints
+3. **HTTP gateway** (`src/sms/handlers/task.rs`, `src/sms/routes.rs`)
+   - Translates public JSON requests into `TaskService` RPCs
+   - Exposes the current `/api/v1/tasks` REST routes
 
 ## Task Service Implementation
 
 ### Core Operations
 
-#### Submit Task
-- **Endpoint**: `POST /api/v1/tasks`
-- **gRPC**: `SubmitTask(SubmitTaskRequest) -> SubmitTaskResponse`
-- **Functionality**: Creates and submits a new computational task
+#### Register Task
+- **HTTP**: `POST /api/v1/tasks`
+- **gRPC**: `RegisterTask(RegisterTaskRequest) -> RegisterTaskResponse`
+- **Functionality**: Creates a declared task record with project ownership, endpoint, version, scheduling hints, and optional executable metadata
 
 #### List Tasks
-- **Endpoint**: `GET /api/v1/tasks`
+- **HTTP**: `GET /api/v1/tasks`
 - **gRPC**: `ListTasks(ListTasksRequest) -> ListTasksResponse`
-- **Features**:
-  - Pagination support (limit, offset)
-  - Status filtering (pending, running, completed, failed, etc.)
-  - Task type filtering
-  - Node UUID filtering
+- **Response shape**: `ListTasksResponse.items` returns `TaskView` so the declared `Task` snapshot stays paired with derived `TaskOperationalState`
+- **Supported HTTP filters**:
+  - `project_id`
+  - `status`
+  - `priority`
+  - `limit`
+  - `offset`
 
 #### Get Task
-- **Endpoint**: `GET /api/v1/tasks/{task_id}`
+- **HTTP**: `GET /api/v1/tasks/{task_id}`
 - **gRPC**: `GetTask(GetTaskRequest) -> GetTaskResponse`
-- **Functionality**: Retrieves detailed information about a specific task
+- **Response shape**: `GetTaskResponse.item` returns one `TaskView`
+- **Functionality**: Retrieves the current declared task plus derived readiness/operational state
 
-#### Stop Task
-- **Endpoint**: `POST /api/v1/tasks/{task_id}/stop`
-- **gRPC**: `StopTask(StopTaskRequest) -> StopTaskResponse`
-- **Functionality**: Gracefully stops a running task
+#### Delete Task
+- **HTTP**: `DELETE /api/v1/tasks/{task_id}`
+- **gRPC**: `DeleteTask(DeleteTaskRequest) -> DeleteTaskResponse`
+- **Functionality**: Starts coordinated deletion, stops new routing, and may eagerly finalize if no runtime cleanup remains
 
-#### Kill Task
-- **Endpoint**: `POST /api/v1/tasks/{task_id}/kill`
-- **gRPC**: `KillTask(KillTaskRequest) -> KillTaskResponse`
-- **Functionality**: Forcefully terminates a running task
+#### Complete Task Deletion
+- **gRPC only**: `CompleteTaskDeletion(CompleteTaskDeletionRequest) -> CompleteTaskDeletionResponse`
+- **Functionality**: Reuses the same finalization path when asynchronous runtime cleanup finishes later
 
-### Task Status Management
+#### Unregister Task
+- **gRPC only**: `UnregisterTask(UnregisterTaskRequest) -> UnregisterTaskResponse`
+- **Functionality**: Removes the task from active registration without using the older stop/kill execution model
 
-Tasks support the following status values:
-- `UNKNOWN`: Default/uninitialized state
-- `PENDING`: Task submitted but not yet started
-- `RUNNING`: Task is currently executing
-- `COMPLETED`: Task finished successfully
-- `FAILED`: Task finished with an error
-- `CANCELLED`: Task was cancelled by user
-- `STOPPED`: Task was gracefully stopped
-- `KILLED`: Task was forcefully terminated
+#### Resolve Endpoint
+- **gRPC**: `ResolveEndpoint(ResolveEndpointRequest) -> ResolveEndpointResponse`
+- **Response shape**: `matched` plus optional `TaskResolution`
+- **Functionality**: Resolves an endpoint to the matched task view and current routability decision
 
-## ObjectRef Service Implementation
+### Task Status And Readiness
 
-### Core Operations
+The declared task lifecycle is now registration-oriented:
 
-#### Put Object
-- **Endpoint**: `POST /api/v1/objectrefs`
-- **gRPC**: `PutObject(PutObjectRequest) -> PutObjectResponse`
-- **Functionality**: Stores an object and returns a reference
+- `TASK_STATUS_UNKNOWN`: default / unspecified
+- `TASK_STATUS_REGISTERED`: task is registered
+- `TASK_STATUS_ACTIVE`: task is active
+- `TASK_STATUS_INACTIVE`: task is inactive
+- `TASK_STATUS_DELETING`: coordinated deletion is in progress
 
-#### Get Object
-- **Endpoint**: `GET /api/v1/objectrefs/{object_id}`
-- **gRPC**: `GetObject(GetObjectRequest) -> GetObjectResponse`
-- **Functionality**: Retrieves an object by its reference
+Runtime usability is tracked separately by `TaskReadiness` inside `TaskOperationalState`:
 
-#### List Objects
-- **Endpoint**: `GET /api/v1/objectrefs`
-- **gRPC**: `ListObjects(ListObjectsRequest) -> ListObjectsResponse`
-- **Features**:
-  - Pagination support
-  - Filtering by object type
-  - Node UUID filtering
+- `TASK_READINESS_UNKNOWN`
+- `TASK_READINESS_READY`
+- `TASK_READINESS_DEGRADED`
+- `TASK_READINESS_BLOCKED`
 
-#### Reference Management
-- **Add Reference**: `POST /api/v1/objectrefs/{object_id}/addref`
-- **Remove Reference**: `POST /api/v1/objectrefs/{object_id}/removeref`
-- **Pin Object**: `POST /api/v1/objectrefs/{object_id}/pin`
-- **Unpin Object**: `POST /api/v1/objectrefs/{object_id}/unpin`
+This split keeps long-lived task ownership/state distinct from dependency-derived runtime readiness.
+
+## Executable Reference Model
+
+Task executable sources are now structured directly inside `task.proto`:
+
+- `TaskExecutableReference.object`: references an SMS object by structured object key
+- `TaskExecutableReference.uri`: references an external URI source
+- `TaskExecutable`: groups executable type, source reference, checksum, args, and env
+
+There is no separate ObjectRef transport layer in the current Task API documentation.
 
 ## HTTP Gateway Implementation
 
-### Query Parameter Handling
+### Current Routes
 
-The HTTP gateway properly handles query parameters for filtering and pagination:
+The current gateway routes are:
+
+```text
+POST   /api/v1/tasks
+GET    /api/v1/tasks
+GET    /api/v1/tasks/{task_id}
+DELETE /api/v1/tasks/{task_id}
+```
+
+### HTTP Query Parameters
+
+The task list handler currently accepts:
 
 ```rust
 #[derive(Debug, Deserialize)]
 pub struct ListTasksParams {
-    pub node_uuid: Option<String>,
+    pub project_id: Option<String>,
     pub status: Option<String>,
-    pub task_type: Option<String>,
+    pub priority: Option<String>,
     pub limit: Option<i32>,
     pub offset: Option<i32>,
 }
@@ -127,85 +141,40 @@ pub struct ListTasksParams {
 
 ### Error Handling
 
-The implementation includes comprehensive error handling:
-- gRPC status codes are mapped to appropriate HTTP status codes
-- Detailed error messages are provided in JSON format
-- Logging is implemented for debugging and monitoring
+The gateway preserves the layered error contract:
 
-### Testing Strategy
-
-The implementation includes comprehensive integration tests:
-- Task lifecycle testing (submit, get, stop, kill)
-- List operations with various filters
-- Error handling scenarios
-- Content type validation
-- Sequential operations testing
-
-## Configuration
-
-### gRPC Server Setup
-
-The gRPC server is configured to serve multiple services:
-
-```rust
-let sms_service = SmsServiceImpl::with_kv_config(ttl_seconds, kv_config).await;
-let task_service = TaskServiceServer::new(sms_service.clone());
-let objectref_service = ObjectRefServiceServer::new(sms_service.clone());
-
-Server::builder()
-    .add_service(SmsServiceServer::new(sms_service))
-    .add_service(task_service)
-    .add_service(objectref_service)
-    .serve(addr)
-    .await?;
-```
-
-### HTTP Gateway Setup
-
-The HTTP gateway is configured with proper routing:
-
-```rust
-let app = Router::new()
-    .route("/api/v1/tasks", post(submit_task))
-    .route("/api/v1/tasks", get(list_tasks))
-    .route("/api/v1/tasks/:task_id", get(get_task))
-    .route("/api/v1/tasks/:task_id/stop", post(stop_task))
-    .route("/api/v1/tasks/:task_id/kill", post(kill_task))
-    // ObjectRef routes...
-    .with_state(gateway_state);
-```
+- gRPC failures are mapped into HTTP status codes
+- JSON error payloads remain stable for clients
+- handler logs keep request/transport failures observable
 
 ## Key Implementation Details
 
 ### Filter Handling
 
-The implementation uses `-1` as a sentinel value to indicate "no filter":
-- When no status filter is provided, `status_filter` is set to `-1`
-- When no priority filter is provided, `priority_filter` is set to `-1`
-- The service layer checks for `-1` to determine whether to apply filters
+The public handler converts optional filters into the existing `FilterState` compatibility form before building `ListTasksRequest`.
 
-### Axum Query Parameter Integration
+- Missing filters are represented as "no filter"
+- Status parsing uses the public registration-state vocabulary
+- Priority parsing uses the public priority vocabulary
 
-The HTTP gateway uses Axum's `Query` extractor with proper parameter handling:
-- Query parameters are automatically deserialized into structs
-- Optional parameters are handled gracefully
-- Multiple query parameters are supported (e.g., `?limit=10&offset=0&status=pending`)
+### Storage And Read Models
 
-### Storage Integration
+The task transport layer persists declared task state in the shared KV-backed domain model and exposes read models rather than raw storage records:
 
-The services integrate with the existing KV store abstraction:
-- Tasks and ObjectRefs are stored as JSON in the KV store
-- Proper key prefixing is used to avoid conflicts
-- TTL support is available for temporary objects
+- `TaskView` binds `Task` with `TaskOperationalState`
+- `TaskResolution` binds a matched `TaskView` with `routable`
+- endpoint resolution and task listing use the same query layer semantics
 
-## Future Enhancements
+## Testing Focus
 
-1. **Streaming Support**: Add streaming endpoints for large result sets
-2. **Authentication**: Implement authentication and authorization
-3. **Metrics**: Add Prometheus metrics for monitoring
-4. **Rate Limiting**: Implement rate limiting for API endpoints
-5. **Caching**: Add caching layer for frequently accessed objects
+The current integration and unit coverage centers on:
+
+- registration, querying, and deletion flows
+- endpoint resolution behavior
+- task status reconciliation during coordinated deletion
+- HTTP parameter parsing and JSON contract stability
+- executable reference mapping from public HTTP payloads into protobuf requests
 
 ## Conclusion
 
-The gRPC API implementation provides a robust foundation for task and object management in the SMS system. The dual HTTP/gRPC interface ensures flexibility for different client types while maintaining consistency and performance.
+SMS now exposes a task-centric API surface. The current contract is based on registration, read models, executable references, and coordinated deletion rather than the earlier submit/stop/kill and standalone ObjectRef model.

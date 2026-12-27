@@ -80,6 +80,28 @@ pub mod constants {
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "spear")]
 extern "C" {
+    // ProjectFS: only explicit close publishes; abort and teardown never save.
+    // ProjectFS：仅显式 close 发布；abort 与执行清理绝不保存。
+    pub fn fs_list(
+        path_ptr: i32,
+        path_len: i32,
+        after_ptr: i32,
+        after_len: i32,
+        limit: i32,
+        out_ptr: i32,
+        out_len_ptr: i32,
+    ) -> i32;
+    pub fn fs_stat(path_ptr: i32, path_len: i32, out_ptr: i32, out_len_ptr: i32) -> i32;
+    pub fn fs_open(path_ptr: i32, path_len: i32, flags: i32) -> i32;
+    pub fn fs_read(fd: i32, out_ptr: i32, length: i32) -> i32;
+    pub fn fs_pread(fd: i32, out_ptr: i32, length: i32, offset: i64) -> i32;
+    pub fn fs_seek(fd: i32, offset: i64, whence: i32) -> i64;
+    pub fn fs_close(fd: i32) -> i32;
+    pub fn fs_abort(fd: i32) -> i32;
+    pub fn fs_write(fd: i32, ptr: i32, length: i32) -> i32;
+    pub fn fs_mkdir(path_ptr: i32, path_len: i32) -> i32;
+    pub fn fs_remove(path_ptr: i32, path_len: i32) -> i32;
+    pub fn fs_move(path_ptr: i32, path_len: i32, dest_ptr: i32, dest_len: i32) -> i32;
     pub fn time_now_ms() -> i64;
     pub fn wall_time_s() -> i64;
     pub fn sleep_ms(ms: i32);
@@ -100,6 +122,15 @@ extern "C" {
     pub fn cchat_send(fd: i32, flags: i32) -> i32;
     pub fn cchat_recv(response_fd: i32, out_ptr: i32, out_len_ptr: i32) -> i32;
     pub fn cchat_close(fd: i32) -> i32;
+
+    // Buffered input and pollable execution; receive never submits network work.
+    // 缓冲输入与可 poll 的执行，接收不会提交网络工作。
+    pub fn asr_create() -> i32;
+    pub fn asr_write(fd: i32, audio_ptr: i32, audio_len: i32) -> i32;
+    pub fn asr_ctl(fd: i32, cmd: i32, options_ptr: i32, options_len_ptr: i32) -> i32;
+    pub fn asr_send(fd: i32, flags: i32) -> i32;
+    pub fn asr_recv(fd: i32, out_ptr: i32, out_len_ptr: i32) -> i32;
+    pub fn asr_close(fd: i32) -> i32;
 
     pub fn rtasr_create() -> i32;
     pub fn rtasr_ctl(fd: i32, cmd: i32, arg_ptr: i32, arg_len_ptr: i32) -> i32;

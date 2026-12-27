@@ -1,5 +1,9 @@
 # RustFS Object Storage 重构设计
 
+历史提案：下文中的实现名称和配置草案不代表当前运行时契约。
+当前行为以 [Objects 存储](objects-storage-zh.md)及
+[metadata 设计](metadata-storage-cache-design-zh.md)为准。
+
 ## 概述
 
 本文档基于“允许 breaking change、优先清晰优雅架构”的前提，重新定义 `spearlet` 的对象存储设计。
@@ -603,15 +607,15 @@ pub async fn build_object_service(
 截至当前代码版本，SMS 已经完成：
 
 - `BlobStore` trait 抽象
-- `LocalFsBlobStore` 作为当前本地兼容实现
-- 基于 S3-compatible client 的 `RustFsBlobStore`
-- objects handler 改为通过 `BlobStore` 读写对象内容与 sidecar 元数据
+- 一个 `KvBlobStore`，使用权威 KV metadata 与原子索引
+- 共用 OpenDAL LocalFS/RustFS 内容访问，不再保留 sidecar 兼容路径
+- objects handler 通过 `BlobStore` 访问，不嵌入文件系统实现
 - runtime 已经把共享 `BlobStore` 注入到 gateway 与 web admin state 中
 - 新增了结构化 `object_storage` 配置，包含 `local_fs` 与 `rustfs` 配置段
-- 新增 `sms-rustfs` Cargo feature，使 RustFS/AWS 依赖只编入 SMS 定向构建；在 `sms` 与 `spearlet` 仍共享单 crate 的前提下，它刻意不是默认 feature
+- `sms-rustfs` Cargo feature 控制 AWS 建桶组件；OpenDAL 与 ProjectFS 共用
 - 本地 Docker Compose 路径改为使用 debug profile 容器构建，以控制启用 RustFS 后的本地启动成本
 
-这意味着后续 RustFS 相关工作应主要聚焦在部署加固、凭证约定和真实 RustFS 集群联调验证，而不是继续把文件系统细节散落在 handler 中。
+Objects 容器验收已通过。部署加固与生产负载测量和功能验收分别记录。
 
 ## 测试策略
 

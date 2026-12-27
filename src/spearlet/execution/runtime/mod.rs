@@ -32,9 +32,8 @@ use tracing::info;
 // Re-export runtime implementations / 重新导出运行时实现
 pub mod kubernetes;
 pub mod process;
+pub mod task_scope;
 pub mod wasm;
-#[cfg(feature = "wasmedge")]
-pub mod wasm_hostcalls;
 
 pub use kubernetes::{KubernetesConfig, KubernetesRuntime};
 pub use process::{ProcessConfig, ProcessRuntime};

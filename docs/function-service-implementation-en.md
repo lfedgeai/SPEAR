@@ -33,7 +33,7 @@ The Function Service is defined in `proto/spearlet/function.proto` and follows t
 **Request/Response Patterns:**
 - All requests follow consistent naming: `{Method}Request`
 - All responses follow consistent naming: `{Method}Response`
-- Pagination support with `limit`, `start_after`, and `has_more` fields
+- Paginated execution listing uses explicit continuation: gRPC `ListExecutions` now uses `limit`, `page_token`, and `next_page_token`; HTTP `GET /tasks/{task_id}/executions` uses `limit` and `offset`, with `has_more` computed from the true total match count
 - Optional fields for detailed information (`include_details`, `include_logs`)
 
 **Key Data Structures:**

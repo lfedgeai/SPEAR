@@ -1,0 +1,177 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="en" role="img" aria-labelledby="title" viewBox="0 0 1280 1626" width="1280" height="1626"><title id="title">Why does one execution have two completion paths?</title><style>text{font-family:Arial,"PingFang SC",sans-serif;fill:#17344a}.code{font-family:Menlo,monospace;paint-order:stroke;stroke:#fff;stroke-width:5;stroke-linejoin:round}</style>
+<rect x="0" y="0" width="1280" height="1626" fill="white"/>
+<rect x="0" y="0" width="1280" height="138" fill="#183448"/>
+<text x="32" y="30" font-size="14" style="fill:#90dfd5;font-weight:bold">SPEARLET     /     ASYNC EXECUTION</text>
+<text x="32" y="74" font-size="32" style="fill:white;font-weight:bold">Why does one execution have two completion paths?</text>
+<text x="32" y="110" font-size="18" style="fill:#d7e9ee">Time runs down. A and B are alternative schedules for the same execution_id = E, not consecutive stages.</text>
+<rect x="20" y="162" width="1240" height="64" fill="#31516b"/>
+<text x="38" y="187" font-size="21" style="fill:white;font-weight:bold">Shared start: reserve a slot</text>
+<text x="38" y="213" font-size="16" style="fill:white">E is the key. ctx holds the instance, log position and permit; ev carries the final status, output or error.</text>
+<text x="136" y="255" font-size="17" text-anchor="middle" font-weight="bold">Dispatch task</text>
+<text x="348" y="255" font-size="17" text-anchor="middle" font-weight="bold">Runtime</text>
+<text x="560" y="255" font-size="17" text-anchor="middle" font-weight="bold">Completion loop</text>
+<text x="772" y="255" font-size="17" text-anchor="middle" font-weight="bold">PendingCompletions</text>
+<text x="982" y="255" font-size="17" text-anchor="middle" font-weight="bold">Finalizer method</text>
+<text x="1080" y="255" font-size="16" font-weight="bold">Slot for E</text>
+<rect x="20" y="266" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 266v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 266v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 266v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 266v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 266v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M136 306H772" fill="none" stroke="#31516b" stroke-width="2"/><circle cx="136" cy="306" r="3" fill="#31516b"/><path d="M772 306l-9 -4v8z" fill="#31516b"/>
+<text x="454" y="294" font-size="15" class="code" text-anchor="middle">begin(E)</text>
+<text x="1070" y="298" font-size="14" class="code">Awaiting::Both</text>
+<path d="M136 321v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 321v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 321v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 321v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 321v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M136 361H348" fill="none" stroke="#31516b" stroke-width="2"/><circle cx="136" cy="361" r="3" fill="#31516b"/><path d="M348 361l-9 -4v8z" fill="#31516b"/>
+<text x="242" y="349" font-size="15" class="code" text-anchor="middle">execute(...)</text>
+<rect x="20" y="394" width="1240" height="64" fill="#196d6b"/>
+<text x="38" y="419" font-size="21" style="fill:white;font-weight:bold">A   Running context arrives first</text>
+<text x="38" y="445" font-size="16" style="fill:white">Dispatch leaves ctx. Later the loop receives ev, takes the pair and calls the finalizer.</text>
+<text x="136" y="487" font-size="17" text-anchor="middle" font-weight="bold">Dispatch task</text>
+<text x="348" y="487" font-size="17" text-anchor="middle" font-weight="bold">Runtime</text>
+<text x="560" y="487" font-size="17" text-anchor="middle" font-weight="bold">Completion loop</text>
+<text x="772" y="487" font-size="17" text-anchor="middle" font-weight="bold">PendingCompletions</text>
+<text x="982" y="487" font-size="17" text-anchor="middle" font-weight="bold">Finalizer method</text>
+<text x="1080" y="487" font-size="16" font-weight="bold">Slot for E</text>
+<rect x="20" y="498" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 498v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 498v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 498v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 498v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 498v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 538H136" fill="none" stroke="#196d6b" stroke-width="2"/><circle cx="348" cy="538" r="3" fill="#196d6b"/><path d="M136 538l9 -4v8z" fill="#196d6b"/>
+<text x="242" y="526" font-size="15" class="code" text-anchor="middle">Running</text>
+<path d="M136 553v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 553v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 553v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 553v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 553v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M136 593H772" fill="none" stroke="#196d6b" stroke-width="2"/><circle cx="136" cy="593" r="3" fill="#196d6b"/><path d="M772 593l-9 -4v8z" fill="#196d6b"/>
+<text x="454" y="581" font-size="15" class="code" text-anchor="middle">register_context(E, ctx)</text>
+<text x="1070" y="585" font-size="14" class="code">Awaiting::Event(ctx)</text>
+<rect x="20" y="608" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 608v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 608v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 608v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 608v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 608v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 648H136" fill="none" stroke="#196d6b" stroke-width="2"/><circle cx="772" cy="648" r="3" fill="#196d6b"/><path d="M136 648l9 -4v8z" fill="#196d6b"/>
+<text x="454" y="636" font-size="15" class="code" text-anchor="middle">None</text>
+<path d="M136 663v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 663v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 663v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 663v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 663v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<text x="136" y="691" font-size="15" class="code" text-anchor="middle">return "running"</text>
+<circle cx="136" cy="703" r="4" fill="#196d6b"/>
+<rect x="20" y="718" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 718v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 718v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 718v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 718v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 718v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 758H560" fill="none" stroke="#196d6b" stroke-width="2"/><circle cx="348" cy="758" r="3" fill="#196d6b"/><path d="M560 758l-9 -4v8z" fill="#196d6b"/>
+<text x="454" y="746" font-size="15" class="code" text-anchor="middle">ev via mpsc</text>
+<path d="M136 773v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 773v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 773v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 773v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 773v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 813H772" fill="none" stroke="#196d6b" stroke-width="2"/><circle cx="560" cy="813" r="3" fill="#196d6b"/><path d="M772 813l-9 -4v8z" fill="#196d6b"/>
+<text x="666" y="801" font-size="15" class="code" text-anchor="middle">record_completion(ev)</text>
+<text x="1070" y="805" font-size="14" class="code">removed</text>
+<rect x="20" y="828" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 828v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 828v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 828v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 828v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 828v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 868H560" fill="none" stroke="#196d6b" stroke-width="2"/><circle cx="772" cy="868" r="3" fill="#196d6b"/><path d="M560 868l9 -4v8z" fill="#196d6b"/>
+<text x="666" y="856" font-size="15" class="code" text-anchor="middle">Some((ctx, ev))</text>
+<path d="M136 883v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 883v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 883v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 883v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 883v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 923H982" fill="none" stroke="#196d6b" stroke-width="2"/><circle cx="560" cy="923" r="3" fill="#196d6b"/><path d="M982 923l-9 -4v8z" fill="#196d6b"/>
+<text x="771" y="911" font-size="15" class="code" text-anchor="middle">finish_async_execution(ctx, ev)</text>
+<rect x="20" y="956" width="1240" height="64" fill="#665184"/>
+<text x="38" y="981" font-size="21" style="fill:white;font-weight:bold">B   Completion event arrives first</text>
+<text x="38" y="1007" font-size="16" style="fill:white">A fast guest has finished before dispatch registers ctx. This is registration order, not a guest finishing before it starts.</text>
+<text x="136" y="1049" font-size="17" text-anchor="middle" font-weight="bold">Dispatch task</text>
+<text x="348" y="1049" font-size="17" text-anchor="middle" font-weight="bold">Runtime</text>
+<text x="560" y="1049" font-size="17" text-anchor="middle" font-weight="bold">Completion loop</text>
+<text x="772" y="1049" font-size="17" text-anchor="middle" font-weight="bold">PendingCompletions</text>
+<text x="982" y="1049" font-size="17" text-anchor="middle" font-weight="bold">Finalizer method</text>
+<text x="1080" y="1049" font-size="16" font-weight="bold">Slot for E</text>
+<rect x="20" y="1060" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 1060v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1060v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1060v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1060v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1060v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1100H560" fill="none" stroke="#665184" stroke-width="2"/><circle cx="348" cy="1100" r="3" fill="#665184"/><path d="M560 1100l-9 -4v8z" fill="#665184"/>
+<text x="454" y="1088" font-size="15" class="code" text-anchor="middle">ev via mpsc</text>
+<path d="M136 1115v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1115v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1115v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1115v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1115v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1155H772" fill="none" stroke="#665184" stroke-width="2"/><circle cx="560" cy="1155" r="3" fill="#665184"/><path d="M772 1155l-9 -4v8z" fill="#665184"/>
+<text x="666" y="1143" font-size="15" class="code" text-anchor="middle">record_completion(ev)</text>
+<text x="1070" y="1147" font-size="14" class="code">Awaiting::Context(ev)</text>
+<rect x="20" y="1170" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 1170v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1170v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1170v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1170v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1170v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1210H560" fill="none" stroke="#665184" stroke-width="2"/><circle cx="772" cy="1210" r="3" fill="#665184"/><path d="M560 1210l9 -4v8z" fill="#665184"/>
+<text x="666" y="1198" font-size="15" class="code" text-anchor="middle">None</text>
+<path d="M136 1225v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1225v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1225v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1225v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1225v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1265H136" fill="none" stroke="#665184" stroke-width="2"/><circle cx="348" cy="1265" r="3" fill="#665184"/><path d="M136 1265l9 -4v8z" fill="#665184"/>
+<text x="242" y="1253" font-size="15" class="code" text-anchor="middle">observe Running</text>
+<rect x="20" y="1280" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 1280v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1280v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1280v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1280v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1280v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M136 1320H772" fill="none" stroke="#665184" stroke-width="2"/><circle cx="136" cy="1320" r="3" fill="#665184"/><path d="M772 1320l-9 -4v8z" fill="#665184"/>
+<text x="454" y="1308" font-size="15" class="code" text-anchor="middle">register_context(E, ctx)</text>
+<text x="1070" y="1312" font-size="14" class="code">removed</text>
+<path d="M136 1335v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1335v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1335v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1335v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1335v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1375H136" fill="none" stroke="#665184" stroke-width="2"/><circle cx="772" cy="1375" r="3" fill="#665184"/><path d="M136 1375l9 -4v8z" fill="#665184"/>
+<text x="454" y="1363" font-size="15" class="code" text-anchor="middle">Some((ctx, ev))</text>
+<rect x="20" y="1390" width="1240" height="55" fill="#f3f7f8"/>
+<path d="M136 1390v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1390v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1390v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1390v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1390v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M136 1430H982" fill="none" stroke="#665184" stroke-width="2"/><circle cx="136" cy="1430" r="3" fill="#665184"/><path d="M982 1430l-9 -4v8z" fill="#665184"/>
+<text x="559" y="1418" font-size="15" class="code" text-anchor="middle">await finish_async_execution(ctx, ev)</text>
+<path d="M136 1445v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M348 1445v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M560 1445v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M772 1445v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<path d="M982 1445v55" stroke="#b1c1ca" stroke-dasharray="3 4"/>
+<text x="136" y="1473" font-size="15" class="code" text-anchor="middle">return "running"</text>
+<circle cx="136" cy="1485" r="4" fill="#665184"/>
+<rect x="20" y="1518" width="1240" height="86" fill="#eaf2f5"/>
+<text x="38" y="1552" font-size="18" >Only the side receiving Some((ctx, ev)) finalizes. Pairing removes the slot, so a duplicate notification finds no E.</text>
+<text x="38" y="1582" font-size="16" >In B, “running” is the initial call response, not a transition back to running. The finalizer runs in the calling task.</text>
+</svg>

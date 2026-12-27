@@ -33,30 +33,16 @@ fn create_test_config() -> SpearletConfig {
             backend: "memory".to_string(),
             data_dir: "/tmp/test".to_string(),
             max_cache_size_mb: 100,
-            compression_enabled: false,
             max_object_size: 1024 * 1024, // 1MB
         },
         ..Default::default()
     }
 }
 
-fn create_dummy_grpc_clients(
-    addr: std::net::SocketAddr,
-) -> (
-    crate::proto::spearlet::object_service_client::ObjectServiceClient<Channel>,
-    crate::proto::spearlet::invocation_service_client::InvocationServiceClient<Channel>,
-    crate::proto::spearlet::execution_service_client::ExecutionServiceClient<Channel>,
-) {
-    let channel = Channel::from_shared(format!("http://{}", addr))
+fn test_channel(addr: std::net::SocketAddr) -> Channel {
+    Channel::from_shared(format!("http://{}", addr))
         .unwrap()
-        .connect_lazy();
-    (
-        crate::proto::spearlet::object_service_client::ObjectServiceClient::new(channel.clone()),
-        crate::proto::spearlet::invocation_service_client::InvocationServiceClient::new(
-            channel.clone(),
-        ),
-        crate::proto::spearlet::execution_service_client::ExecutionServiceClient::new(channel),
-    )
+        .connect_lazy()
 }
 
 /// Create test HTTP gateway / 创建测试HTTP网关
@@ -69,16 +55,8 @@ async fn create_test_gateway() -> HttpGateway {
             .unwrap(),
     );
     let health_service = Arc::new(HealthService::new(object_service, function_service.clone()));
-    let (object_client, invocation_client, execution_client) =
-        create_dummy_grpc_clients(config.grpc.addr);
-    HttpGateway::new(
-        config,
-        health_service,
-        function_service,
-        object_client,
-        invocation_client,
-        execution_client,
-    )
+    let grpc_channel = test_channel(config.grpc.addr);
+    HttpGateway::new(config, health_service, function_service, grpc_channel)
 }
 
 #[tokio::test]
@@ -106,16 +84,8 @@ async fn test_gateway_config() {
     );
     let health_service = Arc::new(HealthService::new(object_service, function_service.clone()));
     let config = Arc::new(config);
-    let (object_client, invocation_client, execution_client) =
-        create_dummy_grpc_clients(config.grpc.addr);
-    let _gateway = HttpGateway::new(
-        config,
-        health_service,
-        function_service,
-        object_client,
-        invocation_client,
-        execution_client,
-    );
+    let grpc_channel = test_channel(config.grpc.addr);
+    let _gateway = HttpGateway::new(config, health_service, function_service, grpc_channel);
 
     // Gateway should be created with custom config / 网关应该使用自定义配置创建
 }
@@ -137,16 +107,8 @@ async fn test_gateway_with_different_storage_sizes() {
         );
         let health_service = Arc::new(HealthService::new(object_service, function_service.clone()));
         let config = Arc::new(config);
-        let (object_client, invocation_client, execution_client) =
-            create_dummy_grpc_clients(config.grpc.addr);
-        let _gateway = HttpGateway::new(
-            config,
-            health_service,
-            function_service,
-            object_client,
-            invocation_client,
-            execution_client,
-        );
+        let grpc_channel = test_channel(config.grpc.addr);
+        let _gateway = HttpGateway::new(config, health_service, function_service, grpc_channel);
 
         // Gateway should be created with different storage sizes / 网关应该使用不同存储大小创建
     }
@@ -166,16 +128,8 @@ async fn test_gateway_swagger_enabled() {
     );
     let health_service = Arc::new(HealthService::new(object_service, function_service.clone()));
     let config = Arc::new(config);
-    let (object_client, invocation_client, execution_client) =
-        create_dummy_grpc_clients(config.grpc.addr);
-    let _gateway = HttpGateway::new(
-        config,
-        health_service,
-        function_service,
-        object_client,
-        invocation_client,
-        execution_client,
-    );
+    let grpc_channel = test_channel(config.grpc.addr);
+    let _gateway = HttpGateway::new(config, health_service, function_service, grpc_channel);
 
     // Gateway should be created with Swagger enabled / 网关应该启用Swagger创建
 }
@@ -194,16 +148,8 @@ async fn test_gateway_swagger_disabled() {
     );
     let health_service = Arc::new(HealthService::new(object_service, function_service.clone()));
     let config = Arc::new(config);
-    let (object_client, invocation_client, execution_client) =
-        create_dummy_grpc_clients(config.grpc.addr);
-    let _gateway = HttpGateway::new(
-        config,
-        health_service,
-        function_service,
-        object_client,
-        invocation_client,
-        execution_client,
-    );
+    let grpc_channel = test_channel(config.grpc.addr);
+    let _gateway = HttpGateway::new(config, health_service, function_service, grpc_channel);
 
     // Gateway should be created with Swagger disabled / 网关应该禁用Swagger创建
 }
@@ -222,16 +168,8 @@ async fn test_invalid_http_address() {
     );
     let health_service = Arc::new(HealthService::new(object_service, function_service.clone()));
     let config = Arc::new(config);
-    let (object_client, invocation_client, execution_client) =
-        create_dummy_grpc_clients(config.grpc.addr);
-    let _gateway = HttpGateway::new(
-        config,
-        health_service,
-        function_service,
-        object_client,
-        invocation_client,
-        execution_client,
-    );
+    let grpc_channel = test_channel(config.grpc.addr);
+    let _gateway = HttpGateway::new(config, health_service, function_service, grpc_channel);
 
     // Gateway creation should succeed, but start() would fail
     // 网关创建应该成功，但start()会失败
@@ -268,26 +206,10 @@ async fn test_multiple_gateways() {
         function_service2.clone(),
     ));
 
-    let (object_client1, invocation_client1, execution_client1) =
-        create_dummy_grpc_clients(config1.grpc.addr);
-    let (object_client2, invocation_client2, execution_client2) =
-        create_dummy_grpc_clients(config2.grpc.addr);
-    let _gateway1 = HttpGateway::new(
-        config1,
-        health_service1,
-        function_service1,
-        object_client1,
-        invocation_client1,
-        execution_client1,
-    );
-    let _gateway2 = HttpGateway::new(
-        config2,
-        health_service2,
-        function_service2,
-        object_client2,
-        invocation_client2,
-        execution_client2,
-    );
+    let grpc_channel1 = test_channel(config1.grpc.addr);
+    let grpc_channel2 = test_channel(config2.grpc.addr);
+    let _gateway1 = HttpGateway::new(config1, health_service1, function_service1, grpc_channel1);
+    let _gateway2 = HttpGateway::new(config2, health_service2, function_service2, grpc_channel2);
 
     // Both gateways should be created successfully / 两个网关都应该成功创建
 }
@@ -877,15 +799,12 @@ mod integration_tests {
         ));
 
         // Create gateway / 创建网关
-        let (object_client, invocation_client, execution_client) =
-            create_dummy_grpc_clients(config.grpc.addr);
+        let grpc_channel = test_channel(config.grpc.addr);
         let _gateway = HttpGateway::new(
             config.clone(),
             health_service.clone(),
             function_service,
-            object_client,
-            invocation_client,
-            execution_client,
+            grpc_channel,
         );
 
         // Verify initial state / 验证初始状态
@@ -924,7 +843,6 @@ mod integration_tests {
                     backend: "memory".to_string(),
                     data_dir: "/tmp/test".to_string(),
                     max_cache_size_mb: 100,
-                    compression_enabled: false,
                     max_object_size: 1024 * 1024,
                 },
                 ..Default::default()
@@ -946,7 +864,6 @@ mod integration_tests {
                     backend: "memory".to_string(),
                     data_dir: "/tmp/test".to_string(),
                     max_cache_size_mb: 100,
-                    compression_enabled: false,
                     max_object_size: 10 * 1024 * 1024,
                 },
                 ..Default::default()
@@ -965,16 +882,8 @@ mod integration_tests {
             let health_service =
                 Arc::new(HealthService::new(object_service, function_service.clone()));
             let config = Arc::new(config);
-            let (object_client, invocation_client, execution_client) =
-                create_dummy_grpc_clients(config.grpc.addr);
-            let _gateway = HttpGateway::new(
-                config,
-                health_service,
-                function_service,
-                object_client,
-                invocation_client,
-                execution_client,
-            );
+            let grpc_channel = test_channel(config.grpc.addr);
+            let _gateway = HttpGateway::new(config, health_service, function_service, grpc_channel);
 
             // Each gateway should be created successfully / 每个网关都应该成功创建
         }
@@ -1004,9 +913,7 @@ mod integration_tests {
             },
         );
 
-        crate::spearlet::execution::host_api::set_current_wasm_execution_id(Some(
-            exec_id.to_string(),
-        ));
+        api.set_scoped_execution_id(Some(exec_id.to_string()));
 
         let epfd = api.spear_ep_create();
         let in_fd = api.user_stream_open(1, 1);
@@ -1048,6 +955,90 @@ mod integration_tests {
             other => panic!("unexpected ws message: {other:?}"),
         }
 
-        crate::spearlet::execution::host_api::set_current_wasm_execution_id(None);
+        api.set_scoped_execution_id(None);
+    }
+
+    #[tokio::test]
+    async fn test_user_stream_ws_tolerates_delayed_stream_hub_creation() {
+        let router = super::new_endpoints_tests::create_router_with_fake_grpc().await;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+
+        let exec_id = "exec-ws-delayed-hub";
+        let url = format!("ws://{}/api/v1/executions/{}/streams/ws", addr, exec_id);
+        let (mut ws, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+
+        let inbound = crate::spearlet::execution::host_api::ssf::build_ssf_v1_frame(
+            1,
+            2,
+            b"{}",
+            b"hello-delayed",
+        );
+        ws.send(tokio_tungstenite::tungstenite::Message::Binary(
+            inbound.clone(),
+        ))
+        .await
+        .unwrap();
+
+        // Simulate the real startup race where the browser opens the websocket
+        // and sends the first frame slightly before the execution thread has
+        // created its execution-local user stream hub. / 模拟真实启动竞态：
+        // 浏览器 websocket 建立并发出首帧时，execution 线程还要再稍后一点才创建
+        // execution-local user stream hub。
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let api = crate::spearlet::execution::host_api::DefaultHostApi::new(
+            crate::spearlet::execution::runtime::RuntimeConfig {
+                runtime_type: crate::spearlet::execution::runtime::RuntimeType::Wasm,
+                settings: HashMap::new(),
+                global_environment: HashMap::new(),
+                spearlet_config: None,
+                resource_pool: crate::spearlet::execution::runtime::ResourcePoolConfig::default(),
+            },
+        );
+
+        api.set_scoped_execution_id(Some(exec_id.to_string()));
+
+        let epfd = api.spear_ep_create();
+        let in_fd = api.user_stream_open(1, 1);
+        assert_eq!(
+            api.spear_ep_ctl(epfd, EP_CTL_ADD, in_fd, PollEvents::IN.bits() as i32),
+            0
+        );
+
+        let api2 = api.clone();
+        let ready = tokio::task::spawn_blocking(move || api2.spear_ep_wait_ready(epfd, 500))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(ready
+            .iter()
+            .any(|(rfd, ev)| *rfd == in_fd && ((*ev as u32) & PollEvents::IN.bits()) != 0));
+
+        let got = api.user_stream_read(in_fd).unwrap();
+        assert_eq!(got, inbound);
+
+        let out_fd = api.user_stream_open(1, 2);
+        let outbound = crate::spearlet::execution::host_api::ssf::build_ssf_v1_frame(
+            1,
+            2,
+            b"{}",
+            b"world-delayed",
+        );
+        assert_eq!(api.user_stream_write(out_fd, &outbound), 0);
+
+        let msg = ws.next().await.unwrap().unwrap();
+        match msg {
+            tokio_tungstenite::tungstenite::Message::Binary(b) => {
+                assert_eq!(b, outbound);
+            }
+            other => panic!("unexpected ws message: {other:?}"),
+        }
+
+        api.set_scoped_execution_id(None);
     }
 }

@@ -7,9 +7,8 @@
 
 use spear_next::storage::{KvPair, RangeOptions};
 
-// Note: These examples are for documentation purposes and may not compile
-// without proper imports and dependencies in a real project.
-// 注意：这些示例仅用于文档目的，在真实项目中可能需要适当的导入和依赖才能编译。
+// Run through scripts/cargo.sh to discover the macOS SDK automatically.
+// 通过 scripts/cargo.sh 运行，以自动发现 macOS SDK。
 
 /// Example 1: Basic KV Operations
 /// 示例1：基本KV操作
@@ -170,7 +169,7 @@ async fn example_range_queries() -> Result<(), Box<dyn std::error::Error>> {
     println!("\n--- First 2 Config Items ---");
     let config_options = RangeOptions::new()
         .start_key("config:")
-        .end_key("config:~") // Use ~ to get all config keys
+        .end_key("config:~") // Upper bound for this ASCII fixture / 此 ASCII 示例的上界
         .limit(2);
 
     let config_results = store.range(&config_options).await?;
@@ -339,23 +338,25 @@ async fn example_kv_node_registry() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Example 6: Persistent Storage with Sled
-/// 示例6：使用Sled的持久化存储
-#[cfg(feature = "sled")]
-async fn example_sled_persistence() -> Result<(), Box<dyn std::error::Error>> {
-    use spear_next::storage::{KvStore, SledKvStore};
+/// Example 6: Persistent Storage with RocksDB
+/// 示例6：使用 RocksDB 的持久化存储
+#[cfg(feature = "rocksdb")]
+async fn example_rocksdb_persistence() -> Result<(), Box<dyn std::error::Error>> {
+    use spear_next::storage::{
+        create_kv_store_from_config, KvStore, KvStoreConfig, RocksDbKvStore,
+    };
     use tempfile::TempDir;
 
-    println!("=== Sled Persistence Example ===");
-    println!("=== Sled持久化示例 ===");
+    println!("=== RocksDB Persistence Example ===");
+    println!("=== RocksDB 持久化示例 ===");
 
     // Create temporary directory for this example / 为此示例创建临时目录
     let temp_dir = TempDir::new()?;
     let db_path = temp_dir.path().join("example_db");
 
-    // Method 1: Create Sled store directly / 方法1：直接创建Sled存储
+    // Method 1: Create RocksDB directly / 方法1：直接创建 RocksDB
     {
-        let store = SledKvStore::new(&db_path)?;
+        let store = RocksDbKvStore::new(&db_path)?;
 
         // Store some data / 存储一些数据
         store
@@ -371,7 +372,8 @@ async fn example_sled_persistence() -> Result<(), Box<dyn std::error::Error>> {
             )
             .await?;
 
-        println!("Stored data in Sled database");
+        store.sync().await?;
+        println!("Stored data in RocksDB database");
 
         let count = store.count().await?;
         println!("Items in database: {}", count);
@@ -379,9 +381,8 @@ async fn example_sled_persistence() -> Result<(), Box<dyn std::error::Error>> {
 
     // Method 2: Use factory function / 方法2：使用工厂函数
     {
-        let store = create_kv_store(KvStoreType::Sled {
-            path: db_path.to_string_lossy().to_string(),
-        })?;
+        let config = KvStoreConfig::rocksdb(db_path.to_string_lossy());
+        let store = create_kv_store_from_config(&config).await?;
 
         // Data should still be there / 数据应该仍然存在
         let count = store.count().await?;
@@ -414,8 +415,7 @@ async fn example_sled_persistence() -> Result<(), Box<dyn std::error::Error>> {
 /// Example 7: Error Handling Patterns
 /// 示例7：错误处理模式
 async fn example_error_handling() -> Result<(), Box<dyn std::error::Error>> {
-    use spear_next::sms::error::SmsError;
-    use spear_next::storage::{serialization, KvStore, MemoryKvStore};
+    use spear_next::storage::{serialization, KvError, KvStore, MemoryKvStore};
 
     println!("=== Error Handling Example ===");
     println!("=== 错误处理示例 ===");
@@ -429,7 +429,8 @@ async fn example_error_handling() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => eprintln!("Error getting key: {:?}", e),
     }
 
-    // Example 2: Handling serialization errors / 示例2：处理序列化错误
+    // Example 2: Handle storage codec errors without depending on SMS.
+    // 示例2：处理存储编解码错误，不依赖 SMS。
     #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
     struct ExampleNodeInfo {
         uuid: String,
@@ -439,8 +440,8 @@ async fn example_error_handling() -> Result<(), Box<dyn std::error::Error>> {
     let invalid_data = b"invalid json data";
     match serialization::deserialize::<ExampleNodeInfo>(invalid_data) {
         Ok(node) => println!("Deserialized node: {:?}", node),
-        Err(SmsError::Serialization(message)) => {
-            println!("Expected serialization error: {}", message);
+        Err(KvError::Codec { context, source }) => {
+            println!("Expected serialization error: {context}: {source}");
         }
         Err(e) => eprintln!("Unexpected error: {:?}", e),
     }
@@ -498,9 +499,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     example_kv_node_registry().await?;
     println!("\n");
 
-    #[cfg(feature = "sled")]
+    #[cfg(feature = "rocksdb")]
     {
-        example_sled_persistence().await?;
+        example_rocksdb_persistence().await?;
         println!("\n");
     }
 

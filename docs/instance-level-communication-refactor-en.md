@@ -1,5 +1,7 @@
 # Instance-Level Communication Refactor
 
+> Historical refactoring record. The communication-model refactor described here has already landed and is preserved for repository history only.
+
 ## Overview
 
 This document describes the refactoring of the Spear communication system to support instance-level isolation. The refactor enables multiple runtime instances to operate independently with their own communication channels, improving scalability and resource management.

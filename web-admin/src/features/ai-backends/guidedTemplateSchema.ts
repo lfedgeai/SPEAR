@@ -3,12 +3,13 @@
  * Guided template 共享字段 schema 与辅助函数。
  */
 
-import { defaultsForKind } from './AiBackendEditorForm'
+import { defaultsForProfile } from './AiBackendEditorForm'
 
 import type { GuidedAiBackendTemplatePreset } from './backendTemplates'
 
 export type GuidedTemplateFieldKey =
   | 'display_name'
+  | 'provider_name'
   | 'model'
   | 'base_url'
   | 'credential_ref'
@@ -20,15 +21,10 @@ export type GuidedTemplateFormState = Record<GuidedTemplateFieldKey, string>
 
 export type GuidedTemplateFieldInputType = 'text' | 'credential_ref' | 'node_select'
 
-export type GuidedTemplateFieldVisibility =
-  | 'always'
-  | 'remote_only'
-  | 'single_node_only'
+export type GuidedTemplateFieldVisibility = 'always' | 'remote_only' | 'single_node_only'
 
 export type GuidedTemplateDefaultValueKind =
-  | 'empty'
-  | 'backend_model_default'
-  | 'backend_base_url_default'
+  'empty' | 'backend_model_default' | 'backend_base_url_default'
 
 export type GuidedTemplateFieldDefinition = {
   key: GuidedTemplateFieldKey
@@ -50,6 +46,16 @@ export type GuidedTemplateFieldConfig = {
 }
 
 const GUIDED_FIELD_DEFINITIONS: Record<GuidedTemplateFieldKey, GuidedTemplateFieldDefinition> = {
+  // Generic gateways require their own identity instead of inheriting OpenAI's.
+  // 通用网关必须填写自身身份，不继承 OpenAI 身份。
+  provider_name: {
+    key: 'provider_name',
+    input_type: 'text',
+    label: 'Provider name',
+    placeholder: 'e.g. my-company-gateway',
+    default_value_kind: 'empty',
+    visible_when: 'always',
+  },
   display_name: {
     key: 'display_name',
     input_type: 'text',
@@ -110,6 +116,7 @@ const GUIDED_FIELD_DEFINITIONS: Record<GuidedTemplateFieldKey, GuidedTemplateFie
 
 const EMPTY_GUIDED_FORM_STATE: GuidedTemplateFormState = {
   display_name: '',
+  provider_name: '',
   model: '',
   base_url: '',
   credential_ref: '',
@@ -146,7 +153,7 @@ function resolveFieldDefaultValue(
   template: GuidedAiBackendTemplatePreset,
   fieldKey: GuidedTemplateFieldKey,
 ): string {
-  const defaults = defaultsForKind(template.hosting, template.provider, template.backend_kind)
+  const defaults = defaultsForProfile(template.hosting, template.provider_name, template.api_profile)
   const definition = GUIDED_FIELD_DEFINITIONS[fieldKey]
   switch (definition.default_value_kind) {
     case 'backend_model_default':
@@ -193,5 +200,7 @@ export function isGuidedTemplateFieldRequired(
   template: GuidedAiBackendTemplatePreset,
   fieldKey: GuidedTemplateFieldKey,
 ): boolean {
-  return listGuidedTemplateFields(template).some((field) => field.key === fieldKey && field.required === true)
+  return listGuidedTemplateFields(template).some(
+    (field) => field.key === fieldKey && field.required === true,
+  )
 }

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use rand::Rng;
 
-use crate::spearlet::execution::ai::ir::{CanonicalError, CanonicalRequestEnvelope};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError};
 use crate::spearlet::execution::ai::router::policy::SelectionPolicy;
 use crate::spearlet::execution::ai::router::registry::BackendInstance;
 
@@ -29,7 +29,7 @@ pub fn snapshot_candidates<'a>(candidates: &[&'a BackendInstance]) -> CandidateS
 /// 使用配置的策略和可选权重覆盖选择最终 backend。
 pub fn select_backend(
     policy: SelectionPolicy,
-    req: &CanonicalRequestEnvelope,
+    req: &AiRequest,
     candidates: Vec<&BackendInstance>,
     weight_overrides: &HashMap<String, u32>,
 ) -> Result<BackendInstance, CanonicalError> {
@@ -44,7 +44,7 @@ pub fn select_backend(
 /// Weighted-random selection that honors per-backend override weights.
 /// 支持逐 backend 覆盖权重的加权随机选择。
 fn select_weighted_random_overrides(
-    req: &CanonicalRequestEnvelope,
+    req: &AiRequest,
     candidates: Vec<&BackendInstance>,
     weight_overrides: &HashMap<String, u32>,
 ) -> Result<BackendInstance, CanonicalError> {
@@ -88,17 +88,17 @@ mod tests {
     use crate::ai_backend_types::BACKEND_PROVIDER_INTERNAL;
     use crate::proto::sms::BackendSpec;
     use crate::spearlet::execution::ai::backends::stub::StubBackendAdapter;
-    use crate::spearlet::execution::ai::backends::KIND_STUB;
+    use crate::spearlet::execution::ai::backends::API_PROFILE_INTERNAL_STUB;
     use crate::spearlet::execution::ai::ir::{
-        CanonicalRequestEnvelope, ChatCompletionsPayload, ChatMessage, Operation, Payload,
-        Requirements, RoutingHints,
+        AiRequest, ChatCompletionsPayload, ChatMessage, Operation, Payload, Requirements,
+        RoutingHints,
     };
     use crate::spearlet::execution::ai::router::capabilities::Capabilities;
     use crate::spearlet::execution::ai::router::registry::{BackendInstance, Hosting};
     use serde_json::Value;
 
-    fn mk_req() -> CanonicalRequestEnvelope {
-        CanonicalRequestEnvelope {
+    fn mk_req() -> AiRequest {
+        AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -129,14 +129,14 @@ mod tests {
         BackendInstance {
             spec: BackendSpec {
                 name: name.to_string(),
-                kind: KIND_STUB.to_string(),
+                api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
                 operations: vec!["chat_completions".to_string()],
                 features: vec![],
                 transports: vec!["http".to_string()],
                 weight,
                 priority: 0,
                 base_url: String::new(),
-                provider: BACKEND_PROVIDER_INTERNAL.to_string(),
+                provider_name: BACKEND_PROVIDER_INTERNAL.to_string(),
                 model: String::new(),
                 hosting: 0,
                 credential_ref: String::new(),

@@ -1,6 +1,15 @@
-# Spear Canonical IR 设计（多操作/多模态）
+# Spear AI 请求/响应 IR 设计（多操作/多模态）
 
 本文件定义 Spear adapter layer 的“中间态（Canonical IR）”建议：它是 Hostcall Session（或其它 hostcall 输入）与后端请求之间的统一契约。
+
+## 已实现类型
+
+引擎使用 [`AiRequest` 和 `AiResponse`](../../src/spearlet/execution/ai/ir.rs)。
+名称直接表达职责，不保留兼容别名。Rust 类型重命名不改变序列化 JSON 字段或 guest ABI。
+`AiResponse` 包含 `version`、`request_id`、`operation`、backend 名称、
+可选 `BackendResponseMetadata`、`ResultPayload` 和可选原始字节。
+host API 单独编码面向 guest 的响应，不会自动暴露整个引擎响应。
+下文的字段建议属于设计提案，不表示所有建议字段或操作都已实现。
 
 ## 1. 设计目标
 
@@ -15,7 +24,7 @@
 建议所有 AI 相关 hostcall 都转换为统一的请求封装：
 
 ```text
-CanonicalRequestEnvelope
+AiRequest
   - meta
   - routing
   - requirements
@@ -23,7 +32,7 @@ CanonicalRequestEnvelope
   - payload (oneof)
 ```
 
-### 2.1 CanonicalRequestEnvelope（字段建议）
+### 2.1 AiRequest（字段建议）
 
 - `version: u32`
 - `request_id: String`（或 u64）
@@ -51,7 +60,7 @@ CanonicalRequestEnvelope
 - `payload` 放在 Envelope 内部，且与 `operation` 对齐（通常 1:1），各操作的 payload 字段骨架定义见 `operations-zh.md`。
 - 大体积二进制不建议直接进入 `payload` 的 JSON 字段；应通过 `MediaRef`（如 `object_ref`）表达数据位置，见本文件第 3 节。
 
-### 2.2 CanonicalResponseEnvelope（字段建议）
+### 2.2 AiResponse（字段建议）
 
 建议将响应也统一封装，以便：WASM 消费统一、观测统一、错误统一。
 

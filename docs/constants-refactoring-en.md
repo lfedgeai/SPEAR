@@ -1,5 +1,7 @@
 # Constants Module Refactoring Documentation
 
+> Historical refactoring record. The one-time module move described here has already landed and is preserved for repository history only.
+
 ## Overview
 
 This document records the process of refactoring and moving the `constants.rs` module to a more appropriate location.

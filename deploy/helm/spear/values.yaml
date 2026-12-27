@@ -8,7 +8,7 @@ ingress:
     secretName: ""
 
 rustfs:
-  enabled: false
+  enabled: true
   image:
     repository: rustfs/rustfs
     tag: latest
@@ -18,7 +18,7 @@ rustfs:
     apiPort: 9000
     consolePort: 9001
   persistence:
-    enabled: false
+    enabled: true
     size: 20Gi
     storageClassName: ""
     accessModes:
@@ -71,24 +71,35 @@ sms:
     cleanupInterval: 30
     maxUploadBytes: 67108864
     database:
-      type: "sled"
+      type: "rocksdb"
       path: "/var/lib/spear/sms"
-      poolSize: 10
+      # Combined metadata/index read cache (MiB) / metadata/index 读缓存总额（MiB）
+      maxCacheSizeMb: 64
     executionLogsDir: "/var/lib/spear/execution-logs"
     objectStorage:
-      backend: "local_fs"
+      backend: "rustfs"
       localFs:
         rootDir: "/var/lib/spear/objects"
       rustfs:
         endpoint: ""
-        bucket: ""
-        root: ""
-        region: ""
+        bucket: "sms-objects"
+        root: "local"
+        region: "us-east-1"
         connectTimeoutMs: 3000
         readTimeoutMs: 10000
         writeTimeoutMs: 10000
         createBucketIfMissing: true
         pathStyle: true
+    # Independent bucket on the same RustFS service / 同一 RustFS 服务上的独立 bucket。
+    projectFs:
+      backend: "s3"
+      localRoot: "/var/lib/spear/project-fs"
+      s3:
+        endpoint: ""
+        bucket: "sms-project-fs"
+        prefix: "projects"
+        region: "us-east-1"
+        allowHttp: true
     mcp:
       dir: ""
 
@@ -129,7 +140,6 @@ spearlet:
       backend: "memory"
       dataDir: "/var/lib/spear/spearlet"
       maxCacheSizeMb: 512
-      compressionEnabled: true
       maxObjectSize: 67108864
     logging:
       level: "info"

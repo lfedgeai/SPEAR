@@ -175,6 +175,7 @@ fn test_register_task_params_serialization() {
     config.insert("retry_count".to_string(), "3".to_string());
 
     let params = RegisterTaskParams {
+        project_id: "00000000-0000-4000-8000-000000000001".to_string(),
         name: "test_task".to_string(),
         description: Some("A test task".to_string()),
         priority: Some("high".to_string()),
@@ -346,6 +347,7 @@ fn test_task_params_edge_cases() {
 
     // Test with empty strings / 测试空字符串
     let empty_task_params = RegisterTaskParams {
+        project_id: "".to_string(),
         name: "".to_string(),
         description: Some("".to_string()),
         priority: Some("".to_string()),
@@ -368,6 +370,7 @@ fn test_task_params_edge_cases() {
     // Test with very long strings / 测试很长的字符串
     let long_string = "a".repeat(1000);
     let long_task_params = RegisterTaskParams {
+        project_id: "00000000-0000-4000-8000-000000000001".to_string(),
         name: long_string.clone(),
         description: Some(long_string.clone()),
         priority: Some("normal".to_string()),

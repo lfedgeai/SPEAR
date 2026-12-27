@@ -6,6 +6,32 @@ This document describes how to perform code coverage testing in the SPEAR Next p
 
 ## Tool Selection
 
+### Reproducible baseline after the modular refactor
+
+From the repository root, run each frontend independently after `npm ci` in its directory:
+
+```bash
+npm --prefix web-admin run coverage -- --maxWorkers=2
+npm --prefix web-console run coverage -- --maxWorkers=2
+CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_TEST_INCREMENTAL=false bash scripts/cargo.sh llvm-cov --locked --no-default-features --features wasmi --lib --json --summary-only --output-path target/coverage/wasmi-lib.json -- --test-threads=1
+```
+
+Create `target/coverage` first when running Rust alone. The V8 reports include unimported `src` TypeScript/TSX, excluding test files and type declarations. Each app writes HTML, LCOV and JSON summaries to its own directory under `target/coverage`. Shared UI is a separate package, outside both app denominators. Default `make test` does not enable coverage.
+
+| Suite | Tests passed | Lines | Branches |
+| --- | ---: | ---: | ---: |
+| Rust library, Wasmi only | 1070 | 52,554/69,143 (76.01%) | Not collected |
+| Of which: SMS (`src/sms/`) | Not counted separately | 23,167/29,914 (77.45%) | Not collected |
+| Of which: Spearlet (`src/spearlet/`) | Not counted separately | 28,657/38,101 (75.21%) | Not collected |
+| Admin | 266 | 1,931/2,738 (70.52%) | 2,209/3,409 (64.79%) |
+| Console | 76 | 722/961 (75.13%) | 506/781 (64.78%) |
+
+Both module rows use the same `wasmi-lib.json`: sum covered and executable lines by source directory before dividing, rather than averaging file percentages. Both are included in the Rust library total; neither represents a separate end-to-end service test. The remaining Rust sources account for 730/1,128 lines.
+
+The voice and object API batch changed neither production code nor coverage settings. Thirteen Console cases cover capture cleanup, resampling, PCM bytes and per-utterance sending. Sixteen Admin cases cover metadata and pagination, binary transfers, lifecycle requests and error responses. Against the preceding baseline, Console gained 128 lines and 40 branches; Admin gained 45 lines and 71 branches. The tests simulate browser devices and HTTP boundaries, not a physical microphone or deployed storage service. The Rust figure is from the preceding run.
+
+Rust uses LLVM's default file set, **including compiled test code**; this is not production-only coverage or the WasmEdge/RocksDB/integration matrix. Console previously covered 586/961 lines and 456/781 branches. Three [connection lifecycle cases](../web-console/src/hooks/connectionLifecycle.test.tsx) raised the connection hook from 71 to 79 of 79 lines and from 17 to 25 of 31 branches, testing rejected sends, retry, and late events across reconnects. These figures are baselines, not thresholds.
+
 We use `cargo-llvm-cov` as the primary code coverage tool. It works across platforms (macOS/Linux) and integrates well with LLVM-based tooling.
 
 `cargo-tarpaulin` is still available as a legacy option (mainly for Linux environments).

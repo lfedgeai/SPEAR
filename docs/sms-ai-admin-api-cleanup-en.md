@@ -1,5 +1,7 @@
 # SMS AI Admin API Cleanup
 
+> Historical cleanup note. The API cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets AI backend related admin endpoints in SMS Web Admin:

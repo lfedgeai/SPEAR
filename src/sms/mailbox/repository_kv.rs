@@ -275,6 +275,7 @@ impl KvMailboxRepository {
         let message_ref: StoredMessageRef = serialization::deserialize(&bytes)?;
         self.get_message_by_location(&message_ref.mailbox_id, message_ref.seq)
             .await
+            .map_err(SmsError::from)
     }
 
     /// Append one message and update aggregate state.
@@ -400,6 +401,7 @@ impl KvMailboxRepository {
                 &bytes,
             )
             .await
+            .map_err(SmsError::from)
     }
 
     /// Return one stored mailbox lifecycle record when present.
@@ -422,6 +424,7 @@ impl KvMailboxRepository {
         self.kv
             .put(&keys::mailbox_lifecycle(&lifecycle.mailbox_id), &bytes)
             .await
+            .map_err(SmsError::from)
     }
 
     /// List all stored mailbox lifecycle records.

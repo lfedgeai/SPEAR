@@ -14,7 +14,7 @@ The current gap is that the host does not automatically execute tool/function ca
 Related legacy notes:
 
 - The hostcall documentation already plans an “auto function call” flag (bit 1) for `cchat_send`. See [chat-completion-en.md](./api/spear-hostcall/chat-completion-en.md).
-- `cchat_write_fn` persists `fn_offset` and `fn_json` (tool schema) in the session. Entry point: [wasm_hostcalls.rs](../src/spearlet/execution/runtime/wasm_hostcalls.rs).
+- `cchat_write_fn` persists `fn_offset` and `fn_json` (tool schema) in the session. Entry point: [wasmedge_hostcalls_impl.rs](../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs).
 
 This design keeps compatibility with existing hostcalls and aligns with OpenAI-compatible best practices.
 

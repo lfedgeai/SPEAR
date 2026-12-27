@@ -1,5 +1,9 @@
 # Handlers 到 Services 重构文档
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
+> 历史重构记录。本文描述的一次性模块重命名与重组已完成，保留仅用于仓库演进追溯。
+
 ## 概述 / Overview
 
 本文档描述了 SPEAR Next 项目的全面重构，将 `handlers` 模块重命名为 `services`，以更好地反映架构模式并改进代码组织。

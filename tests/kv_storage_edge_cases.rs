@@ -10,7 +10,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 use tokio::time::timeout;
 
-use spear_next::storage::{DefaultKvStoreFactory, KvStoreConfig, KvStoreFactory};
+use spear_next::storage::{DefaultKvStoreFactory, KvStoreConfig};
 
 /// Test utilities for edge case testing
 /// 边界情况测试的测试工具
@@ -22,13 +22,8 @@ mod test_utils {
     pub fn create_test_configs() -> Vec<(&'static str, KvStoreConfig, Option<TempDir>)> {
         let configs = vec![("memory", KvStoreConfig::memory(), None)];
 
-        #[cfg(feature = "sled")]
-        {
-            let temp_dir = TempDir::new().unwrap();
-            let sled_config = KvStoreConfig::sled(temp_dir.path().to_str().unwrap());
-            configs.push(("sled", sled_config, Some(temp_dir)));
-        }
-
+        #[cfg(feature = "rocksdb")]
+        let mut configs = configs;
         #[cfg(feature = "rocksdb")]
         {
             let temp_dir = TempDir::new().unwrap();

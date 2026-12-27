@@ -311,6 +311,7 @@ async fn test_connect_fails_with_unreachable_sms() {
 
     let cfg = SpearletConfig {
         node_name: "test-node".to_string(),
+        host_runtime_worker_threads: 2,
         max_blocking_threads: 512,
         grpc: ServerConfig {
             addr: "127.0.0.1:0".parse().unwrap(),
@@ -362,8 +363,16 @@ async fn test_connect_and_register_to_sms() {
     // Initialize SMS service / 初始化SMS服务
     let node_service = Arc::new(RwLock::new(NodeService::new()));
     let resource_service = Arc::new(ResourceService::new_with_memory());
-    let sms_cfg = Arc::new(SmsConfig::default());
-    let sms_service = SmsServiceImpl::new(node_service, resource_service, sms_cfg).await;
+    let mut sms_cfg = SmsConfig::default();
+    // Unit tests run against the in-process memory KV backend, so they must opt in explicitly
+    // after the runtime stopped silently falling back from unsupported persistent backends.
+    // 单元测试运行在进程内 memory KV backend 上，因此在运行时不再从不支持的持久化后端
+    // 静默回退之后，这里必须显式选择 memory。
+    sms_cfg.database.db_type = "memory".to_string();
+    let sms_cfg = Arc::new(sms_cfg);
+    let sms_service = SmsServiceImpl::new(node_service, resource_service, sms_cfg)
+        .await
+        .unwrap();
 
     // Start SMS gRPC with shutdown channel / 启动SMS gRPC并带关闭通道
     let sms_server = SmsGrpcServer::new(sms_addr, sms_service);

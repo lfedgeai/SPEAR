@@ -2,6 +2,13 @@
 
 ## 1. 背景与目标
 
+**已实现契约（P2.2）。** 每条升级成功的 WebSocket 都提交新的 session trigger，并且只绑定自己的 execution。多个 stream 在该连接内复用；下文早期设计中的 endpoint 级复用、按 stream 负载均衡与切换恢复不是当前实现。
+
+- [准入](../src/sms/gateway/admission.rs)在每次检查中只做一次有界实例列表读取，据此统计活跃、空闲和已完成引导的空闲实例。升级前的检查不预留容量，提交时重新检查。无合格空闲实例或就绪节点时返回原有准入错误。
+- [触发提交](../src/sms/gateway/trigger.rs)供 WebSocket 和独立触发入口共用。一次提交的候选节点共用同一对 request/execution ID。调用成功后只轮询执行可见性，十秒截止时间包括正在等待的索引 RPC。超时标记触发失败，不转到下一个候选，也不表示远端执行已回滚。
+- [会话绑定](../src/sms/gateway/session.rs)持有准确的 hub/client 和本连接的 stream ID 集合。重复预留不会替换已有连接。转发失败不会改绑其他 execution；释放绑定会移除预留并通知 hub 工作线程停止，启动期间取消也是如此。断连不等于请求终止远端执行。
+- [HTTP/WS 适配器](../src/sms/handlers/endpoint_gateway.rs)保留升级、关闭码、SSF 校验、ping/pong 与帧收发。单个二进制帧仍限 4 MiB，每条连接最多 1024 个活跃 stream ID。
+
 希望在 SMS（Metadata Server）侧提供一个统一的 WebSocket 路由，用于承载所有已注册 task 的 `endpoint` 调用。endpoint 约束为仅允许字母数字下划线和减号（`[A-Za-z0-9_-]+`）。当客户端连接到某个 endpoint 后：
 
 - SMS 根据 endpoint 找到对应 task
@@ -28,10 +35,8 @@
 ### 2.1 现状
 
 - Task 注册接口已包含 `endpoint` 字段，并在 SMS 侧存储，但当前不参与执行链路。
-- SMS 已有 execution stream session + WS proxy 机制：
-  - 控制面：`POST /api/v1/executions/{execution_id}/streams/session` 生成短期 token（TTL=60s）
-  - 数据面：`GET /api/v1/executions/{execution_id}/streams/ws?token=...` proxy 到 Spearlet
-- Spearlet 节点提供 `GET /api/v1/executions/{execution_id}/streams/ws`，将 WS 二进制帧写入/读出 execution 维度的 user stream hub。
+- SMS 不再公开 `execution_id` 维度的 stream session / WS proxy API；用户侧 Console 只能通过 endpoint/session 入口连接。
+- Spearlet 节点仍提供内部 `GET /api/v1/executions/{execution_id}/streams/ws`，将 WS 二进制帧写入/读出 execution 维度的 user stream hub，供 SMS endpoint gateway 桥接使用。
 
 ### 2.2 关键约束
 
@@ -246,8 +251,8 @@ WS 建连成功后（WebSocket Close 或协议内 error frame）：
 1. Client → SMS：`GET /e/{endpoint}/ws`（WebSocket Upgrade）
 2. SMS：校验 endpoint；通过索引找到 task_id
 3. SMS：查找可用 execution；若不存在则启动一个 execution 并等待可用
-4. SMS：创建 stream session token（绑定 execution_id）
-5. SMS：作为 WS client 连接 `ws://sms/api/v1/executions/{execution_id}/streams/ws?token=...`（或直连 Spearlet）
+4. SMS：为当前 endpoint session 选定 execution
+5. SMS：作为 WS client 连接 `ws://<spearlet>/api/v1/executions/{execution_id}/streams/ws`
 6. SMS：启动双向代理：Client WS ↔ Upstream WS（二进制帧透传）
 7. Client：发送 SSF request frame（stream_id=rid）
 8. Task：通过 user stream 收到 request frame，处理并写回 response frame
@@ -306,7 +311,7 @@ trace_id：
 - SMS 路由：`src/sms/routes.rs` 增加 `.route("/e/{endpoint}/ws", get(endpoint_ws_proxy))`
 - 新 handler：`src/sms/handlers/endpoint_gateway.rs`
 - endpoint 索引：在 task store 中维护 `endpoint -> task_id`（注册/注销时更新，大小写不敏感）
-- 上游 WS：SMS 作为 WS client 连接 Spearlet 并做双向转发（可选进一步复用 stream session token 机制做更强的访问控制）
+- 上游 WS：SMS 作为 WS client 连接 Spearlet 并做双向转发
 
 ## 11. Web Console 支持（设计）
 
@@ -338,7 +343,7 @@ trace_id：
 
 ### 11.3 鉴权与安全（最佳实践）
 
-浏览器 WS 不便携带自定义 header（除 subprotocol），因此推荐“先发 HTTPS 再连 WSS”的两段式：
+浏览器 WS 不便携带自定义 header（除 subprotocol）。当前 Console 默认直接连接 `/e/{endpoint}/ws`；若后续需要更强的租户/用户级约束，可升级为“先发 HTTPS 再连 WSS”的两段式：
 
 1. Console 先调用 HTTPS 获取短期 token（避免直接暴露 endpoint WS 给跨站脚本或未授权用户）
 2. Console 再用带 token 的 WSS URL 建连
@@ -364,7 +369,7 @@ WS 建连时（握手阶段）建议强制校验：
 
 ### 11.5 与现有架构的关系
 
-- Console 不需要理解 execution/instance 的调度细节：仍由 SMS endpoint gateway 负责 per-stream 路由与 stream_id 重写。
+- Console 不需要理解 execution/instance 的调度细节：仍由 SMS endpoint gateway 负责寻找当前没有运行中 execution 的可用实例、触发执行并做 per-stream 路由与 stream_id 重写。
 - 若生产环境不允许 Console 直接连 `/e/`：可通过上述 session 控制面进行强约束，并支持按环境/租户/用户禁用或降级。
 
 ## 12. 风险与开放问题（Review 点）

@@ -134,7 +134,7 @@ mod tests {
         let kv = create_kv_store_from_config(&KvStoreConfig::memory())
             .await
             .expect("memory kv");
-        InstanceExecutionIndex::new(Arc::from(kv), 60_000, 100, 100)
+        InstanceExecutionIndex::new(Arc::from(kv), 100, 100)
     }
 
     async fn test_artifact_index() -> ExecutionArtifactIndex {
@@ -149,7 +149,14 @@ mod tests {
         let execution_index = test_execution_index().await;
         let artifact_index = test_artifact_index().await;
         let blob_root = tempdir().expect("tempdir");
-        let blob_store = local_fs_blob_store(blob_root.path().display().to_string());
+        let blob_store = local_fs_blob_store(
+            blob_root.path().display().to_string(),
+            std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(
+                std::sync::Arc::new(crate::storage::MemoryKvStore::new()),
+            )),
+        )
+        .await
+        .expect("initialize test Objects store");
         execution_index
             .upsert_execution_record(test_execution(
                 "exec-running",
@@ -177,7 +184,14 @@ mod tests {
         let execution_index = test_execution_index().await;
         let artifact_index = test_artifact_index().await;
         let blob_root = tempdir().expect("tempdir");
-        let blob_store = local_fs_blob_store(blob_root.path().display().to_string());
+        let blob_store = local_fs_blob_store(
+            blob_root.path().display().to_string(),
+            std::sync::Arc::new(crate::sms::object_consumers::ObjectConsumerRepository::new(
+                std::sync::Arc::new(crate::storage::MemoryKvStore::new()),
+            )),
+        )
+        .await
+        .expect("initialize test Objects store");
         execution_index
             .upsert_execution_record(test_execution(
                 "exec-delete",

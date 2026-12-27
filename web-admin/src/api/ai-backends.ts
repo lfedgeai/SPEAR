@@ -10,24 +10,18 @@ export type AiBackendDesiredState = 'enabled' | 'disabled'
 export type AiBackendHosting = 'remote' | 'local'
 export type AiBackendManagementMode = 'sms_remote' | 'sms_local'
 export type AiBackendNodeStatus =
-  | 'pending'
-  | 'reconciling'
-  | 'ready'
-  | 'degraded'
-  | 'error'
-  | 'disabled'
-  | 'unspecified'
+  'pending' | 'reconciling' | 'ready' | 'degraded' | 'error' | 'disabled' | 'unspecified'
 
 export type AiBackendSpec = {
   name: string
-  kind: string
+  api_profile: string
   operations: string[]
   features: string[]
   transports: string[]
   weight: number
   priority: number
   base_url: string
-  provider: string
+  provider_name: string
   model: string
   credential_ref?: string | null
   origin: number
@@ -37,10 +31,10 @@ export type AiBackendSpec = {
 export type AiBackendSummary = {
   backend_id: string
   display_name: string
-  provider: string
+  provider_name: string
   model: string
   hosting: AiBackendHosting | 'unspecified'
-  backend_kind: string
+  api_profile: string
   desired_state: AiBackendDesiredState | 'unspecified'
   management_mode: AiBackendManagementMode | 'unspecified'
   credential_ref?: string | null
@@ -98,7 +92,7 @@ export type AiModelViewInstance = {
 }
 
 export type AiModelView = {
-  provider: string
+  provider_name: string
   model: string
   hosting: AiBackendHosting | 'unspecified'
   backend_ids: string[]
@@ -124,7 +118,7 @@ export type ListAiBackendsParams = {
   q?: string
   hosting?: AiBackendHosting
   desired_state?: AiBackendDesiredState
-  provider?: string
+  provider_name?: string
   model?: string
 }
 
@@ -149,24 +143,31 @@ export type AiBackendPreflightNodeResult = {
   details:
     | {
         kind: 'local_model'
-        source_kind?: string | null
-        effective_model_path?: string | null
-        model_path_exists: boolean
-        final_url?: string | null
-        http_status?: number | null
-        content_length?: number | null
+        source:
+          | { source_kind: 'unavailable' }
+          | { source_kind: 'model_path'; effective_model_path: string }
+          | {
+              source_kind: 'model_url'
+              effective_model_path: string
+              final_url: string
+              http_status: number
+              content_length?: number | null
+            }
       }
     | {
         kind: 'remote_provider'
-        provider: string
-        phase: string
-        error_code?: string | null
-        resolved_endpoint?: string | null
-        http_status?: number | null
-        provider_code?: string | null
-        checks: Array<{ name: string; ok: boolean }>
-        auth_valid?: boolean | null
-        model_accessible?: boolean | null
+        result: {
+          provider_name: string
+          api_profile: string
+          phase: string
+          error_code?: string | null
+          resolved_endpoint?: string | null
+          http_status?: number | null
+          provider_code?: string | null
+          checks: Array<{ name: string; ok: boolean }>
+          auth_valid?: boolean | null
+          model_accessible?: boolean | null
+        }
       }
   message: string
 }
@@ -218,16 +219,16 @@ export type ListAiModelViewsParams = {
   q?: string
   hosting?: AiBackendHosting
   status?: 'available' | 'unavailable'
-  provider?: string
+  provider_name?: string
   model?: string
 }
 
 export type WriteAiBackendInput = {
   display_name: string
-  provider: string
+  provider_name: string
   model: string
   hosting: AiBackendHosting
-  backend_kind: string
+  api_profile: string
   management_mode?: AiBackendManagementMode
   credential_ref?: string
   desired_state?: AiBackendDesiredState
@@ -247,7 +248,7 @@ export type WriteAiBackendInput = {
 
 export type AiBackendLocalInput =
   | {
-      provider_family: 'llamacpp'
+      runtime: 'llamacpp'
       config: {
         model_url?: string
         model_path?: string
@@ -263,35 +264,26 @@ export type AiBackendLocalInput =
       }
     }
   | {
-      provider_family: 'vllm'
+      runtime: 'vllm'
       config: {
         mode?: string
         managed_externally?: boolean
       }
     }
 
-export type AiBackendRemoteInput =
-  | {
-      provider_family: 'openai'
-      config: {
-        base_url?: string
-        credential_ref?: string
-        operations?: string[]
-        features?: string[]
-        transports?: string[]
-      }
-    }
-  | {
-      provider_family: 'ollama'
-      config: {
-        base_url?: string
-        operations?: string[]
-        features?: string[]
-        transports?: string[]
-      }
-    }
-
 export type WriteAiBackendLocalInput = AiBackendLocalInput
+
+// All remote profiles share endpoint settings; identity lives on the backend.
+// 所有远端 profile 共享 endpoint 设置，身份仅存放于 backend。
+export type AiBackendRemoteInput = {
+  config: {
+    base_url?: string | null
+    credential_ref?: string | null
+    operations?: string[]
+    features?: string[]
+    transports?: string[]
+  }
+}
 
 export type WriteAiBackendRemoteInput = AiBackendRemoteInput
 
@@ -323,7 +315,7 @@ export function listAiBackends(params?: ListAiBackendsParams) {
       q: params?.q,
       hosting: params?.hosting,
       desired_state: params?.desired_state,
-      provider: params?.provider,
+      provider_name: params?.provider_name,
       model: params?.model,
     }),
   )
@@ -334,7 +326,9 @@ export function listAiBackends(params?: ListAiBackendsParams) {
  * 按 id 获取单个统一 AI backend。
  */
 export function getAiBackend(backendId: string) {
-  return fetchJson<GetAiBackendResponse>(buildAdminPath(`/ai-backends/${encodeURIComponent(backendId)}`))
+  return fetchJson<GetAiBackendResponse>(
+    buildAdminPath(`/ai-backends/${encodeURIComponent(backendId)}`),
+  )
 }
 
 /**
@@ -393,10 +387,7 @@ export function deleteAiBackend(backendId: string) {
  * Change one backend desired state.
  * 修改单个 backend 的期望状态。
  */
-export function setAiBackendDesiredState(
-  backendId: string,
-  desired_state: AiBackendDesiredState,
-) {
+export function setAiBackendDesiredState(backendId: string, desired_state: AiBackendDesiredState) {
   return fetchJson<MutationAiBackendResponse>(
     buildAdminPath(`/ai-backends/${encodeURIComponent(backendId)}/desired-state`),
     {
@@ -411,10 +402,7 @@ export function setAiBackendDesiredState(
  * List placements, optionally filtered by backend or node.
  * 列出 placement，可按 backend 或节点过滤。
  */
-export function listAiBackendPlacements(params?: {
-  backend_id?: string
-  node_uuid?: string
-}) {
+export function listAiBackendPlacements(params?: { backend_id?: string; node_uuid?: string }) {
   return fetchJson<ListAiBackendPlacementsResponse>(
     buildAdminPath(`/ai-backend-placements${buildQueryString(params || {})}`),
   )
@@ -477,7 +465,7 @@ export function listAiModelViews(params?: ListAiModelViewsParams) {
       q: params?.q,
       hosting: params?.hosting,
       status: params?.status,
-      provider: params?.provider,
+      provider_name: params?.provider_name,
       model: params?.model,
     }),
   )

@@ -7,9 +7,9 @@
 在 CChat 中，`model` 来自会话参数：
 
 - WASM guest 通过 `cchat_ctl(SET_PARAM)` 设置 `{"key":"model","value":"..."}`
-- 或者 WASM-C 示例（`samples/wasm-c/chat_completion.c`）在编译期选择并调用 `sp_cchat_set_param_string(fd, "model", model)`
+- 或者 WASM-C 示例（`examples/guests/c/chat_completion.c`）在编译期选择并调用 `sp_cchat_set_param_string(fd, "model", model)`
 
-归一化逻辑会把 `model` 写入 `CanonicalRequestEnvelope.payload`，用于后续路由与 backend 调用。
+归一化逻辑会把 `model` 写入 `AiRequest.payload`，用于后续路由与 backend 调用。
 
 ## 2. backend.model 绑定（model-bound backend）
 
@@ -18,7 +18,8 @@
 ```toml
 [[spearlet.ai.backends]]
 name = "openai-chat"
-kind = "chat_http"
+api_profile = "chat_http"
+provider_name = "openai"
 base_url = "https://api.openai.com/v1"
 hosting = "remote"
 model = "gpt-4o-mini"

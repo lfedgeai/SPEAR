@@ -1,5 +1,7 @@
 # SMS术语说明 / SMS Terminology
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 什么是SMS？ / What is SMS?
 
 **SMS**是**SPEAR Metadata Server**（SPEAR元数据服务器）的缩写。
@@ -26,7 +28,7 @@ The SPEAR Metadata Server (SMS) is a core component of the SPEAR system that pro
 1. **SMS服务 / SmsService**: 主要的gRPC服务实现
 2. **节点注册表 / NodeRegistry**: 节点信息管理
 3. **节点资源注册表 / NodeResourceRegistry**: 资源信息管理
-4. **KV存储层 / KV Storage Layer**: 可插拔的存储后端（内存、Sled、RocksDB）
+4. **KV存储层 / KV Storage Layer**: 可插拔的存储后端（内存、RocksDB）
 5. **HTTP网关 / HTTP Gateway**: 带有OpenAPI文档的REST API网关
 
 ### 代码中的使用 / Usage in Code
@@ -48,7 +50,7 @@ These all refer to the **SPEAR Metadata Server** functionality.
 
 - [统一KV架构](./unified-kv-architecture-zh.md) - SMS使用的存储架构
 - [KV抽象层](./kv-abstraction-zh.md) - 存储接口文档
-- [KV工厂模式](./kv-factory-pattern-zh.md) - 存储后端工厂模式
+- [KV工厂模式](./kv-factory-pattern-zh.md) - 历史存储工厂背景说明
 
 ## 配置 / Configuration
 
@@ -60,6 +62,6 @@ SMS can be configured through:
 - 环境变量 / Environment variables
 - 命令行参数 / Command-line arguments
 
-参见`example-config.toml`获取配置示例。
+参见 `config/sms/config.toml` 与 [CLI 配置指南](./cli-configuration-zh.md) 获取当前配置示例。
 
-See `example-config.toml` for configuration examples.
+Current SMS configuration uses TOML config files, selected environment variables, and CLI overrides.

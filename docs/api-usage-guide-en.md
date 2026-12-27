@@ -130,33 +130,18 @@ curl http://localhost:8080/api/v1/nodes/93f9a7ca-e033-4bb7-8b5a-c0899f9a52b8
 }
 ```
 
-## Execution Stream API
+## Console Endpoint Stream API
 
-These endpoints are used to establish a bidirectional WebSocket stream for a specific execution.
+Public Console connectivity now supports bidirectional WebSocket streams only by endpoint.
 
-### 1. Create Stream Session (Recommended)
+### 1. WebSocket Stream (Data Plane)
 
-**Endpoint**: `POST /api/v1/executions/{execution_id}/streams/session`
-
-**Usage**: Returns a short-lived token and a `ws_url` that clients can directly connect to.
-
-**Response Example**:
-```json
-{
-  "execution_id": "exec-123",
-  "token": "<short-lived-token>",
-  "ws_url": "ws://localhost:8080/api/v1/executions/exec-123/streams/ws?token=<short-lived-token>",
-  "expires_in_ms": 60000
-}
-```
-
-### 2. WebSocket Stream (Data Plane)
-
-**Endpoint**: `GET /api/v1/executions/{execution_id}/streams/ws?token=...`
+**Endpoint**: `GET /e/{endpoint}/ws`
 
 **Notes**:
-- Clients SHOULD call `streams/session` first and then connect using the returned `ws_url`.
+- Clients connect directly to the endpoint WebSocket; public `execution_id`-based `streams/session` is no longer supported.
 - Each WebSocket binary message is one SSF frame.
+- SMS still binds the endpoint session to a selected execution internally; execution `/streams/ws` remains an SMS-to-spearlet internal bridge.
 
 ### 5. Delete Node
 

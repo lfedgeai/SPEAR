@@ -12,11 +12,14 @@ use crate::proto::sms::backend_registry_service_client::BackendRegistryServiceCl
 use crate::proto::sms::{
     BackendInfo, BackendStatus, NodeBackendSnapshot, ReportNodeBackendsRequest,
 };
-use crate::spearlet::ai::backend_assembly::backend_spec_from_config;
+use crate::spearlet::ai::backend_assembly::{
+    backend_spec_from_config, backend_spec_from_typed_config, build_adapter_from_spec,
+    verify_backend_spec_for_runtime,
+};
 use crate::spearlet::ai::credential_resolver::{CredentialResolution, CredentialResolver};
 use crate::spearlet::ai::dynamic_backend_registry::global_dynamic_backends;
 use crate::spearlet::ai::dynamic_backend_registry::DynamicBackendSource;
-use crate::spearlet::config::SpearletConfig;
+use crate::spearlet::config::{AiBackendConfig, SpearletConfig};
 use crate::spearlet::controller::Controller;
 
 #[derive(Clone, Debug, Default)]
@@ -59,39 +62,17 @@ impl BackendReporterService {
     pub fn shutdown(&self) {
         self.cancel.cancel();
     }
-
-    pub fn start(&self) {
-        let config = self.config.clone();
-        let sms_channel = self.sms_channel.clone();
-        let trigger = self.trigger.clone();
-        let cancel = self.cancel.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                report_loop(config, sms_channel, trigger, cancel).await;
-            });
-            return;
-        }
-
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            if let Ok(rt) = rt {
-                rt.block_on(async move {
-                    report_loop(config, sms_channel, trigger, cancel).await;
-                });
-            }
-        });
-    }
 }
 
+#[async_trait::async_trait]
 impl Controller for BackendReporterService {
     fn name(&self) -> &'static str {
         "backend_reporter"
     }
 
-    fn start(&self) {
-        BackendReporterService::start(self)
+    async fn serve(&self) -> std::io::Result<()> {
+        tokio::select! { biased; _ = self.cancel.cancelled() => {}, _ = report_loop(self.config.clone(), self.sms_channel.clone(), self.trigger.clone(), self.cancel.clone()) => {} }
+        Ok(())
     }
 
     fn shutdown(&self) {
@@ -125,6 +106,13 @@ fn build_backend_info_list(cfg: &SpearletConfig) -> Vec<BackendInfo> {
             }
         }
 
+        if reason.is_empty() {
+            if let Err(error) = validate_reportable_backend_config(b, &resolver) {
+                status = BackendStatus::Unavailable as i32;
+                reason = error;
+            }
+        }
+
         let spec = backend_spec_from_config(b);
         out.push(BackendInfo {
             spec: Some(spec),
@@ -134,6 +122,27 @@ fn build_backend_info_list(cfg: &SpearletConfig) -> Vec<BackendInfo> {
     }
 
     out
+}
+
+fn validate_reportable_backend_config(
+    backend: &AiBackendConfig,
+    resolver: &CredentialResolver,
+) -> Result<(), String> {
+    let typed_view = backend.typed_view().map_err(|error| {
+        format!(
+            "backend '{}' failed typed config validation: {error}",
+            backend.name.trim()
+        )
+    })?;
+    let spec = backend_spec_from_typed_config(&typed_view);
+    verify_backend_spec_for_runtime(&spec)?;
+    if build_adapter_from_spec(&spec, Some(resolver), true).is_none() {
+        return Err(format!(
+            "backend '{}' cannot be assembled by runtime for provider_name '{}' and api_profile '{}'",
+            spec.name, spec.provider_name, spec.api_profile
+        ));
+    }
+    Ok(())
 }
 
 fn collect_reportable_backends(cfg: &SpearletConfig) -> Vec<BackendInfo> {
@@ -239,7 +248,7 @@ async fn report_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai_backend_types::BACKEND_FAMILY_CHAT_HTTP;
+    use crate::ai_backend_types::API_PROFILE_OPENAI_CHAT_HTTP;
     use crate::proto::sms::{BackendHosting, BackendOrigin, BackendSpec, CredentialMaterial};
     use crate::spearlet::config::AiBackendConfig;
 
@@ -247,14 +256,14 @@ mod tests {
         BackendInfo {
             spec: Some(BackendSpec {
                 name: name.to_string(),
-                kind: kind.to_string(),
+                api_profile: kind.to_string(),
                 operations: vec!["chat_completions".to_string()],
                 features: vec![],
                 transports: vec!["http".to_string()],
                 weight: 100,
                 priority: 0,
                 base_url: "https://example.com/v1".to_string(),
-                provider: String::new(),
+                provider_name: String::new(),
                 model: String::new(),
                 hosting: BackendHosting::Remote as i32,
                 credential_ref: String::new(),
@@ -271,12 +280,12 @@ mod tests {
         let mut cfg = SpearletConfig::default();
         cfg.ai.backends.push(AiBackendConfig {
             name: "static-openai".to_string(),
-            kind: BACKEND_FAMILY_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: None,
-            provider: None,
+            provider_name: None,
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -291,7 +300,7 @@ mod tests {
             DynamicBackendSource::AiControlPlane,
             vec![mk_backend(
                 "cp-remote",
-                BACKEND_FAMILY_CHAT_HTTP,
+                API_PROFILE_OPENAI_CHAT_HTTP,
                 BackendOrigin::Sms,
             )],
         );
@@ -329,12 +338,12 @@ mod tests {
         let mut cfg = SpearletConfig::default();
         cfg.ai.backends.push(AiBackendConfig {
             name: "openai-chat".to_string(),
-            kind: BACKEND_FAMILY_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai-default".to_string()),
-            provider: None,
+            provider_name: None,
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -351,5 +360,60 @@ mod tests {
             .status_reason
             .contains("credential_ref 'openai-default' is disabled"));
         store.clear();
+    }
+
+    #[test]
+    fn build_backend_info_list_preserves_custom_provider_identity() {
+        let mut cfg = SpearletConfig::default();
+        cfg.ai.backends.push(AiBackendConfig {
+            name: "qwen-rt-asr".to_string(),
+            api_profile: "rt_asr_qwen_ws".to_string(),
+            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
+            hosting: Some("remote".to_string()),
+            model: Some("qwen3-asr-flash-realtime".to_string()),
+            credential_ref: None,
+            provider_name: Some("custom-asr-proxy".to_string()),
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["speech_to_text".to_string()],
+            features: vec![],
+            transports: vec!["websocket".to_string()],
+        });
+
+        let infos = build_backend_info_list(&cfg);
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].status, BackendStatus::Available as i32);
+        assert_eq!(
+            infos[0].spec.as_ref().unwrap().provider_name,
+            "custom-asr-proxy"
+        );
+    }
+
+    #[test]
+    fn build_backend_info_list_reports_operation_api_profile_mismatch_as_unavailable() {
+        let mut cfg = SpearletConfig::default();
+        cfg.ai.backends.push(AiBackendConfig {
+            name: "qwen-rt-asr".to_string(),
+            api_profile: "rt_asr_qwen_ws".to_string(),
+            base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1".to_string(),
+            hosting: Some("remote".to_string()),
+            model: Some("qwen3-asr-flash-realtime".to_string()),
+            credential_ref: None,
+            provider_name: Some("qwen".to_string()),
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["chat_completions".to_string()],
+            features: vec![],
+            transports: vec!["websocket".to_string()],
+        });
+
+        let infos = build_backend_info_list(&cfg);
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].status, BackendStatus::Unavailable as i32);
+        assert!(infos[0].status_reason.contains("requires operations"));
     }
 }

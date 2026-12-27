@@ -1,5 +1,7 @@
 # SMS Runtime API Cleanup
 
+> Historical cleanup note. The API cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets instance/execution presentation logic in SMS Web Admin:
@@ -34,6 +36,7 @@ After the change:
 - `web_admin.rs` focuses more on control flow and RPC sequencing
 - `runtime_api.rs` owns runtime-facing admin response models
 - legacy runtime JSON presenters are removed from `presenter.rs`
+- bounded instance execution history responses also surface retention metadata, so Admin no longer presents the per-instance hot "recent executions" index as if it were guaranteed-complete history
 
 ## Benefits
 

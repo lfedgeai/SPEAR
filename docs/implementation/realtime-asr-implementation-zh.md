@@ -4,6 +4,16 @@
 
 ## 0. 关联文档与代码入口
 
+### 当前运行时边界
+
+[实时驱动](../../src/spearlet/execution/ai/realtime/mod.rs) 负责连接初始化及两个 I/O
+future，不创建子任务，也不依赖 FD 表。
+[host 桥接层](../../src/spearlet/execution/host_api/rtasr/websocket.rs) 提供现有有界队列
+和就绪状态，runtime 任务作用域负责调度及取消。
+CONNECT 在路由和初始化尚未完成时返回；收到会话确认后才进入 Connected。
+关闭 FD 会取消初始化及读写双方，会话保持实例生命周期。
+参见[已实施范围与剩余工作](../ai-async-invocation-proposal-zh.md)。
+
 ### 0.1 规范/设计文档
 
 - 通用 fd/epoll 子系统：`docs/api/spear-hostcall/fd-epoll-subsystem-zh.md`
@@ -15,7 +25,7 @@
 - fd/epoll 基础类型：`src/spearlet/execution/hostcall/types.rs`
 - fd table（epoll watcher、fd_ctl、ep_wait 算法）：`src/spearlet/execution/hostcall/fd_table.rs`
 - cchat（基于 fd + epoll 的先例）：`src/spearlet/execution/host_api.rs`
-- WASM hostcalls glue（当前已有 cchat + spear_epoll_* + spear_fd_ctl）：`src/spearlet/execution/runtime/wasm_hostcalls.rs`
+- WASM hostcalls glue（当前已有 cchat + spear_epoll_* + spear_fd_ctl）：`src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`
 - legacy Go Realtime ASR（实现参考）：`legacy/spearlet/stream/rt_asr.go`
 - Mic 采集实现文档（mic_fd）：`docs/implementation/mic-fd-implementation-zh.md`
 - LLM 凭据与 credential_ref：`docs/implementation/llm-credentials-implementation-zh.md`
@@ -118,7 +128,7 @@ epoll 相关：
   - `RtAsrState`、状态机、队列、背压
   - transport 抽象（stub/ws）
 - `src/spearlet/execution/hostcall/memory.rs`
-  - 线性内存读写工具（复用 `wasm_hostcalls.rs` 现有 mem_read/mem_write 代码）
+  - 线性内存读写工具（复用 `wasmedge_hostcalls_impl.rs` 现有 mem_read/mem_write 代码）
 - `src/spearlet/execution/hostcall/errno.rs`
   - errno 与 buffer-too-small 统一策略
 
@@ -182,7 +192,7 @@ rtasr 的 read/write 以及后台任务在修改队列/状态后必须：
 - `FdKind::RtAsr`
 - `FdInner::RtAsr(...)`
 
-## 6. wasm_hostcalls.rs：ABI glue（需要新增）
+## 6. wasmedge_hostcalls_impl.rs：ABI glue（需要新增）
 
 参考 `cchat_*` 的实现方式，为 rtasr 增加：
 
@@ -337,7 +347,8 @@ Provider 支持：
 
     [[spearlet.ai.backends]]
     name = "qwen-live"
-    kind = "rt_asr_qwen_ws"
+    api_profile = "rt_asr_qwen_ws"
+    provider_name = "qwen"
     base_url = "https://maas.qianwenaiapi.com/compatible-mode/v1"
     credential_ref = "qwen_live"
     ops = ["speech_to_text"]
@@ -389,6 +400,11 @@ Provider 支持：
   `conversation.item.input_audio_transcription.text` 事件，其中包含 `text + stash`；
   最终可见 transcript 还需要在后续 `Completed(transcript)` 事件到来时补齐，而不能
   只按 OpenAI 的 delta-only 语义来消费。
+- 对 Rust 版 voice chat sample 来说，如果下游 chat completion 没有返回可见的
+  assistant 文本，现在会在面向用户的文本流里静默跳过，而不是再提交一个空的
+  assistant turn。sample 仍会记录
+  `chat completion returned empty assistant content` 日志；如果某一轮看起来“没有任何回复”，
+  通常说明 RTASR 已经成功，真正返回空白的是后续 chat backend。
 
 ## 12. 实施步骤（建议按阶段合并 PR）
 
@@ -402,7 +418,7 @@ Provider 支持：
 
 ### Phase 2：WASM hostcalls glue
 
-- 在 `wasm_hostcalls.rs` 注册 `rtasr_*`
+- 在 `wasmedge_hostcalls_impl.rs` 注册 `rtasr_*`
 - 复用内存读写 helper
 
 验收：WAT link test 通过；guest 能编译导入。

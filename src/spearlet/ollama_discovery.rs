@@ -6,7 +6,7 @@ use reqwest::Url;
 use serde::Deserialize;
 
 use crate::spearlet::config::{AiBackendConfig, SpearletConfig};
-use crate::spearlet::execution::ai::backends::KIND_OLLAMA_CHAT;
+use crate::spearlet::execution::ai::backends::API_PROFILE_OLLAMA_CHAT_HTTP;
 
 #[derive(Debug, Deserialize)]
 struct OllamaPsResponse {
@@ -69,12 +69,12 @@ pub async fn maybe_import_ollama_serving_models(cfg: &mut SpearletConfig) -> Res
 
         cfg.ai.backends.push(AiBackendConfig {
             name: derived,
-            kind: KIND_OLLAMA_CHAT.to_string(),
+            api_profile: API_PROFILE_OLLAMA_CHAT_HTTP.to_string(),
             base_url: discovery.base_url.clone(),
             hosting: Some("local".to_string()),
             model: Some(model),
             credential_ref: None,
-            provider: Some("ollama".to_string()),
+            provider_name: Some("ollama".to_string()),
             origin: Some("local_controller".to_string()),
             deployment_id: None,
             weight: discovery.default_weight,
@@ -222,7 +222,11 @@ mod tests {
 
         let n = maybe_import_ollama_serving_models(&mut cfg).await.unwrap();
         assert_eq!(n, 2);
-        assert!(cfg.ai.backends.iter().any(|b| b.kind == KIND_OLLAMA_CHAT));
+        assert!(cfg
+            .ai
+            .backends
+            .iter()
+            .any(|b| b.api_profile == API_PROFILE_OLLAMA_CHAT_HTTP));
         assert!(cfg
             .ai
             .backends

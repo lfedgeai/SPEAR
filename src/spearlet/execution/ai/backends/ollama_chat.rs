@@ -3,18 +3,16 @@ use std::time::Duration;
 
 use crate::spearlet::execution::ai::backends::http_json::{
     build_backend_response_metadata, build_json_payload_response, ensure_chat_operation,
-    filtered_chat_params, insert_tools_if_any, join_url, parse_json_response_body,
-    post_json_blocking, require_non_empty_field, upstream_status_error,
+    filtered_chat_params, insert_tools_if_any, join_url, parse_json_response_body, post_json,
+    require_non_empty_field, upstream_status_error,
 };
 use crate::spearlet::execution::ai::backends::BackendAdapter;
-use crate::spearlet::execution::ai::ir::{
-    CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope, Operation, Payload,
-};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError, Operation, Payload};
 
 pub struct OllamaChatBackendAdapter {
     name: String,
-    provider: Option<String>,
-    adapter_kind: Option<String>,
+    provider_name: Option<String>,
+    api_profile: Option<String>,
     base_url: String,
     fixed_model: Option<String>,
 }
@@ -27,24 +25,26 @@ impl OllamaChatBackendAdapter {
     ) -> Self {
         Self {
             name: name.into(),
-            provider: Some("ollama".to_string()),
-            adapter_kind: Some("ollama_chat".to_string()),
+            provider_name: None,
+            api_profile: Some("ollama_chat".to_string()),
             base_url: base_url.into(),
             fixed_model,
         }
     }
 
+    /// Vendor identity comes from configuration, not the Ollama wire protocol.
+    /// 厂商身份来自配置，不从 Ollama 线协议推断。
     pub fn with_backend_identity(
         mut self,
-        provider: Option<String>,
-        adapter_kind: Option<String>,
+        provider_name: Option<String>,
+        api_profile: Option<String>,
     ) -> Self {
-        self.provider = normalize_optional_string(provider);
-        self.adapter_kind = normalize_optional_string(adapter_kind);
+        self.provider_name = normalize_optional_string(provider_name);
+        self.api_profile = normalize_optional_string(api_profile);
         self
     }
 
-    fn build_chat_body(&self, req: &CanonicalRequestEnvelope) -> Result<Value, CanonicalError> {
+    fn build_chat_body(&self, req: &AiRequest) -> Result<Value, CanonicalError> {
         let Payload::ChatCompletions(p) = &req.payload else {
             return Err(CanonicalError {
                 code: "invalid_request".to_string(),
@@ -95,7 +95,7 @@ impl OllamaChatBackendAdapter {
 
     fn to_openai_chat_completion(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         model: String,
         assistant_content: String,
     ) -> Value {
@@ -129,67 +129,67 @@ impl BackendAdapter for OllamaChatBackendAdapter {
         &self.name
     }
 
-    fn invoke(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<CanonicalResponseEnvelope, CanonicalError> {
-        ensure_chat_operation(req, "ollama_chat supports chat_completions only")?;
+    fn invoke<'a>(&'a self, req: &'a AiRequest) -> super::InvocationFuture<'a> {
+        Box::pin(async move {
+            ensure_chat_operation(req, "ollama_chat supports chat_completions only")?;
 
-        let body_json = self.build_chat_body(req)?;
-        let model = body_json
-            .get("model")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let model = require_non_empty_field(req.operation.clone(), &model, "model")?;
+            let body_json = self.build_chat_body(req)?;
+            let model = body_json
+                .get("model")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let model = require_non_empty_field(req.operation.clone(), &model, "model")?;
 
-        let body_bytes = serde_json::to_vec(&body_json).map_err(|e| CanonicalError {
-            code: "serialization".to_string(),
-            message: e.to_string(),
-            retryable: false,
-            operation: Some(req.operation.clone()),
-        })?;
+            let body_bytes = serde_json::to_vec(&body_json).map_err(|e| CanonicalError {
+                code: "serialization".to_string(),
+                message: e.to_string(),
+                retryable: false,
+                operation: Some(req.operation.clone()),
+            })?;
 
-        let url = join_url(&self.base_url, "api/chat");
-        let timeout = req.timeout_ms.map(Duration::from_millis);
-        let resp = post_json_blocking(Operation::ChatCompletions, url, body_bytes, timeout, None)?;
+            let url = join_url(&self.base_url, "api/chat");
+            let timeout = req.timeout_ms.map(Duration::from_millis);
+            let resp =
+                post_json(Operation::ChatCompletions, url, body_bytes, timeout, None).await?;
 
-        let status_u16 = resp.status as u16;
-        let ok = (200..300).contains(&status_u16);
-        let parsed = parse_json_response_body(req.operation.clone(), resp.status, &resp.body)?;
+            let status_u16 = resp.status as u16;
+            let ok = (200..300).contains(&status_u16);
+            let parsed = parse_json_response_body(req.operation.clone(), resp.status, &resp.body)?;
 
-        if !ok {
-            let extra = Self::extract_error_message(&parsed);
-            return Err(upstream_status_error(
-                req.operation.clone(),
-                resp.status,
-                extra,
-            ));
-        }
+            if !ok {
+                let extra = Self::extract_error_message(&parsed);
+                return Err(upstream_status_error(
+                    req.operation.clone(),
+                    resp.status,
+                    extra,
+                ));
+            }
 
-        let assistant_content = parsed
-            .get("message")
-            .and_then(|m| m.get("content"))
-            .and_then(|c| c.as_str())
-            .unwrap_or("")
-            .to_string();
-        let openai_like = self.to_openai_chat_completion(req, model.clone(), assistant_content);
-        let backend_meta = build_backend_response_metadata(
-            &self.name,
-            self.provider.as_deref(),
-            self.adapter_kind.as_deref(),
-            openai_like.get("model").and_then(|value| value.as_str()),
-            Some(&self.base_url),
-            None,
-        );
+            let assistant_content = parsed
+                .get("message")
+                .and_then(|m| m.get("content"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("")
+                .to_string();
+            let openai_like = self.to_openai_chat_completion(req, model.clone(), assistant_content);
+            let backend_meta = build_backend_response_metadata(
+                &self.name,
+                self.provider_name.as_deref(),
+                self.api_profile.as_deref(),
+                openai_like.get("model").and_then(|value| value.as_str()),
+                Some(&self.base_url),
+                None,
+            );
 
-        Ok(build_json_payload_response(
-            req,
-            &self.name,
-            openai_like,
-            resp.body,
-            Some(backend_meta),
-        ))
+            Ok(build_json_payload_response(
+                req,
+                &self.name,
+                openai_like,
+                resp.body,
+                Some(backend_meta),
+            ))
+        })
     }
 }
 
@@ -208,12 +208,12 @@ mod tests {
     use std::collections::HashMap;
     use tokio::net::TcpListener;
 
-    fn chat_req(model: &str) -> CanonicalRequestEnvelope {
+    fn chat_req(model: &str) -> AiRequest {
         use crate::spearlet::execution::ai::ir::{
             ChatCompletionsPayload, ChatMessage, RoutingHints,
         };
 
-        CanonicalRequestEnvelope {
+        AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -257,14 +257,14 @@ mod tests {
         format!("http://{}", addr)
     }
 
-    #[test]
-    fn test_missing_model_is_error() {
+    #[tokio::test]
+    async fn test_missing_model_is_error() {
         let adapter = OllamaChatBackendAdapter::new("o", "http://127.0.0.1:11434", None);
         let mut req = chat_req("");
         if let Payload::ChatCompletions(p) = &mut req.payload {
             p.model = "".to_string();
         }
-        let err = adapter.invoke(&req).unwrap_err();
+        let err = adapter.invoke(&req).await.unwrap_err();
         assert_eq!(err.code, "invalid_request");
     }
 
@@ -273,10 +273,7 @@ mod tests {
         let base = start_mock_chat().await;
         let adapter = OllamaChatBackendAdapter::new("o", base, Some("llama3".to_string()));
         let req = chat_req("ignored");
-        let resp = tokio::task::spawn_blocking(move || adapter.invoke(&req))
-            .await
-            .unwrap()
-            .unwrap();
+        let resp = adapter.invoke(&req).await.unwrap();
         let v = match resp.result {
             ResultPayload::Payload(v) => v,
             _ => panic!("unexpected"),

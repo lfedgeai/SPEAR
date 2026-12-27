@@ -1,0 +1,486 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>行为入口 · 源码定位</title>
+<style>body{max-width:950px;margin:auto;padding:1rem;font:16px system-ui;color:#173d41}pre{overflow:auto;background:#f3f6f3;padding:1em}section:target{border-top:4px solid #16725e}a{color:#076653}</style>
+<h1>行为入口 · 源码定位</h1>
+<section id="projectRpc-0"><h2>删除项目</h2><a href="spear-atlas-zh.html#projectRpc">← ProjectService</a> · <a href="../../src/sms/project_rpc.rs">src/sms/project_rpc.rs:90</a><pre>   90      async fn delete_project(
+   91          &amp;self,
+   92          request: Request&lt;DeleteProjectRequest&gt;,
+   93      ) -&gt; Result&lt;Response&lt;DeleteProjectResponse&gt;, Status&gt; {
+   94          let id = request.into_inner().project_id;
+   95          // The same lock covers task registration and child creation through persistence.
+   96          // 同一锁覆盖 task 注册与子项目创建直到持久化完成。
+   97          let _guard = self.projects.membership.write().await;
+   98          self.projects.get(&amp;id).await?;
+   99          let tasks = self
+  100              .task_queries()
+  101              .snapshots()
+  102              .await
+  103              .map_err(Status::from)?;
+  104          if tasks.iter().any(|task| task.project_id == id) {
+  105              return Err(Status::failed_precondition(&quot;Project still contains tasks&quot;));
+  106          }
+  107          if self
+  108              .projects
+  109              .list()
+  110              .await?
+  111              .iter()
+  112              .any(|p| p.parent_project_id == id)
+  113          {
+  114              return Err(Status::failed_precondition(
+  115                  &quot;Project still contains subprojects&quot;,
+  116              ));
+  117          }
+  118          self.project_fs.ensure_empty(&amp;id).await?;
+  119          self.projects.delete_unreferenced(&amp;id).await?;
+  120          Ok(Response::new(DeleteProjectResponse { success: true }))
+  121      }</pre></section>
+<section id="projectRpc-1"><h2>含 Task 则拒绝</h2><a href="spear-atlas-zh.html#projectRpc">← ProjectService</a> · <a href="../../src/sms/tasks/queries.rs">src/sms/tasks/queries.rs:52</a><pre>   52      pub(crate) async fn snapshots(&amp;self) -&gt; Result&lt;Vec&lt;Task&gt;, SmsError&gt; {
+   53          self.task_repository.list_tasks().await
+   54      }</pre></section>
+<section id="projectRpc-2"><h2>含子项目则拒绝</h2><a href="spear-atlas-zh.html#projectRpc">← ProjectService</a> · <a href="../../src/sms/projects.rs">src/sms/projects.rs:88</a><pre>   88      pub(crate) async fn list(&amp;self) -&gt; Result&lt;Vec&lt;Project&gt;, Status&gt; {
+   89          let mut projects = Vec::new();
+   90          for pair in self
+   91              .kv
+   92              .scan_prefix(PREFIX)
+   93              .await
+   94              .map_err(crate::sms::services::error::SmsError::from)
+   95              .map_err(Status::from)?
+   96          {
+   97              projects.push(
+   98                  Project::decode(pair.value.as_slice())
+   99                      .map_err(|_| Status::internal(&quot;Invalid persisted project&quot;))?,
+  100              );
+  101          }
+  102          projects.sort_by(|a, b| a.project_id.cmp(&amp;b.project_id));
+  103          Ok(projects)
+  104      }</pre></section>
+<section id="projectRpc-3"><h2>检查文件树为空</h2><a href="spear-atlas-zh.html#projectRpc">← ProjectService</a> · <a href="../../src/sms/project_fs/service.rs">src/sms/project_fs/service.rs:245</a><pre>  245      pub(crate) async fn ensure_empty(&amp;self, project: &amp;str) -&gt; Result&lt;(), Status&gt; {
+  246          if self.repo.count(project).await? != 0 || self.handles.has_project(project) {
+  247              return Err(Status::failed_precondition(
+  248                  &quot;Project filesystem is not empty or has active handles&quot;,
+  249              ));
+  250          }
+  251          Ok(())
+  252      }</pre></section>
+<section id="projectRpc-4"><h2>通过检查后删除</h2><a href="spear-atlas-zh.html#projectRpc">← ProjectService</a> · <a href="../../src/sms/projects.rs">src/sms/projects.rs:162</a><pre>  162      pub(crate) async fn delete_unreferenced(&amp;self, project_id: &amp;str) -&gt; Result&lt;(), Status&gt; {
+  163          self.get(project_id).await?;
+  164          if !self.files(project_id).await?.files.is_empty() {
+  165              return Err(Status::failed_precondition(
+  166                  &quot;Project still contains file access grants&quot;,
+  167              ));
+  168          }
+  169          self.kv
+  170              .delete(&amp;format!(&quot;project:files:{project_id}&quot;))
+  171              .await
+  172              .map_err(crate::sms::services::error::SmsError::from)
+  173              .map_err(Status::from)?;
+  174          // Empty filesystem settings share the Project lifecycle / 空文件系统配置随 Project 一起删除。
+  175          self.kv
+  176              .delete(&amp;format!(&quot;project:fs:write:{project_id}&quot;))
+  177              .await
+  178              .map_err(crate::sms::services::error::SmsError::from)
+  179              .map_err(Status::from)?;
+  180          self.kv
+  181              .delete(&amp;format!(&quot;{PREFIX}{project_id}&quot;))
+  182              .await
+  183              .map_err(crate::sms::services::error::SmsError::from)
+  184              .map_err(Status::from)?;
+  185          Ok(())
+  186      }</pre></section>
+<section id="pfs-0"><h2>关闭并发布写句柄</h2><a href="spear-atlas-zh.html#pfs">← ProjectFileSystem</a> · <a href="../../src/sms/project_fs/commit.rs">src/sms/project_fs/commit.rs:12</a><pre>   12      pub(crate) async fn close(&amp;self, access: &amp;FsAccessContext, id: &amp;str) -&gt; Result&lt;FileInfo, Status&gt; {
+   13          let handle = self.handles.get(access, id)?;
+   14          let mut state = handle.state.lock().await;
+   15          if state.expires &lt;= Instant::now() {
+   16              return Err(Status::cancelled(&quot;File handle expired&quot;));
+   17          }
+   18          if let HandleBody::Closed(result) = &amp;state.body {
+   19              return Ok(result.clone());
+   20          }
+   21          self.touch(&amp;handle, &amp;mut state)?;
+   22          if matches!(state.body, HandleBody::Read) {
+   23              let result = state.opened_info.clone();
+   24              self.finish(&amp;handle, &amp;mut state, result.clone());
+   25              return Ok(result);
+   26          }
+   27          self.authorize(access, true).await?;
+   28          let HandleBody::Write {
+   29              buffer,
+   30              uploaded,
+   31              base_revision,
+   32          } = &amp;mut state.body
+   33          else {
+   34              return Err(fs_error(&quot;EBADF&quot;));
+   35          };
+   36          let base_revision = *base_revision;
+   37          let bytes = buffer.freeze();
+   38          let size = bytes.len() as u64;
+   39          if !*uploaded {
+   40              tokio::select! {
+   41                  _ = handle.cancel.cancelled() =&gt; return Err(Status::cancelled(&quot;File handle cancelled&quot;)),
+   42                  result = timeout(Duration::from_secs(self.config.close_timeout_secs),
+   43                      self.content.put(&amp;access.project, id, bytes)) =&gt; {
+   44                      result.map_err(|_| Status::deadline_exceeded(&quot;Close upload timed out; retry this handle&quot;))??;
+   45                      *uploaded = true;
+   46                  }
+   47              }
+   48          }
+   49          let membership = self.projects.membership.clone().read_owned().await;
+   50          let lock = self.lock(&amp;access.project);
+   51          let guard = lock.lock_owned().await;
+   52          self.authorize(access, true).await?;
+   53          if handle.cancel.is_cancelled() {
+   54              return Err(Status::cancelled(&quot;File handle cancelled&quot;));
+   55          }
+   56          let current = self.repo.node(&amp;access.project, &amp;state.node.id).await?;
+   57          // Re-read after uncertain KV outcomes instead of replaying append / KV 结果未知时重新读取，不重放 append。
+   58          if let Some(current) = &amp;current {
+   59              if current.last_commit_id == id {
+   60                  self.repo.sync().await?;
+   61                  let path = self.repo.path(&amp;access.project, current).await?;
+   62                  let result = info(&amp;path, Some(current));
+   63                  self.finish(&amp;handle, &amp;mut state, result.clone());
+   64                  return Ok(result);
+   65              }
+   66          }
+   67          let mut node = state.node.clone();
+   68          match base_revision {
+   69              Some(expected) =&gt; {
+   70                  let current = current.ok_or_else(|| Status::aborted(&quot;File was deleted&quot;))?;
+   71                  if current.revision != expected {
+   72                      return Err(Status::aborted(&quot;File version conflict&quot;));
+   73                  }
+   74                  node = current;
+   75                  node.bump()?;
+   76              }
+   77              None =&gt; {
+   78                  if self
+   79                      .repo
+   80                      .child(&amp;access.project, &amp;node.parent_id, &amp;node.name)
+   81                      .await?
+   82                      .is_some()
+   83                  {
+   84                      return Err(Status::already_exists(&quot;File name was created concurrently&quot;));
+   85                  }
+   86                  if self.repo.count(&amp;access.project).await? &gt;= self.config.max_nodes {
+   87                      return Err(Status::resource_exhausted(&quot;Filesystem node limit exceeded&quot;));
+   88                  }
+   89              }
+   90          }
+   91          let Entry::File {
+   92              content_revision,
+   93              content_type,
+   94              ..
+   95          } = &amp;node.entry
+   96          else {
+   97              return Err(fs_error(&quot;EISDIR&quot;));
+   98          };
+   99          let revision = if base_revision.is_some() {
+  100              content_revision
+  101                  .checked_add(1)
+  102                  .ok_or_else(|| Status::out_of_range(&quot;Content version exhausted&quot;))?
+  103          } else {
+  104              1
+  105          };
+  106          node.entry = Entry::File {
+  107              content_key: id.into(),
+  108              size,
+  109              content_type: content_type.clone(),
+  110              content_revision: revision,
+  111          };
+  112          node.last_commit_id = id.into();
+  113          let path = self
+  114              .repo
+  115              .path(&amp;access.project, &amp;node)
+  116              .await
+  117              .map_err(|_| Status::aborted(&quot;Parent directory was removed or depth exceeded&quot;))?;
+  118          self.repo
+  119              .save(&amp;access.project, &amp;node, (membership, guard))
+  120              .await?;
+  121          let result = info(&amp;path, Some(&amp;node));
+  122          self.finish(&amp;handle, &amp;mut state, result.clone());
+  123          Ok(result)
+  124      }</pre></section>
+<section id="pfs-1"><h2>按身份取得句柄</h2><a href="spear-atlas-zh.html#pfs">← ProjectFileSystem</a> · <a href="../../src/sms/project_fs/handles.rs">src/sms/project_fs/handles.rs:158</a><pre>  158      pub fn get(&amp;self, access: &amp;FsAccessContext, id: &amp;str) -&gt; Result&lt;Arc&lt;Handle&gt;, Status&gt; {
+  159          self.entries
+  160              .lock()
+  161              .unwrap()
+  162              .get(id)
+  163              .filter(|s| s.access == *access)
+  164              .cloned()
+  165              .ok_or_else(|| Status::not_found(&quot;Filesystem handle not found&quot;))
+  166      }</pre></section>
+<section id="pfs-2"><h2>未上传则写入正文</h2><a href="spear-atlas-zh.html#pfs">← ProjectFileSystem</a> · <a href="../../src/sms/project_fs/content.rs">src/sms/project_fs/content.rs:57</a><pre>   57      pub(crate) async fn put(
+   58          &amp;self,
+   59          project: &amp;str,
+   60          content: &amp;str,
+   61          bytes: Bytes,
+   62      ) -&gt; Result&lt;(), Status&gt; {
+   63          self.store
+   64              .put(&amp;self.path(project, content), bytes)
+   65              .await
+   66              .map_err(storage_error)
+   67      }</pre></section>
+<section id="pfs-3"><h2>正常写入路径发布元数据</h2><a href="spear-atlas-zh.html#pfs">← ProjectFileSystem</a> · <a href="../../src/sms/project_fs/repository/publication.rs">src/sms/project_fs/repository/publication.rs:6</a><pre>    6      pub(crate) async fn save(
+    7          &amp;self,
+    8          project: &amp;str,
+    9          node: &amp;Node,
+   10          guards: PublicationGuards,
+   11      ) -&gt; Result&lt;(), Status&gt; {
+   12          let bytes = serde_json::to_vec(node)
+   13              .map_err(|_| Status::internal(&quot;Cannot encode filesystem node&quot;))?;
+   14          decode_node(&amp;node_key(project, &amp;node.id), project, &amp;bytes)?;
+   15          self.path(project, node).await?;
+   16          let old = self.node(project, &amp;node.id).await?;
+   17          if self
+   18              .child(project, &amp;node.parent_id, &amp;node.name)
+   19              .await?
+   20              .is_some_and(|existing| existing.id != node.id)
+   21          {
+   22              return Err(Status::already_exists(&quot;Filesystem entry exists&quot;));
+   23          }
+   24          let mut count = self.count(project).await?;
+   25          if old.is_none() {
+   26              count = count
+   27                  .checked_add(1)
+   28                  .filter(|n| *n &lt;= self.config.max_nodes)
+   29                  .ok_or_else(|| Status::resource_exhausted(&quot;Filesystem node limit exceeded&quot;))?;
+   30          }
+   31          let mut mutations = Vec::with_capacity(6);
+   32          if let Some(old) = old {
+   33              mutations.push(KvMutation::Delete(child_key(
+   34                  project,
+   35                  &amp;old.parent_id,
+   36                  &amp;old.name,
+   37              )));
+   38              if let Some(content) = node_content(&amp;old) {
+   39                  mutations.push(KvMutation::Delete(content_key(project, content)));
+   40              }
+   41          }
+   42          if let Some(content) = node_content(node) {
+   43              if self
+   44                  .value(&amp;content_key(project, content))
+   45                  .await?
+   46                  .is_some_and(|id| id != node.id.as_bytes())
+   47              {
+   48                  return Err(Status::data_loss(&quot;Duplicate filesystem content identity&quot;));
+   49              }
+   50              mutations.push(KvMutation::Put(
+   51                  content_key(project, content),
+   52                  node.id.as_bytes().to_vec(),
+   53              ));
+   54          }
+   55          mutations.push(KvMutation::Put(node_key(project, &amp;node.id), bytes));
+   56          mutations.push(KvMutation::Put(
+   57              child_key(project, &amp;node.parent_id, &amp;node.name),
+   58              node.id.as_bytes().to_vec(),
+   59          ));
+   60          mutations.push(KvMutation::Put(
+   61              stats_key(project),
+   62              count.to_string().into_bytes(),
+   63          ));
+   64          self.publish(mutations, guards).await
+   65      }</pre></section>
+<section id="placementService-0"><h2>写入后端放置</h2><a href="spear-atlas-zh.html#placementService">← AiBackendPlacementService</a> · <a href="../../src/sms/ai_backends/placement_service.rs">src/sms/ai_backends/placement_service.rs:39</a><pre>   39      pub async fn upsert_placement(
+   40          &amp;self,
+   41          input: UpsertPlacementInput,
+   42      ) -&gt; Result&lt;AiBackendPlacementRecordModel, SmsError&gt; {
+   43          if self
+   44              .repository
+   45              .get_backend(&amp;input.backend_id)
+   46              .await?
+   47              .is_none()
+   48          {
+   49              return Err(SmsError::NotFound(format!(
+   50                  &quot;backend {} not found&quot;,
+   51                  input.backend_id
+   52              )));
+   53          }
+   54  
+   55          let now_ms = Utc::now().timestamp_millis();
+   56          let placement_id = input
+   57              .placement_id
+   58              .clone()
+   59              .unwrap_or_else(|| Uuid::new_v4().to_string());
+   60          let existing = self.repository.get_placement(&amp;placement_id).await?;
+   61          let record = AiBackendPlacementRecordModel {
+   62              placement_id,
+   63              backend_id: input.backend_id,
+   64              node_uuid: input.node_uuid,
+   65              desired_state: input.desired_state,
+   66              weight_override: input.weight_override,
+   67              priority_override: input.priority_override,
+   68              generation: existing
+   69                  .as_ref()
+   70                  .map(|value| value.generation.saturating_add(1))
+   71                  .unwrap_or(1),
+   72              created_at_ms: existing
+   73                  .as_ref()
+   74                  .map(|value| value.created_at_ms)
+   75                  .unwrap_or(now_ms),
+   76              updated_at_ms: now_ms,
+   77          };
+   78          validate_placement_record(&amp;record)?;
+   79          self.repository.upsert_placement(record).await
+   80      }</pre></section>
+<section id="placementService-1"><h2>确认后端存在</h2><a href="spear-atlas-zh.html#placementService">← AiBackendPlacementService</a> · <a href="../../src/sms/ai_backends/repository_kv.rs">src/sms/ai_backends/repository_kv.rs:164</a><pre>  164      async fn get_backend(
+  165          &amp;self,
+  166          backend_id: &amp;str,
+  167      ) -&gt; Result&lt;Option&lt;AiBackendRecordModel&gt;, SmsError&gt; {
+  168          self.load_record(&amp;keys::backend(backend_id)).await
+  169      }</pre></section>
+<section id="placementService-2"><h2>读取旧代数</h2><a href="spear-atlas-zh.html#placementService">← AiBackendPlacementService</a> · <a href="../../src/sms/ai_backends/repository_kv.rs">src/sms/ai_backends/repository_kv.rs:218</a><pre>  218      async fn get_placement(
+  219          &amp;self,
+  220          placement_id: &amp;str,
+  221      ) -&gt; Result&lt;Option&lt;AiBackendPlacementRecordModel&gt;, SmsError&gt; {
+  222          self.load_record(&amp;keys::placement(placement_id)).await
+  223      }</pre></section>
+<section id="placementService-3"><h2>校验后持久化</h2><a href="spear-atlas-zh.html#placementService">← AiBackendPlacementService</a> · <a href="../../src/sms/ai_backends/repository_kv.rs">src/sms/ai_backends/repository_kv.rs:182</a><pre>  182      async fn upsert_placement(
+  183          &amp;self,
+  184          record: AiBackendPlacementRecordModel,
+  185      ) -&gt; Result&lt;AiBackendPlacementRecordModel, SmsError&gt; {
+  186          if let Some(previous) = self.get_placement(&amp;record.placement_id).await? {
+  187              self.kv
+  188                  .delete(&amp;keys::placement_by_backend(
+  189                      &amp;previous.backend_id,
+  190                      &amp;previous.placement_id,
+  191                  ))
+  192                  .await?;
+  193              self.kv
+  194                  .delete(&amp;keys::placement_by_node(
+  195                      &amp;previous.node_uuid,
+  196                      &amp;previous.placement_id,
+  197                  ))
+  198                  .await?;
+  199          }
+  200  
+  201          self.store_record(&amp;keys::placement(&amp;record.placement_id), &amp;record)
+  202              .await?;
+  203          self.kv
+  204              .put(
+  205                  &amp;keys::placement_by_backend(&amp;record.backend_id, &amp;record.placement_id),
+  206                  &amp;INDEX_VALUE.to_vec(),
+  207              )
+  208              .await?;
+  209          self.kv
+  210              .put(
+  211                  &amp;keys::placement_by_node(&amp;record.node_uuid, &amp;record.placement_id),
+  212                  &amp;INDEX_VALUE.to_vec(),
+  213              )
+  214              .await?;
+  215          Ok(record)
+  216      }</pre></section>
+<section id="resolver-0"><h2>解析凭证引用</h2><a href="spear-atlas-zh.html#resolver">← CredentialResolver</a> · <a href="../../src/spearlet/ai/credential_resolver.rs">src/spearlet/ai/credential_resolver.rs:99</a><pre>   99      pub fn resolve_api_key_state(&amp;self, credential_ref: Option&lt;&amp;str&gt;) -&gt; CredentialResolution {
+  100          let Some(r) = credential_ref.map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+  101              return CredentialResolution::Missing;
+  102          };
+  103          match global_dynamic_credentials().lookup(r) {
+  104              DynamicCredentialLookup::Ready(secret) =&gt; return CredentialResolution::Ready(secret),
+  105              DynamicCredentialLookup::Disabled =&gt; return CredentialResolution::Disabled,
+  106              DynamicCredentialLookup::NotSynced =&gt; return CredentialResolution::NotSynced,
+  107              DynamicCredentialLookup::Missing =&gt; {}
+  108          }
+  109  
+  110          if let Some(cred) = self.by_name.get(r) {
+  111              if cred.kind != &quot;env&quot; {
+  112                  return CredentialResolution::Missing;
+  113              }
+  114              let env = cred.api_key_env.trim();
+  115              if env.is_empty() {
+  116                  return CredentialResolution::Missing;
+  117              }
+  118              return self
+  119                  .read_env(env)
+  120                  .map(CredentialResolution::Ready)
+  121                  .unwrap_or(CredentialResolution::Missing);
+  122          }
+  123  
+  124          let sync = global_credential_sync_status_snapshot();
+  125          if sync.started &amp;&amp; sync.last_success_at_ms.is_none() {
+  126              return CredentialResolution::NotSynced;
+  127          }
+  128          CredentialResolution::Missing
+  129      }</pre></section>
+<section id="resolver-1"><h2>优先检查动态凭证</h2><a href="spear-atlas-zh.html#resolver">← CredentialResolver</a> · <a href="../../src/spearlet/ai/dynamic_credential_store.rs">src/spearlet/ai/dynamic_credential_store.rs:48</a><pre>   48      pub fn lookup(&amp;self, credential_ref: &amp;str) -&gt; DynamicCredentialLookup {
+   49          let name = credential_ref.trim();
+   50          if name.is_empty() {
+   51              return DynamicCredentialLookup::Missing;
+   52          }
+   53          let guard = self.by_name.read();
+   54          let Some(credential) = guard.get(name) else {
+   55              return DynamicCredentialLookup::Missing;
+   56          };
+   57          if credential.disabled {
+   58              return DynamicCredentialLookup::Disabled;
+   59          }
+   60          let secret = credential.secret.trim();
+   61          if secret.is_empty() {
+   62              DynamicCredentialLookup::NotSynced
+   63          } else {
+   64              DynamicCredentialLookup::Ready(secret.to_string())
+   65          }
+   66      }</pre></section>
+<section id="resolver-2"><h2>仅配置为 env 时回退</h2><a href="spear-atlas-zh.html#resolver">← CredentialResolver</a> · <a href="../../src/spearlet/ai/credential_resolver.rs">src/spearlet/ai/credential_resolver.rs:90</a><pre>   90      fn read_env(&amp;self, name: &amp;str) -&gt; Option&lt;String&gt; {
+   91          if let Some(v) = self.env_overrides.get(name) {
+   92              if !v.trim().is_empty() {
+   93                  return Some(v.clone());
+   94              }
+   95          }
+   96          std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+   97      }</pre></section>
+<section id="resolver-3"><h2>无匹配时区分未同步</h2><a href="spear-atlas-zh.html#resolver">← CredentialResolver</a> · <a href="../../src/spearlet/ai/credential_sync.rs">src/spearlet/ai/credential_sync.rs:105</a><pre>  105  pub fn global_credential_sync_status_snapshot() -&gt; CredentialSyncStatusSnapshot {
+  106      GLOBAL_CREDENTIAL_SYNC_STATUS
+  107          .get_or_init(CredentialSyncStatusState::default)
+  108          .snapshot()
+  109  }</pre></section>
+<section id="creds-0"><h2>应用凭证快照</h2><a href="spear-atlas-zh.html#creds">← CredentialSyncService</a> · <a href="../../src/spearlet/ai/credential_sync.rs">src/spearlet/ai/credential_sync.rs:248</a><pre>  248      fn apply_snapshot(
+  249          &amp;self,
+  250          revision: u64,
+  251          credentials: Vec&lt;crate::proto::sms::CredentialMaterial&gt;,
+  252      ) {
+  253          if revision == 0 {
+  254              return;
+  255          }
+  256          let prev = self.applied_revision.load(Ordering::Acquire);
+  257          if revision == prev {
+  258              return;
+  259          }
+  260          global_dynamic_credentials().set_credentials(credentials);
+  261          self.applied_revision.store(revision, Ordering::Release);
+  262          GLOBAL_CREDENTIAL_SYNC_STATUS
+  263              .get_or_init(CredentialSyncStatusState::default)
+  264              .record_success(revision);
+  265          tracing::info!(revision, &quot;Applied SMS credential materials revision&quot;);
+  266      }</pre></section>
+<section id="creds-1"><h2>修订非零且变化才替换</h2><a href="spear-atlas-zh.html#creds">← CredentialSyncService</a> · <a href="../../src/spearlet/ai/dynamic_credential_store.rs">src/spearlet/ai/dynamic_credential_store.rs:28</a><pre>   28      pub fn set_credentials(&amp;self, credentials: Vec&lt;CredentialMaterial&gt;) {
+   29          let mut next = HashMap::new();
+   30          for credential in credentials {
+   31              let name = credential.name.trim();
+   32              if name.is_empty() {
+   33                  continue;
+   34              }
+   35              next.insert(name.to_string(), credential);
+   36          }
+   37          let mut guard = self.by_name.write();
+   38          *guard = next;
+   39          self.revision.fetch_add(1, Ordering::Relaxed);
+   40      }</pre></section>
+<section id="maintenance-0"><h2>停止维护并排空变更</h2><a href="spear-atlas-zh.html#maintenance">← SmsMaintenance</a> · <a href="../../src/sms/maintenance.rs">src/sms/maintenance.rs:56</a><pre>   56      pub async fn shutdown(mut self) -&gt; Result&lt;(), JoinError&gt; {
+   57          self.stop.cancel();
+   58          let mut first_error = None;
+   59          while let Some(result) = self.workers.join_next().await {
+   60              if let Err(error) = result {
+   61                  first_error.get_or_insert(error);
+   62              }
+   63          }
+   64          // Maintenance can initiate Task mutations too. Join producers before closing writes.
+   65          // 维护循环也可发起 Task 变更；先等待生产者，再关闭并排空写入。
+   66          self.mutation_tracker.drain().await;
+   67          first_error.map_or(Ok(()), Err)
+   68      }</pre></section>
+<section id="maintenance-1"><h2>先等待生产者再排空</h2><a href="spear-atlas-zh.html#maintenance">← SmsMaintenance</a> · <a href="../../src/sms/tasks/mutation_tracker.rs">src/sms/tasks/mutation_tracker.rs:29</a><pre>   29      pub(crate) async fn drain(&amp;self) {
+   30          let tracker = {
+   31              let tracker = self.0.lock();
+   32              tracker.close();
+   33              tracker.clone()
+   34          };
+   35          tracker.wait().await;
+   36      }</pre></section></html>

@@ -1,0 +1,23 @@
+{
+  "spear_operations": "SPEAR Operations",
+  "operations_console": "Operations Console",
+  "tips": "Tips",
+  "set_token_in_settings_if_enabled": "Set token in Settings if enabled.",
+  "spear_operations_console": "SPEAR Operations Console",
+  "enterprise_console": "Enterprise console",
+  "light": "Light",
+  "dark": "Dark",
+  "nav": {
+    "Dashboard": "Dashboard",
+    "Nodes": "Nodes",
+    "Projects": "Projects",
+    "Tasks": "Tasks",
+    "Execution History": "Execution History",
+    "Objects": "Objects",
+    "AI Backends": "AI Backends",
+    "Backends": "Backends",
+    "Credentials": "Credentials",
+    "MCP": "MCP",
+    "Settings": "Settings"
+  }
+}

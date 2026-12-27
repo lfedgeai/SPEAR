@@ -76,6 +76,9 @@ Example response:
   "state": "ready",
   "ref_count": 1,
   "pinned": false,
+  "active_consumer_count": 1,
+  "blocking_delete": true,
+  "consumer_kinds": ["task_executable"],
   "name": "tool.wasm",
   "created_at": 1756656000,
   "updated_at": 1756656000,
@@ -84,6 +87,34 @@ Example response:
     "kind": "executable_wasm",
     "task_executable_types": ["wasm"]
   }
+}
+```
+
+The lightweight delete-impact summary is backed by the authoritative object-consumer store. The dedicated consumer list remains available from the endpoint below.
+
+### Get Object Consumers
+
+- `GET /admin/api/objects/{key}/consumers`
+
+Example response:
+
+```json
+{
+  "key": "8d4b8f8d-0f33-4f82-a8e0-5b4e0f8b6f1d",
+  "active_consumer_count": 1,
+  "blocking_delete": true,
+  "consumers": [
+    {
+      "kind": "task_executable",
+      "consumer_id": "task-123",
+      "consumer_display_name": "demo-task",
+      "consumer_status": "active",
+      "task_id": "task-123",
+      "task_name": "demo-task",
+      "task_status": "active",
+      "endpoint": "demo-endpoint"
+    }
+  ]
 }
 ```
 
@@ -133,6 +164,8 @@ Delete rules:
 
 - deletion is rejected when `ref_count > 0`
 - deletion is rejected when `pinned = true`
+- deletion is rejected when active task consumers still reference the object
+- rejection returns `error = "OBJECT_IN_USE"` with the blocking consumer list
 
 ### Retain Object
 
@@ -174,7 +207,7 @@ Example response:
 {
   "backend": "local-fs-blobstore",
   "healthy": true,
-  "message": "Using LocalFsBlobStore compatibility backend rooted at ./data/objects"
+  "message": "OpenDAL LocalFS content with authoritative KV metadata"
 }
 ```
 
@@ -183,29 +216,29 @@ Example response:
 The current admin API boundary has been reduced to:
 
 - `/admin/api/objects*` is the new frontend object-domain API
-- the underlying implementation is now routed through `BlobStore`, supporting both `LocalFsBlobStore` and `RustFsBlobStore`
+- one `KvBlobStore` implements lifecycle behavior for both LocalFS and RustFS content through OpenDAL
 
-This means the system is now "protocol-objectized behind a stable BlobStore boundary", so switching between local compatibility storage and RustFS no longer requires rewriting the object API handlers.
+RPC, HTTP Gateway and Admin share this instance and its authoritative KV metadata.
+Changing the content backend does not require rewriting API handlers.
 
 ## Current Limitations
 
 The current implementation still has the following limitations:
 
-- `key` is not yet the final business object key and is still a compatibility ID
-- `retain/release/pin/unpin` already persist into the compatibility sidecar, but this is still not the final `ObjectCatalog`
-- the task creation page already submits a structured object reference `{ "kind": "object", "object_key": "<key>" }`
+- Object keys are canonical UUIDs. The task page submits structured object references.
+- `retain/release/pin/unpin` persist atomically in KV; active consumers also prevent deletion.
+- Lists retain exact totals and offset semantics, but reject limits above 1000.
+- Single-SMS lifecycle coordination does not support multiple concurrent SMS writers.
+- Old sidecars are not imported. First activation requires empty content and metadata namespaces.
 
 ## Next Steps
 
-Recommended next phase:
-
-1. add a real object catalog backend in SMS or SPEARlet
-2. decouple object `key` from the compatibility file ID
-3. add real APIs for `retain/release/pin/unpin`
-4. hook task lifecycle into retain/release now that executable references are structured
+Measure native cache/RSS and cold-list latency under representative load before
+introducing another cache or additional query indexes. See [Objects storage](objects-storage-en.md).
 
 ## Related Documents
 
 - [object-storage-frontend-design-en.md](./object-storage-frontend-design-en.md)
 - [rustfs-object-storage-design-en.md](./rustfs-object-storage-design-en.md)
+- [object-safe-deletion-design-en.md](./object-safe-deletion-design-en.md)
 - [web-admin-ui-guide-en.md](./web-admin-ui-guide-en.md)

@@ -1,8 +1,12 @@
 # KV存储工厂模式文档
 
+当前错误契约: [KV 错误边界](kv-error-boundary-zh.md).
+
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 概述
 
-KV存储工厂模式提供了一种灵活且可配置的方式来在运行时创建不同类型的键值存储。这种模式允许您根据配置、环境变量或运行时条件在不同的存储后端（内存、sled等）之间切换。
+本文档主要保留历史背景。当前运行时后端集合已经收敛为 `memory` 与 `rocksdb`。文中涉及 `sled`、旧环境变量工厂或已移除后端切换逻辑的内容，仅作为迁移上下文保留。
 
 ## 核心组件
 
@@ -16,9 +20,8 @@ use spear_next::storage::KvStoreConfig;
 // 创建内存存储配置
 let memory_config = KvStoreConfig::memory();
 
-// 创建sled存储配置（需要"sled"特性）
-#[cfg(feature = "sled")]
-let sled_config = KvStoreConfig::sled("/path/to/database");
+// 创建 RocksDB 存储配置
+let rocksdb_config = KvStoreConfig::rocksdb("/path/to/database");
 
 // 添加自定义参数
 let config_with_params = KvStoreConfig::memory()
@@ -53,17 +56,13 @@ let store = factory.create(&config).await?;
 
 ```rust
 use spear_next::storage::{
-    create_kv_store_from_config, 
-    create_kv_store_from_env,
+    create_kv_store_from_config,
     get_kv_store_factory
 };
 
 // 从配置创建
 let config = KvStoreConfig::memory();
 let store = create_kv_store_from_config(&config).await?;
-
-// 从环境变量创建
-let store = create_kv_store_from_env().await?;
 
 // 获取全局工厂实例
 let factory = get_kv_store_factory();
@@ -81,37 +80,19 @@ let memory_config = KvStoreConfig::memory()
     .with_param("cache_size", "5000")
     .with_param("debug", "true");
 
-// Sled存储（需要"sled"特性）
-#[cfg(feature = "sled")]
-let sled_config = KvStoreConfig::sled("/var/lib/app/data")
-    .with_param("cache_capacity", "100000")
-    .with_param("flush_every_ms", "5000");
+// RocksDB 存储
+let rocksdb_config = KvStoreConfig::rocksdb("/var/lib/app/data")
+    .with_param("max_open_files", "1000")
+    .with_param("write_buffer_size", "67108864");
 ```
 
 ### 2. 环境变量配置
 
-设置环境变量来配置KV存储：
+旧的 `KV_STORE_*` 通用工厂环境变量流程已经属于历史路径。对于当前 SMS 运行时配置，应优先使用服务级数据库变量：
 
 ```bash
-# 后端选择
-export KV_STORE_BACKEND=memory
-
-# 通用参数（转换为小写）
-export KV_STORE_CACHE_SIZE=5000
-export KV_STORE_TIMEOUT=60
-export KV_STORE_DEBUG=true
-
-# 对于sled后端
-export KV_STORE_BACKEND=sled
-export KV_STORE_PATH=/path/to/database
-```
-
-然后创建存储：
-
-```rust
-use spear_next::storage::create_kv_store_from_env;
-
-let store = create_kv_store_from_env().await?;
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
 ```
 
 ### 3. 配置文件（JSON/TOML）
@@ -142,9 +123,8 @@ async fn create_store_for_mode(mode: &str) -> Result<Box<dyn KvStore>, Box<dyn s
     let config = match mode {
         "test" => KvStoreConfig::memory(),
         "dev" => KvStoreConfig::memory().with_param("debug", "true"),
-        #[cfg(feature = "sled")]
-        "prod" => KvStoreConfig::sled("/var/lib/app/data")
-            .with_param("cache_capacity", "100000"),
+        "prod" => KvStoreConfig::rocksdb("/var/lib/app/data")
+            .with_param("max_open_files", "1000"),
         _ => return Err("不支持的模式".into()),
     };
     
@@ -161,10 +141,7 @@ async fn create_store_based_on_conditions() -> Result<Box<dyn KvStore>, Box<dyn 
     let config = if std::env::var("TESTING").is_ok() {
         KvStoreConfig::memory()
     } else if let Ok(db_path) = std::env::var("DATABASE_PATH") {
-        #[cfg(feature = "sled")]
-        { KvStoreConfig::sled(db_path) }
-        #[cfg(not(feature = "sled"))]
-        { KvStoreConfig::memory() }
+        KvStoreConfig::rocksdb(db_path)
     } else {
         KvStoreConfig::memory()
     };
@@ -176,17 +153,15 @@ async fn create_store_based_on_conditions() -> Result<Box<dyn KvStore>, Box<dyn 
 ### 3. 自定义工厂实现
 
 ```rust
-use spear_next::storage::{KvStoreFactory, KvStoreConfig, KvStore};
-use async_trait::async_trait;
+use spear_next::storage::{DefaultKvStoreFactory, KvError, KvStoreConfig, KvStore};
 
 #[derive(Debug)]
 struct LoggingKvStoreFactory {
     inner: DefaultKvStoreFactory,
 }
 
-#[async_trait]
-impl KvStoreFactory for LoggingKvStoreFactory {
-    async fn create(&self, config: &KvStoreConfig) -> Result<Box<dyn KvStore>, SmsError> {
+impl LoggingKvStoreFactory {
+    async fn create(&self, config: &KvStoreConfig) -> Result<Box<dyn KvStore>, KvError> {
         println!("创建KV存储，后端: {}", config.backend);
         self.inner.create(config).await
     }
@@ -195,7 +170,7 @@ impl KvStoreFactory for LoggingKvStoreFactory {
         self.inner.supported_backends()
     }
     
-    fn validate_config(&self, config: &KvStoreConfig) -> Result<(), SmsError> {
+    fn validate_config(&self, config: &KvStoreConfig) -> Result<(), KvError> {
         println!("验证配置，后端: {}", config.backend);
         self.inner.validate_config(config)
     }
@@ -237,13 +212,10 @@ async fn safe_create_store(config: &KvStoreConfig) -> Result<Box<dyn KvStore>, B
 
 | 变量 | 描述 | 示例 |
 |------|------|------|
-| `KV_STORE_BACKEND` | 后端类型（memory, sled） | `memory` |
-| `KV_STORE_CACHE_SIZE` | 缓存大小参数 | `5000` |
-| `KV_STORE_TIMEOUT` | 超时参数 | `60` |
-| `KV_STORE_PATH` | 数据库路径（用于sled） | `/var/lib/app/data` |
-| `KV_STORE_DEBUG` | 调试模式 | `true` |
-| `SPEAR_KV_BACKEND` | 旧版后端变量 | `memory` |
-| `SPEAR_KV_SLED_PATH` | 旧版sled路径变量 | `/path/to/db` |
+| `SMS_DB_TYPE` | 当前 SMS 数据库后端 | `rocksdb` |
+| `SMS_DB_PATH` | 当前 SMS 数据库路径 | `./data/sms.db` |
+| `SMS_INDEX_KV_BACKEND` | 可选 index KV 后端覆盖 | `rocksdb` |
+| `SMS_INDEX_KV_PATH` | 可选 index KV 路径覆盖 | `./data/sms-index` |
 
 ## 最佳实践
 
@@ -260,12 +232,12 @@ async fn safe_create_store(config: &KvStoreConfig) -> Result<Box<dyn KvStore>, B
 
 ```bash
 # 运行所有工厂相关测试
-cargo test test_kv_store_config test_factory_validation test_global_factory test_config_from_env --lib --features sled
+cargo test test_kv_store_config test_factory_validation test_global_factory --lib
 
 # 运行特定测试
-cargo test test_new_kv_store_factory --lib --features sled
+cargo test test_new_kv_store_factory --lib
 ```
 
 ## 示例
 
-查看 `examples/kv-factory-examples.rs` 获取演示所有工厂模式功能的完整工作示例。
+过时的工厂示例已合并为 [kv-config.rs](../examples/kv-config.rs)，演示显式配置与共享实例注入，不再使用全局工厂。

@@ -20,10 +20,10 @@ pub struct FilterJob {
 /// 在当前 runtime 或回退线程上启动异步 router-filter worker。
 pub fn start_background_worker(
     config: RouterGrpcFilterStreamConfig,
-    inflight: Arc<InflightRegistry>,
+    pending_decisions: Arc<InflightRegistry>,
     rx: mpsc::UnboundedReceiver<FilterJob>,
 ) {
-    let worker = FilterWorker::new(config, inflight);
+    let worker = FilterWorker::new(config, pending_decisions);
     if let Ok(handle) = tokio::runtime::Handle::try_current() {
         handle.spawn(async move {
             worker.run(rx).await;
@@ -43,19 +43,19 @@ pub fn start_background_worker(
 
 struct FilterWorker {
     config: RouterGrpcFilterStreamConfig,
-    inflight: Arc<InflightRegistry>,
+    pending_decisions: Arc<InflightRegistry>,
 }
 
 impl FilterWorker {
-    fn new(config: RouterGrpcFilterStreamConfig, inflight: Arc<InflightRegistry>) -> Self {
-        Self { config, inflight }
+    fn new(config: RouterGrpcFilterStreamConfig, pending_decisions: Arc<InflightRegistry>) -> Self {
+        Self { config, pending_decisions }
     }
 
     async fn run(self, mut rx: mpsc::UnboundedReceiver<FilterJob>) {
         let mut client: Option<RouterFilterServiceClient<Channel>> = None;
         while let Some(job) = rx.recv().await {
             if !self.config.enabled {
-                self.inflight.finish_with_error(
+                self.pending_decisions.finish_with_error(
                     job.req.correlation_id.as_str(),
                     CanonicalError {
                         code: "router_filter_unavailable".to_string(),
@@ -74,7 +74,7 @@ impl FilterWorker {
                 client = self.build_client(connect_timeout).await.ok();
             }
             let Some(mut c) = client.clone() else {
-                self.inflight.finish_with_error(
+                self.pending_decisions.finish_with_error(
                     job.req.correlation_id.as_str(),
                     CanonicalError {
                         code: "router_filter_unavailable".to_string(),
@@ -91,7 +91,7 @@ impl FilterWorker {
             let result = tokio::time::timeout(timeout, c.filter(job.req)).await;
             match result {
                 Err(_) => {
-                    self.inflight.finish_with_error(
+                    self.pending_decisions.finish_with_error(
                         cid.as_str(),
                         CanonicalError {
                             code: "router_filter_timeout".to_string(),
@@ -103,7 +103,7 @@ impl FilterWorker {
                 }
                 Ok(Err(e)) => {
                     client = None;
-                    self.inflight.finish_with_error(
+                    self.pending_decisions.finish_with_error(
                         cid.as_str(),
                         CanonicalError {
                             code: "router_filter_unavailable".to_string(),
@@ -114,7 +114,7 @@ impl FilterWorker {
                     );
                 }
                 Ok(Ok(resp)) => {
-                    self.inflight.finish_with_response(resp.into_inner());
+                    self.pending_decisions.finish_with_response(resp.into_inner());
                 }
             }
         }

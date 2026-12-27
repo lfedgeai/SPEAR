@@ -1,12 +1,16 @@
 # SMS 统一事件系统（Unified Events）设计方案（面向未来消息队列 / Message Broker）
 
+> 历史设计，非当前实施路线。公共总线与订阅协议已退役，见[中文说明](event-transport-retirement-zh.md)和[英文说明](event-transport-retirement-en.md)。下文的通用 broker、游标和 outbox 设想不代表当前实现承诺，也不代表已有 transactional outbox。
+>
+> Historical design, not the current implementation roadmap. The public bus and subscription protocol are retired; see the linked Chinese and English guides. The broker, cursor, and outbox proposals below are not implementation commitments or evidence of a transactional outbox.
+
 ## 背景与目标
 
-现状：SMS 的 task 消费链路已经完成收敛，Spearlet 直接消费统一事件流中的 `sms.TaskEvent` payload。相关实现：
+当时背景：SMS 的 task 消费链路使用统一事件流中的 `sms.TaskEvent` payload。相关实现：
 
-- Durable + broadcast：`UnifiedEventBus` [unified_events.rs](../src/sms/unified_events.rs)
+- Durable + broadcast：`UnifiedEventBus`（源码已删除 / source removed）
 - 订阅 RPC：`EventsService.SubscribeEvents(selector, after_seq)` [service.rs](../src/sms/service.rs)
-- Spearlet 消费侧：`TaskEventSubscriber`（本地 cursor + 断线重连）[task_events.rs](../src/spearlet/task_events.rs)
+- Spearlet 原消费侧：`TaskEventSubscriber`（本地 cursor + 断线重连），现已移除，替代实现见[状态对账](task-events-subscriber-zh.md)。
 
 问题：未来不仅是 task，artifact/instance/execution/backend registry 等对象的创建/更新/删除也需要事件。继续为每个对象手写一套 “outbox+订阅+游标” 会造成协议碎片化与重复实现，也不利于后续接入 Kafka/RabbitMQ/Pulsar/NATS 等消息中间件。
 

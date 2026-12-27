@@ -16,7 +16,7 @@
 - `mic_*` host API（当前实现）：`src/spearlet/execution/host_api/mic/mod.rs`
 - `MicState/MicConfig`：`src/spearlet/execution/hostcall/types.rs`
 - fd table 与 epoll：`src/spearlet/execution/hostcall/fd_table.rs`
-- WASM hostcalls glue：`src/spearlet/execution/runtime/wasm_hostcalls.rs`
+- WASM hostcalls glue：`src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`
 
 ### 0.3 当前现状（必须明确）
 

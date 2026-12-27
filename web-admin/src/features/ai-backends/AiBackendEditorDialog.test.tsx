@@ -10,9 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AiBackendEditorDialog from '@/features/ai-backends/AiBackendEditorDialog'
 import type { AiBackendHosting, AiBackendSummary } from '@/api/ai-backends'
 import {
-  AI_BACKEND_FAMILIES,
-  AI_BACKEND_PROVIDER_FAMILIES,
-} from '@/features/ai-backends/backendFamilyRegistry'
+  AI_BACKEND_API_PROFILES,
+  AI_BACKEND_PROVIDERS,
+} from '@/features/ai-backends/backendProfiles'
 
 const mockListCredentials = vi.fn()
 const mockListNodes = vi.fn()
@@ -25,16 +25,14 @@ vi.mock('@/api/nodes', () => ({
   listNodes: () => mockListNodes(),
 }))
 
-function makeBackendSummary(
-  overrides?: Partial<AiBackendSummary>,
-): AiBackendSummary {
+function makeBackendSummary(overrides?: Partial<AiBackendSummary>): AiBackendSummary {
   return {
     backend_id: 'backend-1',
     display_name: 'OpenAI Backend',
-    provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+    provider_name: AI_BACKEND_PROVIDERS.OPENAI,
     model: 'gpt-4o',
     hosting: 'remote',
-    backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
+    api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     desired_state: 'enabled',
     management_mode: 'sms_remote',
     generation: 1,
@@ -44,8 +42,8 @@ function makeBackendSummary(
     metadata: {},
     spec: {
       name: 'backend-1',
-      kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
+      provider_name: AI_BACKEND_PROVIDERS.OPENAI,
       model: 'gpt-4o',
       base_url: 'https://api.openai.com/v1',
       credential_ref: 'openai-prod',
@@ -58,7 +56,6 @@ function makeBackendSummary(
       deployment_id: '',
     },
     remote: {
-      provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
       config: {
         base_url: 'https://api.openai.com/v1',
         credential_ref: 'openai-prod',
@@ -179,11 +176,10 @@ describe('AiBackendEditorDialog', () => {
     await waitFor(() =>
       expect(onSubmit).toHaveBeenCalledWith(
         expect.objectContaining({
-          provider: 'openai',
+          provider_name: 'openai',
           model: 'gpt-4o',
           credential_ref: undefined,
           remote: {
-            provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
             config: expect.objectContaining({
               credential_ref: 'openai-prod',
             }),
@@ -228,8 +224,11 @@ describe('AiBackendEditorDialog', () => {
     await waitFor(() => expect(onSubmit).not.toHaveBeenCalled())
   })
 
-  it('switches provider and backend kind defaults when hosting changes to local', async () => {
+  it('preserves custom identity and switches api profile when hosting changes to local', async () => {
     renderDialog()
+    fireEvent.change(screen.getByLabelText('Provider'), {
+      target: { value: 'my-company-runtime' },
+    })
 
     const selects = screen.getAllByRole('combobox')
     fireEvent.change(selects[0], {
@@ -238,10 +237,8 @@ describe('AiBackendEditorDialog', () => {
 
     await waitFor(() => {
       const updatedSelects = screen.getAllByRole('combobox')
-      expect((updatedSelects[1] as HTMLSelectElement).value).toBe(
-        AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
-      )
-      expect((updatedSelects[2] as HTMLSelectElement).value).toBe(AI_BACKEND_FAMILIES.LLAMACPP)
+      expect((updatedSelects[1] as HTMLSelectElement).value).toBe('my-company-runtime')
+      expect((updatedSelects[2] as HTMLSelectElement).value).toBe(AI_BACKEND_API_PROFILES.LLAMACPP)
     })
 
     expect((screen.getByLabelText('chat_completions') as HTMLInputElement).checked).toBe(true)
@@ -261,7 +258,7 @@ describe('AiBackendEditorDialog', () => {
 
     const selects = screen.getAllByRole('combobox')
     fireEvent.change(selects[2], {
-      target: { value: AI_BACKEND_FAMILIES.RT_ASR_OPENAI_WS },
+      target: { value: AI_BACKEND_API_PROFILES.RT_ASR_OPENAI_WS },
     })
 
     await waitFor(() => {
@@ -277,24 +274,24 @@ describe('AiBackendEditorDialog', () => {
     expect(screen.queryByText(/supports_tools by default/i)).toBeNull()
   })
 
-  it('switches to qwen chat defaults and submits top-level remote fields without structured remote config', async () => {
+  it('switches to qwen chat defaults and submits structured remote fields', async () => {
     const { onSubmit } = renderDialog()
 
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'Remote Qwen Realtime ASR' },
     })
-    fireEvent.change(getSelectForLabel('Provider'), {
+    fireEvent.change(screen.getByLabelText('Provider'), {
       target: { value: 'qwen' },
     })
 
     await waitFor(() => {
-      expect(getSelectForLabel('Backend family').value).toBe(AI_BACKEND_FAMILIES.CHAT_HTTP)
+      expect(getSelectForLabel('API profile').value).toBe(AI_BACKEND_API_PROFILES.CHAT_HTTP)
     })
     expect(
       (screen.getByPlaceholderText('e.g. https://api.openai.com/v1') as HTMLInputElement).value,
-    ).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1')
+    ).toBe('https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1')
     expect((screen.getByPlaceholderText('e.g. gpt-4.1') as HTMLInputElement).value).toBe(
-      'qwen3.7-plus',
+      'qwen4-max',
     )
     expect((screen.getByLabelText('chat_completions') as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText('supports_tools') as HTMLInputElement).checked).toBe(true)
@@ -310,26 +307,34 @@ describe('AiBackendEditorDialog', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const [payload, placement] = onSubmit.mock.calls[0]
     expect(payload).toMatchObject({
-      provider: 'qwen',
-      backend_kind: AI_BACKEND_FAMILIES.CHAT_HTTP,
-      credential_ref: 'openai-prod',
-      spec: {
-        base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-        operations: ['chat_completions'],
-        features: ['supports_tools'],
-        transports: ['http'],
-        weight: 100,
-        priority: 0,
+      provider_name: 'qwen',
+      api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
+      credential_ref: undefined,
+      remote: {
+        config: {
+          base_url: 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
+          credential_ref: 'openai-prod',
+          operations: ['chat_completions'],
+          features: ['supports_tools'],
+          transports: ['http'],
+        },
       },
     })
-    expect('remote' in payload).toBe(false)
+    expect(payload.spec).toMatchObject({
+      base_url: undefined,
+      operations: [],
+      features: [],
+      transports: [],
+      weight: 100,
+      priority: 0,
+    })
     expect(placement).toMatchObject({
       scope: 'all_nodes',
       node_uuids: ['node-1'],
     })
   })
 
-  it('supports multi-select operations via checkboxes', async () => {
+  it('blocks unsupported operations and submits after correcting the selection', async () => {
     const { onSubmit } = renderDialog()
 
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
@@ -343,6 +348,15 @@ describe('AiBackendEditorDialog', () => {
     fireEvent.click(screen.getByLabelText('embeddings'))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
+    // Unknown capabilities must not be silently accepted or discarded.
+    // 不得静默接受或丢弃未实现的能力。
+    expect(
+      screen.getByText('API profile chat_http requires operations: chat_completions'),
+    ).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByLabelText('embeddings'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -350,9 +364,8 @@ describe('AiBackendEditorDialog', () => {
           operations: [],
         }),
         remote: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
           config: expect.objectContaining({
-            operations: ['chat_completions', 'embeddings'],
+            operations: ['chat_completions'],
           }),
         },
       }),
@@ -379,9 +392,7 @@ describe('AiBackendEditorDialog', () => {
     expect(payload.spec).toMatchObject({
       features: [],
     })
-    expect(payload.remote).toMatchObject({
-      provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
-    })
+    expect(payload.remote).toMatchObject({})
     expect(payload.remote?.config.features).toEqual(
       expect.arrayContaining(['stream', 'supports_tools']),
     )
@@ -391,7 +402,7 @@ describe('AiBackendEditorDialog', () => {
     })
   })
 
-  it('keeps canonical OpenAI remote inputs on the structured provider-family path', async () => {
+  it('keeps canonical OpenAI remote inputs on the structured provider-name path', async () => {
     const { onSubmit } = renderDialog()
 
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
@@ -405,9 +416,7 @@ describe('AiBackendEditorDialog', () => {
     })
 
     expect((screen.getByLabelText('supports_tools') as HTMLInputElement).checked).toBe(true)
-    expect(
-      screen.getByText(/OpenAI chat presets enable supports_tools by default/i),
-    ).toBeTruthy()
+    expect(screen.getByText(/OpenAI chat presets enable supports_tools by default/i)).toBeTruthy()
 
     await waitFor(() => expect(screen.queryByText('Loading nodes…')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -415,9 +424,8 @@ describe('AiBackendEditorDialog', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const [payload, placement] = onSubmit.mock.calls[0]
     expect(payload).toMatchObject({
-      provider: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
+      provider_name: AI_BACKEND_PROVIDERS.OPENAI,
       remote: {
-        provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
         config: expect.objectContaining({
           base_url: 'https://gateway.example.com/v1',
           features: ['supports_tools'],
@@ -434,17 +442,13 @@ describe('AiBackendEditorDialog', () => {
     const backend = makeBackendSummary()
     const { onSubmit } = renderDialog({ backend })
 
-    expect(
-      screen.getByText(/missing `supports_tools`, so cchat sessions with tools may be filtered out/i),
-    ).toBeTruthy()
+    expect(screen.getByText(/missing `supports_tools`/i)).toBeTruthy()
     expect((screen.getByLabelText('supports_tools') as HTMLInputElement).checked).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Recommended Feature' }))
 
     expect((screen.getByLabelText('supports_tools') as HTMLInputElement).checked).toBe(true)
-    expect(
-      screen.queryByText(/missing `supports_tools`, so cchat sessions with tools may be filtered out/i),
-    ).toBeNull()
+    expect(screen.queryByText(/missing `supports_tools`/i)).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
@@ -452,7 +456,6 @@ describe('AiBackendEditorDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         remote: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.OPENAI,
           config: expect.objectContaining({
             features: ['supports_tools'],
           }),
@@ -486,7 +489,7 @@ describe('AiBackendEditorDialog', () => {
       expect.objectContaining({
         hosting: 'local',
         local: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+          runtime: 'llamacpp',
           config: expect.objectContaining({
             model_url: 'https://models.example.com/llama3.1.gguf',
           }),
@@ -518,7 +521,7 @@ describe('AiBackendEditorDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         local: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+          runtime: 'llamacpp',
           config: expect.objectContaining({
             model_url: 'https://models.example.com/llama3.1.gguf',
           }),
@@ -548,7 +551,7 @@ describe('AiBackendEditorDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         local: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+          runtime: 'llamacpp',
           config: expect.objectContaining({
             model_path: '/models/llama/llama3.1.gguf',
           }),
@@ -575,7 +578,8 @@ describe('AiBackendEditorDialog', () => {
     const textareas = document.body.querySelectorAll('textarea')
     fireEvent.change(textareas[1], {
       target: {
-        value: '{\n  "model_url": "https://models.example.com/legacy.gguf",\n  "region": "lab-a"\n}',
+        value:
+          '{\n  "model_url": "https://models.example.com/legacy.gguf",\n  "region": "lab-a"\n}',
       },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
@@ -584,7 +588,7 @@ describe('AiBackendEditorDialog', () => {
     expect(onSubmit).toHaveBeenCalledWith(
       expect.objectContaining({
         local: {
-          provider_family: AI_BACKEND_PROVIDER_FAMILIES.LLAMACPP,
+          runtime: 'llamacpp',
           config: expect.objectContaining({
             model_url: 'https://models.example.com/typed.gguf',
           }),

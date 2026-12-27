@@ -18,7 +18,7 @@ use crate::spearlet::ai::backend_assembly::build_instance_from_spec;
 #[cfg(not(test))]
 use crate::spearlet::ai::dynamic_backend_registry::global_dynamic_backends;
 use crate::spearlet::ai::dynamic_backend_registry::{DynamicBackendRegistry, DynamicBackendSource};
-use crate::spearlet::execution::ai::ir::{CanonicalError, CanonicalRequestEnvelope};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError};
 use crate::spearlet::execution::ai::router::candidate_explainer::build_no_candidate_error;
 use crate::spearlet::execution::ai::router::filter_decision::{
     apply_filter_response, reject_error_from_response,
@@ -29,7 +29,7 @@ use crate::spearlet::execution::ai::router::selection::{select_backend, snapshot
 use parking_lot::RwLock;
 use tracing::debug;
 
-fn requested_model(req: &CanonicalRequestEnvelope) -> Option<&str> {
+fn requested_model(req: &AiRequest) -> Option<&str> {
     match &req.payload {
         crate::spearlet::execution::ai::ir::Payload::ChatCompletions(p) => Some(p.model.as_str()),
         crate::spearlet::execution::ai::ir::Payload::Embeddings(p) => p.model.as_deref(),
@@ -129,15 +129,12 @@ impl Router {
         instances
     }
 
-    pub fn route<'a>(
-        &'a self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<BackendInstance, CanonicalError> {
+    pub async fn route<'a>(&'a self, req: &AiRequest) -> Result<BackendInstance, CanonicalError> {
         let dyns = self.dynamic_instances();
         let instances = self.collect_instances(&dyns);
         let mut candidates = self.collect_candidates(req, &instances);
         self.apply_routing_constraints(req, &mut candidates);
-        let weight_overrides = self.apply_external_filter(req, &mut candidates)?;
+        let weight_overrides = self.apply_external_filter(req, &mut candidates).await?;
         self.apply_model_binding(req, &mut candidates)?;
 
         if candidates.is_empty() {
@@ -170,13 +167,14 @@ impl Router {
     /// 基于 operation/feature/transport 约束构建初始候选集合。
     fn collect_candidates<'a>(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         instances: &[&'a BackendInstance],
     ) -> Vec<&'a BackendInstance> {
         instances
             .iter()
             .copied()
             .filter(|inst| inst.capabilities.supports_operation(&req.operation))
+            .filter(|inst| inst.adapter.supports_request(req))
             .filter(|inst| {
                 req.requirements
                     .required_features
@@ -197,7 +195,7 @@ impl Router {
     /// 应用请求级路由约束，例如显式 backend、固定 backend、allowlist 与 denylist。
     fn apply_routing_constraints<'a>(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         candidates: &mut Vec<&'a BackendInstance>,
     ) {
         let forced_backend = req
@@ -220,9 +218,9 @@ impl Router {
 
     /// Ask the optional external filter to refine candidates and provide weight overrides.
     /// 调用可选的外部 filter 对候选做进一步筛选，并返回权重覆盖值。
-    fn apply_external_filter<'a>(
+    async fn apply_external_filter<'a>(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         candidates: &mut Vec<&'a BackendInstance>,
     ) -> Result<HashMap<String, u32>, CanonicalError> {
         let mut weight_overrides: HashMap<String, u32> = HashMap::new();
@@ -234,7 +232,10 @@ impl Router {
             .timeout_ms
             .map(|t| t.min(hub.config.decision_timeout_ms))
             .unwrap_or(hub.config.decision_timeout_ms);
-        match hub.try_filter_candidates_blocking(req, candidates, decision_budget_ms) {
+        match hub
+            .try_filter_candidates(req, candidates, decision_budget_ms)
+            .await
+        {
             Ok((resp, _trace)) => {
                 if let Some(err) = reject_error_from_response(&req.operation, &resp) {
                     return Err(err);
@@ -257,7 +258,7 @@ impl Router {
     /// 当存在固定模型 backend 时，按请求模型进一步收紧候选集合。
     fn apply_model_binding<'a>(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         candidates: &mut Vec<&'a BackendInstance>,
     ) -> Result<(), CanonicalError> {
         let requested_model_val = requested_model(req)
@@ -301,7 +302,7 @@ impl Router {
     /// 在最终 backend 选定后输出简洁的路由决策日志。
     fn log_selection(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         selected: &BackendInstance,
         candidate_count: usize,
         candidate_names: &[&str],
@@ -336,8 +337,8 @@ mod tests {
     };
     use crate::spearlet::config::RouterGrpcFilterStreamConfig;
     use crate::spearlet::execution::ai::backends::{
-        stub::StubBackendAdapter, KIND_CHAT_HTTP, KIND_OLLAMA_CHAT, KIND_RT_ASR_OPENAI_WS,
-        KIND_STUB,
+        stub::StubBackendAdapter, API_PROFILE_INTERNAL_STUB, API_PROFILE_OLLAMA_CHAT_HTTP,
+        API_PROFILE_OPENAI_CHAT_HTTP, API_PROFILE_OPENAI_REALTIME_ASR_WS,
     };
     use crate::spearlet::execution::ai::ir::{
         ChatCompletionsPayload, ChatMessage, Operation, Payload, RoutingHints, SpeechToTextPayload,
@@ -367,14 +368,14 @@ mod tests {
         BackendInstance {
             spec: crate::proto::sms::BackendSpec {
                 name: name.to_string(),
-                kind: kind.to_string(),
+                api_profile: kind.to_string(),
                 operations: vec!["chat_completions".to_string()],
                 features: vec![],
                 transports: vec!["http".to_string()],
                 weight: 100,
                 priority: 0,
                 base_url: base_url.to_string(),
-                provider: provider.to_string(),
+                provider_name: provider.to_string(),
                 model: model.to_string(),
                 hosting: hosting_proto,
                 credential_ref: String::new(),
@@ -391,8 +392,8 @@ mod tests {
         }
     }
 
-    fn chat_req(model: &str) -> CanonicalRequestEnvelope {
-        CanonicalRequestEnvelope {
+    fn chat_req(model: &str) -> AiRequest {
+        AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -416,8 +417,8 @@ mod tests {
         }
     }
 
-    fn stt_req(model: Option<&str>) -> CanonicalRequestEnvelope {
-        CanonicalRequestEnvelope {
+    fn stt_req(model: Option<&str>) -> AiRequest {
+        AiRequest {
             version: 1,
             request_id: "r-stt".to_string(),
             operation: Operation::SpeechToText,
@@ -430,6 +431,7 @@ mod tests {
             timeout_ms: None,
             payload: Payload::SpeechToText(SpeechToTextPayload {
                 model: model.map(str::to_string),
+                audio: None,
                 sample_rate: None,
             }),
             extra: HashMap::new(),
@@ -441,14 +443,14 @@ mod tests {
         let inst = managed_backend_info_to_instance(crate::proto::sms::BackendInfo {
             spec: Some(crate::proto::sms::BackendSpec {
                 name: "rt-ws".to_string(),
-                kind: KIND_RT_ASR_OPENAI_WS.to_string(),
+                api_profile: API_PROFILE_OPENAI_REALTIME_ASR_WS.to_string(),
                 operations: vec!["speech_to_text".to_string()],
                 features: vec![],
                 transports: vec!["websocket".to_string()],
                 weight: 100,
                 priority: 0,
                 base_url: "https://api.openai.com/v1".to_string(),
-                provider: String::new(),
+                provider_name: "custom-realtime".to_string(),
                 model: String::new(),
                 hosting: crate::proto::sms::BackendHosting::Remote as i32,
                 credential_ref: String::new(),
@@ -463,7 +465,7 @@ mod tests {
         let plan = inst.adapter.streaming_plan(&stt_req(None)).unwrap();
         let StreamingPlan::Websocket(ws) = plan;
         assert!(ws.websocket.url.starts_with("wss://"));
-        assert_eq!(inst.spec.kind, KIND_RT_ASR_OPENAI_WS);
+        assert_eq!(inst.spec.api_profile, API_PROFILE_OPENAI_REALTIME_ASR_WS);
     }
 
     #[test]
@@ -471,14 +473,14 @@ mod tests {
         let inst = managed_backend_info_to_instance(crate::proto::sms::BackendInfo {
             spec: Some(crate::proto::sms::BackendSpec {
                 name: "ollama-dyn".to_string(),
-                kind: KIND_OLLAMA_CHAT.to_string(),
+                api_profile: API_PROFILE_OLLAMA_CHAT_HTTP.to_string(),
                 operations: vec!["chat_completions".to_string()],
                 features: vec![],
                 transports: vec!["http".to_string()],
                 weight: 100,
                 priority: 0,
                 base_url: "http://127.0.0.1:11434".to_string(),
-                provider: String::new(),
+                provider_name: "custom-ollama".to_string(),
                 model: "llama3.1:8b".to_string(),
                 hosting: crate::proto::sms::BackendHosting::NodeLocal as i32,
                 credential_ref: String::new(),
@@ -493,14 +495,14 @@ mod tests {
         assert_eq!(inst.adapter.name(), "ollama-dyn");
         assert_eq!(inst.hosting, Hosting::Local);
         assert_eq!(inst.spec.model, "llama3.1:8b");
-        assert_eq!(inst.spec.kind, KIND_OLLAMA_CHAT);
+        assert_eq!(inst.spec.api_profile, API_PROFILE_OLLAMA_CHAT_HTTP);
     }
 
-    #[test]
-    fn test_route_prefers_model_bound_backend() {
+    #[tokio::test]
+    async fn test_route_prefers_model_bound_backend() {
         let a = mk_inst(
             "openai",
-            KIND_CHAT_HTTP,
+            API_PROFILE_OPENAI_CHAT_HTTP,
             "https://api.openai.com/v1",
             Hosting::Remote,
             "gpt-4o-mini",
@@ -508,7 +510,7 @@ mod tests {
         );
         let b = mk_inst(
             "ollama",
-            KIND_OLLAMA_CHAT,
+            API_PROFILE_OLLAMA_CHAT_HTTP,
             "http://127.0.0.1:11434",
             Hosting::Local,
             "gemma3:1b",
@@ -519,15 +521,15 @@ mod tests {
             SelectionPolicy::WeightedRandom,
         );
         let req = chat_req("gemma3:1b");
-        let inst = router.route(&req).unwrap();
+        let inst = router.route(&req).await.unwrap();
         assert_eq!(inst.spec.name, "ollama");
     }
 
-    #[test]
-    fn test_route_errors_on_unknown_model_when_model_bound_exists() {
+    #[tokio::test]
+    async fn test_route_errors_on_unknown_model_when_model_bound_exists() {
         let a = mk_inst(
             "ollama",
-            KIND_OLLAMA_CHAT,
+            API_PROFILE_OLLAMA_CHAT_HTTP,
             "http://127.0.0.1:11434",
             Hosting::Local,
             "gemma3:1b",
@@ -538,18 +540,18 @@ mod tests {
             SelectionPolicy::WeightedRandom,
         );
         let req = chat_req("gpt-4o-mini");
-        let err = match router.route(&req) {
+        let err = match router.route(&req).await {
             Ok(_) => panic!("expected error"),
             Err(e) => e,
         };
         assert_eq!(err.code, "no_candidate_backend");
     }
 
-    #[test]
-    fn test_route_fail_open_when_filter_unavailable() {
+    #[tokio::test]
+    async fn test_route_fail_open_when_filter_unavailable() {
         let a = mk_inst(
             "stub",
-            KIND_STUB,
+            API_PROFILE_INTERNAL_STUB,
             "",
             Hosting::Local,
             "gpt-4o-mini",
@@ -568,15 +570,15 @@ mod tests {
             Some(hub),
         );
         let req = chat_req("gpt-4o-mini");
-        let inst = router.route(&req).unwrap();
+        let inst = router.route(&req).await.unwrap();
         assert_eq!(inst.spec.name, "stub");
     }
 
-    #[test]
-    fn test_route_fail_closed_when_filter_unavailable() {
+    #[tokio::test]
+    async fn test_route_fail_closed_when_filter_unavailable() {
         let a = mk_inst(
             "stub",
-            KIND_STUB,
+            API_PROFILE_INTERNAL_STUB,
             "",
             Hosting::Local,
             "gpt-4o-mini",
@@ -595,18 +597,18 @@ mod tests {
             Some(hub),
         );
         let req = chat_req("gpt-4o-mini");
-        let err = match router.route(&req) {
+        let err = match router.route(&req).await {
             Ok(_) => panic!("expected error"),
             Err(e) => e,
         };
         assert_eq!(err.code, "router_filter_unavailable");
     }
 
-    #[test]
-    fn test_route_applies_backend_allowlist_and_denylist() {
+    #[tokio::test]
+    async fn test_route_applies_backend_allowlist_and_denylist() {
         let a = mk_inst(
             "openai",
-            KIND_CHAT_HTTP,
+            API_PROFILE_OPENAI_CHAT_HTTP,
             "https://api.openai.com/v1",
             Hosting::Remote,
             "gpt-4o-mini",
@@ -614,7 +616,7 @@ mod tests {
         );
         let b = mk_inst(
             "ollama",
-            KIND_OLLAMA_CHAT,
+            API_PROFILE_OLLAMA_CHAT_HTTP,
             "http://127.0.0.1:11434",
             Hosting::Local,
             "gemma3:1b",
@@ -633,15 +635,15 @@ mod tests {
         req.routing.denylist = vec![BACKEND_PROVIDER_OPENAI.to_string()];
         req.routing.backend = Some("ollama".to_string());
 
-        let inst = router.route(&req).unwrap();
+        let inst = router.route(&req).await.unwrap();
         assert_eq!(inst.spec.name, "ollama");
     }
 
-    #[test]
-    fn test_route_honors_pinned_backend_when_explicit_backend_is_absent() {
+    #[tokio::test]
+    async fn test_route_honors_pinned_backend_when_explicit_backend_is_absent() {
         let a = mk_inst(
             "openai",
-            KIND_CHAT_HTTP,
+            API_PROFILE_OPENAI_CHAT_HTTP,
             "https://api.openai.com/v1",
             Hosting::Remote,
             "gpt-4o-mini",
@@ -649,7 +651,7 @@ mod tests {
         );
         let b = mk_inst(
             "ollama",
-            KIND_OLLAMA_CHAT,
+            API_PROFILE_OLLAMA_CHAT_HTTP,
             "http://127.0.0.1:11434",
             Hosting::Local,
             "gemma3:1b",
@@ -663,15 +665,15 @@ mod tests {
         let mut req = chat_req("gpt-4o-mini");
         req.routing.pinned_backend = Some("openai".to_string());
 
-        let inst = router.route(&req).unwrap();
+        let inst = router.route(&req).await.unwrap();
         assert_eq!(inst.spec.name, "openai");
     }
 
-    #[test]
-    fn test_route_explicit_backend_overrides_pinned_backend() {
+    #[tokio::test]
+    async fn test_route_explicit_backend_overrides_pinned_backend() {
         let a = mk_inst(
             "openai",
-            KIND_CHAT_HTTP,
+            API_PROFILE_OPENAI_CHAT_HTTP,
             "https://api.openai.com/v1",
             Hosting::Remote,
             "gpt-4o-mini",
@@ -679,7 +681,7 @@ mod tests {
         );
         let b = mk_inst(
             "ollama",
-            KIND_OLLAMA_CHAT,
+            API_PROFILE_OLLAMA_CHAT_HTTP,
             "http://127.0.0.1:11434",
             Hosting::Local,
             "gemma3:1b",
@@ -694,7 +696,7 @@ mod tests {
         req.routing.backend = Some("ollama".to_string());
         req.routing.pinned_backend = Some("openai".to_string());
 
-        let inst = router.route(&req).unwrap();
+        let inst = router.route(&req).await.unwrap();
         assert_eq!(inst.spec.name, "ollama");
     }
 }

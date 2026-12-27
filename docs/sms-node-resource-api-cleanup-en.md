@@ -1,5 +1,7 @@
 # SMS Node And Resource API Cleanup
 
+> Historical cleanup note. The API cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
 This cleanup targets duplicated node/resource presentation logic in the SMS module:

@@ -40,7 +40,7 @@ Spear 当前的 WASM 侧能力主要通过 `import_module("spear")` 的 hostcall
 - `mic_*`（麦克风帧读取）
 - `spear_epoll_*`、`spear_fd_ctl`（fd/epoll 抽象）
 
-实现位于 `../src/spearlet/execution/runtime/wasm_hostcalls.rs`，C SDK 对应声明位于 `../sdk/c/include/spear.h`。
+实现位于 `../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs`，C SDK 对应声明位于 `../sdk/c/include/spear.h`。
 
 ### 3.2 C SDK 的模式（可借鉴点）
 
@@ -90,7 +90,7 @@ Rust SDK 需要把这些模式内化，变成对 JS 用户不可见的实现细�
   - `spear/rtasr_event`
   - `spear/stream_gate`
 
-5) 样例（`samples/wasm-js/*`）（以 JS 为主；通过 Boa JS runner 编译为 WASI 可执行）
+5) 样例（`examples/guests/js/*`）（以 JS 为主；通过 Boa JS runner 编译为 WASI 可执行）
 - 提供一个轻量 runner：
   - 加载用户 JS（内嵌或从 WASI 允许目录读取）
   - 创建 Boa `Context`
@@ -98,7 +98,7 @@ Rust SDK 需要把这些模式内化，变成对 JS 用户不可见的实现细�
   - 执行用户 entry（例如 `default export` 或 `main()`）
   - 将退出码/结果写 stdout 或按约定返回
 
-说明：SDK 本身保持为库（`sdk/rust`），`main` 入口放在 `samples/` 下作为可运行示例。
+说明：SDK 本身保持为库（`sdk/rust`），`main` 入口放在 `examples/guests/` 下作为可运行示例。
 
 ### 4.2 用户侧开发形态
 
@@ -250,7 +250,7 @@ await Spear.chat.completions.create({
 
 ### 5.5 MCP（通过 chat params）
 
-与现有实现对齐（参考 `../samples/wasm-c/mcp_fs.c`），在 JS API 里做成更自然的配置项：
+与现有实现对齐（参考 `../examples/guests/c/mcp_fs.c`），在 JS API 里做成更自然的配置项：
 
 ```js
 await Spear.chat.completions.create({
@@ -354,19 +354,19 @@ try {
 - WASM 集成测试：
   - 参考现有 `tests/wasm_openai_e2e_tests.rs` 的方式，新增 “Boa runtime + chat completion” 的 e2e。
 - 样例：
-  - WASM-C：`samples/wasm-c/*`
-- WASM-JS（Boa JS runner）：`samples/wasm-js/chat_completion`、`samples/wasm-js/chat_completion_tool_sum`
+  - WASM-C：`examples/guests/c/*`
+- WASM-JS（Boa JS runner）：`examples/guests/js/chat_completion`、`examples/guests/js/chat_completion_tool_sum`
 
 ## 9. 交付拆分（Milestones）
 
 M1（最小可用）
 - `spear-wasm-sys` + `spear-wasm` 封装现有 hostcalls
-- WASM-JS runner 示例（`samples/wasm-js/chat_completion`）：运行单文件 JS（`entry.mjs`），注入 `Spear.chat.completions.create`
+- WASM-JS runner 示例（`examples/guests/js/chat_completion`）：运行单文件 JS（`entry.mjs`），注入 `Spear.chat.completions.create`
 
 M2（工具调用）
 - 预置 N 个 tool trampoline + JS `Spear.tool()` 注册
 - `AUTO_TOOL_CALL` 跑通 JS 工具函数
-  - 示例：`samples/wasm-js/chat_completion_tool_sum`
+  - 示例：`examples/guests/js/chat_completion_tool_sum`
 
 M3（音频流）
 - `mic`/`rtasr` JS 封装 + `AsyncIterable`

@@ -1,5 +1,7 @@
 # ObjectRef API Removal Documentation
 
+> Historical removal record. The standalone ObjectRef API no longer exists. This document is preserved to explain the removal scope and migration impact only.
+
 ## Overview / 概述
 
 This document records the complete removal of the ObjectRef API from the SMS (SPEAR Metadata Server) project. The ObjectRef API was determined to be unnecessary and has been systematically removed from all components of the system.

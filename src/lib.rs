@@ -4,8 +4,12 @@
 #![recursion_limit = "512"]
 
 // Shared modules / 共享模块
+mod ai_backend_lifecycle;
+pub mod ai_backend_preflight;
+mod ai_backend_proto;
 pub mod ai_backend_types;
 pub mod config;
+pub mod mcp_catalog;
 pub mod network;
 pub mod proto;
 pub mod storage;

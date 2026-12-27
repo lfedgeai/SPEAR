@@ -1,9 +1,12 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../../i18n'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Download, RefreshCw } from 'lucide-react'
 
 import { getExecutionLogs } from '@/api/logs'
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 
 const WRAP_STORAGE_KEY = 'ADMIN_EXECUTION_LOG_WRAP'
@@ -13,6 +16,7 @@ export default function ExecutionLogsDialog(props: {
   onOpenChange: (v: boolean) => void
   executionId: string
 }) {
+  const { t: tr } = useTranslation('executions')
   const id = props.executionId
   const [wrapLines, setWrapLines] = useState(() => {
     return localStorage.getItem(WRAP_STORAGE_KEY) === '1'
@@ -35,7 +39,7 @@ export default function ExecutionLogsDialog(props: {
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogContent className="max-h-[80vh] overflow-auto">
         <div className="flex items-start justify-between gap-3">
-          <DialogHeader title="Execution logs" description={id} />
+          <DialogHeader title={tr('execution_logs')} description={id} />
           <div className="mt-1 flex items-center gap-2">
             <Button
               variant="secondary"
@@ -49,7 +53,7 @@ export default function ExecutionLogsDialog(props: {
                 })
               }}
             >
-              {wrapLines ? 'No wrap' : 'Wrap'}
+              {wrapLines ? tr('no_wrap') : tr('wrap')}
             </Button>
             <Button
               variant="secondary"
@@ -57,9 +61,7 @@ export default function ExecutionLogsDialog(props: {
               onClick={() => logsQuery.refetch()}
               disabled={logsQuery.isFetching}
             >
-              <RefreshCw className="h-4 w-4" />
-              Refresh
-            </Button>
+              <RefreshCw className="h-4 w-4" />{tr('refresh')} </Button>
             {id ? (
               <a
                 className="inline-flex"
@@ -68,9 +70,7 @@ export default function ExecutionLogsDialog(props: {
                 rel="noreferrer"
               >
                 <Button variant="secondary" size="sm">
-                  <Download className="h-4 w-4" />
-                  Download
-                </Button>
+                  <Download className="h-4 w-4" />{tr('download')} </Button>
               </a>
             ) : null}
           </div>
@@ -78,18 +78,14 @@ export default function ExecutionLogsDialog(props: {
 
         {!logsQuery.data ? (
           <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            {logsQuery.isLoading ? 'Loading…' : 'No data'}
+            {logsQuery.isLoading ? tr('loading') : tr('no_data')}
           </div>
         ) : logsQuery.data.lines.length === 0 ? (
-          <div className="text-sm text-[hsl(var(--muted-foreground))]">
-            Logs not available yet.
-          </div>
+          <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('logs_not_available_yet')} </div>
         ) : (
           <div className="space-y-3">
             {logsQuery.data.truncated ? (
-              <div className="text-sm text-[hsl(var(--muted-foreground))]">
-                Log is truncated.
-              </div>
+              <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('log_is_truncated')} </div>
             ) : null}
             <pre
               data-testid="execution-logs-pre"

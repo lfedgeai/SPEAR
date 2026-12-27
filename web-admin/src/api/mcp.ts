@@ -1,6 +1,6 @@
 import { fetchJson } from '@/api/client'
 
-export type McpTransport = 'stdio' | 'streamable_http' | 'unspecified'
+export type McpTransport = 'builtin' | 'stdio' | 'streamable_http' | 'unspecified'
 
 type McpServerWire = Omit<McpServer, 'transport'> & {
   /** Transport kind from backend enum or string / 后端返回的 transport 枚举或字符串 */
@@ -12,6 +12,9 @@ export type McpServer = {
   server_id: string
   /** Display name / 展示名称 */
   display_name: string
+  /** Builtins are read-only capabilities / 内建项为只读能力 */
+  kind?: 'builtin' | 'external'
+  is_enabled_by_default?: boolean
   /** Transport kind / 传输类型 */
   transport: McpTransport
   stdio?: {
@@ -78,7 +81,7 @@ function normalizeTransport(transport: number | string | null | undefined): McpT
 function normalizeServer(server: McpServerWire): McpServer {
   return {
     ...server,
-    transport: normalizeTransport(server.transport),
+    transport: server.kind === 'builtin' ? 'builtin' : normalizeTransport(server.transport),
   }
 }
 

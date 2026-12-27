@@ -6,7 +6,7 @@ use chrono::Utc;
 use uuid::Uuid;
 
 use crate::sms::ai_backends::model::{
-    AiBackendDesiredStateModel, AiBackendPlacementRecordModel, ResolvedBackendAssignment,
+    AiBackendPlacementRecordModel, BackendDesiredState, ResolvedBackendAssignment,
 };
 use crate::sms::ai_backends::repository::AiBackendRepository;
 use crate::sms::ai_backends::validator::validate_placement_record;
@@ -18,7 +18,7 @@ pub struct UpsertPlacementInput {
     pub placement_id: Option<String>,
     pub backend_id: String,
     pub node_uuid: String,
-    pub desired_state: AiBackendDesiredStateModel,
+    pub desired_state: BackendDesiredState,
     pub weight_override: Option<i32>,
     pub priority_override: Option<i32>,
 }

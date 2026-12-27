@@ -97,7 +97,21 @@ impl InstanceService for InstanceServiceImpl {
         request: Request<ReconcileTaskAssignmentsNowRequest>,
     ) -> Result<Response<ReconcileTaskAssignmentsNowResponse>, Status> {
         let filter = Self::task_filter(request.into_inner().task_id);
-        self.execution_manager()
+        let manager = self.execution_manager();
+        // Read lifecycle state first: zero placement alone must never authorize task deletion.
+        // 先读取生命周期状态：仅凭零分配不能删除任务。
+        if let Some(task_id) = filter.as_deref() {
+            manager
+                .reconcile_local_task_state(task_id)
+                .await
+                .map_err(Self::map_internal_error)?;
+        } else {
+            manager
+                .reconcile_local_task_states()
+                .await
+                .map_err(Self::map_internal_error)?;
+        }
+        manager
             .reconcile_assignments_from_sms(filter.as_deref())
             .await
             .map_err(Self::map_internal_error)?;

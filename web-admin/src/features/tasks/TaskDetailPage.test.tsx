@@ -7,6 +7,9 @@ const mockGetTaskDetail = vi.fn()
 const mockDeleteTask = vi.fn()
 const mockListTaskInstances = vi.fn()
 const mockDestroyInstance = vi.fn()
+const mockListGatewaySessions = vi.fn()
+const mockListGatewayTriggers = vi.fn()
+const mockGetGatewaySessionDetail = vi.fn()
 
 vi.mock('@/api/tasks', () => ({
   getTaskDetail: (taskId: string) => mockGetTaskDetail(taskId),
@@ -19,6 +22,12 @@ vi.mock('@/api/instanceExecution', () => ({
 
 vi.mock('@/api/control', () => ({
   destroyInstance: (input: unknown) => mockDestroyInstance(input),
+}))
+
+vi.mock('@/api/gatewayRuntime', () => ({
+  listGatewaySessions: (input: unknown) => mockListGatewaySessions(input),
+  listGatewayTriggers: (input: unknown) => mockListGatewayTriggers(input),
+  getGatewaySessionDetail: (input: unknown) => mockGetGatewaySessionDetail(input),
 }))
 
 vi.mock('@/features/tasks/DeleteTaskDialog', () => ({
@@ -75,6 +84,9 @@ describe('TaskDetailPage', () => {
     mockDeleteTask.mockReset()
     mockListTaskInstances.mockReset()
     mockDestroyInstance.mockReset()
+    mockListGatewaySessions.mockReset()
+    mockListGatewayTriggers.mockReset()
+    mockGetGatewaySessionDetail.mockReset()
 
     mockGetTaskDetail.mockResolvedValue({
       found: true,
@@ -88,6 +100,14 @@ describe('TaskDetailPage', () => {
         endpoint: 'demo',
         version: 'v1',
         capabilities: ['echo'],
+        operational_state: {
+          readiness: 'ready',
+          failure_class: null,
+          message: 'Dependencies validated',
+          checked_at_ms: 1_700_000_000_000,
+          bootstrap_blocked: false,
+          details: {},
+        },
       },
     })
     mockDeleteTask.mockResolvedValue({
@@ -139,6 +159,91 @@ describe('TaskDetailPage', () => {
         })
       },
     )
+    mockListGatewaySessions.mockResolvedValue({
+      sessions: [
+        {
+          session_id: 's-1',
+          task_id: 't-1',
+          endpoint: 'demo',
+          source: 'endpoint',
+          status: 'open',
+          failure_class: null,
+          close_code: 0,
+          close_reason: '',
+          created_at_ms: 1000,
+          updated_at_ms: 1500,
+          disconnected_at_ms: 0,
+        },
+      ],
+      next_page_token: '',
+      has_more: false,
+      retention_limited: false,
+      evicted_before_created_at_ms: 0,
+      retention_limit: 1024,
+    })
+    mockListGatewayTriggers.mockResolvedValue({
+      triggers: [
+        {
+          trigger_id: 'g-1',
+          session_id: 's-1',
+          task_id: 't-1',
+          source: 'session',
+          call_kind: 'default_entry',
+          requires_bootstrapped_instance: false,
+          function_name: 'main',
+          timeout_ms: 1000,
+          status: 'submitted',
+          failure_class: null,
+          execution_id: 'e-1',
+          error_message: '',
+          created_at_ms: 1000,
+          updated_at_ms: 1100,
+        },
+      ],
+      next_page_token: '',
+      has_more: false,
+      retention_limited: false,
+      evicted_before_created_at_ms: 0,
+      retention_limit: 1024,
+    })
+    mockGetGatewaySessionDetail.mockResolvedValue({
+      session: {
+        session_id: 's-1',
+        task_id: 't-1',
+        endpoint: 'demo',
+        source: 'endpoint',
+        status: 'open',
+        failure_class: 'upstream_failed',
+        close_code: 1011,
+        close_reason: 'upstream disconnected',
+        created_at_ms: 1000,
+        updated_at_ms: 1500,
+        disconnected_at_ms: 1600,
+      },
+      triggers: [
+        {
+          trigger_id: 'g-2',
+          session_id: 's-1',
+          task_id: 't-1',
+          source: 'session',
+          call_kind: 'default_entry',
+          requires_bootstrapped_instance: false,
+          function_name: 'main',
+          timeout_ms: 1000,
+          status: 'failed',
+          failure_class: 'upstream_failed',
+          execution_id: '',
+          error_message: 'upstream disconnected',
+          created_at_ms: 1200,
+          updated_at_ms: 1300,
+        },
+      ],
+      next_page_token: '',
+      has_more: false,
+      retention_limited: false,
+      evicted_before_created_at_ms: 0,
+      retention_limit: 1024,
+    })
   })
 
   afterEach(() => {
@@ -152,6 +257,9 @@ describe('TaskDetailPage', () => {
     await screen.findByText('Replica status')
     await screen.findByText('Desired replicas')
     await screen.findByText('2')
+    await screen.findByText('Operational readiness')
+    await screen.findByText('Operational state')
+    await screen.findByText('Dependencies validated')
     await screen.findByText('Instances total')
     await screen.findByRole('button', { name: 'Execution history' })
     await screen.findAllByRole('link', { name: 'i-1' })
@@ -218,6 +326,14 @@ describe('TaskDetailPage', () => {
         version: 'v1',
         deletion_requested_at: 1_700_000_000,
         deletion_reason: 'cleanup',
+        operational_state: {
+          readiness: 'blocked',
+          failure_class: 'executable_missing',
+          message: 'Executable file not found',
+          checked_at_ms: 1_700_000_100_000,
+          bootstrap_blocked: true,
+          details: { uri: 'file:///missing/demo.wasm' },
+        },
       },
     })
     mockListTaskInstances.mockResolvedValueOnce({
@@ -243,6 +359,27 @@ describe('TaskDetailPage', () => {
     await screen.findByText('Instances remaining')
     await screen.findByText('Active executions remaining')
     await screen.findByText('cleanup pending')
+    await screen.findByText('cleaning up')
+    await screen.findAllByText('blocked')
+    await screen.findByText('bootstrap blocked')
+    await screen.findAllByText('executable_missing')
+    await screen.findByText('Executable file not found')
+    await screen.findByText('uri: file:///missing/demo.wasm')
+  })
+
+  it('renders gateway runtime panels and session detail inspector', async () => {
+    renderPage('/tasks/t-1')
+
+    await screen.findByText('Gateway sessions')
+    await screen.findByText('Recent triggers')
+    await screen.findByText('s-1')
+    await screen.findByText('g-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect' }))
+
+    await screen.findByText('Selected session detail')
+    await screen.findByText('failure_class: upstream_failed')
+    await screen.findAllByText('upstream disconnected')
   })
 
   it('shows destroying state and removes instance after destroy succeeds', async () => {

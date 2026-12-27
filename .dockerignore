@@ -5,8 +5,7 @@
 target
 **/target
 
-web-admin/node_modules
+**/node_modules
 web-admin/dist
-ui-tests/node_modules
 
 **/*.log

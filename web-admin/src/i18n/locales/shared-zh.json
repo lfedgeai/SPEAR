@@ -1,0 +1,38 @@
+{
+  "summary": {
+    "label": "资源概况",
+    "total": "总计",
+    "loading": "正在加载计数",
+    "unavailable": "统计暂不可用",
+    "scopes": {
+      "credentials": "全部凭证 · 不随筛选变化",
+      "nodes": "全部节点 · 不随搜索变化",
+      "tasks": "全部任务 · 不随搜索变化",
+      "projectTasks": "仅当前项目 · 不含子项目",
+      "projects": "全部项目 · 包含子项目",
+      "objects": "仅用户上传对象 · 不含 ProjectFS",
+      "mcp": "全部 MCP 服务器 · 包含内建能力",
+      "backends": "全部后端 · 不随筛选变化",
+      "models": "全部模型视图 · 不随筛选变化",
+      "localModels": "本地模型视图 · 不随筛选变化",
+      "remoteModels": "远程模型视图 · 不随筛选变化"
+    }
+  },
+  "showing": "显示",
+  "of": "共",
+  "page": "页",
+  "showing_549": "，显示",
+  "page_size": "每页条数",
+  "page_550": "条 / 页",
+  "previous": "上一页",
+  "next": "下一页",
+  "reason_optional": "原因（可选）",
+  "reason": "原因",
+  "cancel": "取消",
+  "no_data": "暂无数据",
+  "unknown": "未知",
+  "completed": "已完成",
+  "running": "运行中",
+  "pending": "等待中",
+  "ready": "就绪"
+}

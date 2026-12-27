@@ -3,6 +3,8 @@
 
 use clap::Parser;
 use spear_next::config::init_tracing;
+use spear_next::network::bound_listeners::BoundListeners;
+use spear_next::network::listeners::ProcessListeners;
 use spear_next::spearlet::ai::backend_assignment_controller::BackendAssignmentController;
 use spear_next::spearlet::ai::credential_sync::CredentialSyncService;
 use spear_next::spearlet::backend_reporter::BackendReportTrigger;
@@ -16,9 +18,10 @@ use spear_next::spearlet::execution::ai::AiEngine;
 use spear_next::spearlet::execution::runtime::{ResourcePoolConfig, RuntimeConfig, RuntimeType};
 use spear_next::spearlet::grpc_server::GrpcServer;
 use spear_next::spearlet::http_gateway::HttpGateway;
-use spear_next::spearlet::mcp::registry_sync::global_mcp_registry_sync_with_channel;
+use spear_next::spearlet::mcp::registry_sync::McpRegistrySyncService;
 use spear_next::spearlet::ollama_discovery::maybe_import_ollama_serving_models;
 use spear_next::spearlet::registration::RegistrationService;
+use spear_next::spearlet::shared_services::SpearletSharedServices;
 use spear_next::spearlet::sms_connector::sms_channel_lazy;
 use tonic::transport::Channel;
 
@@ -88,8 +91,6 @@ async fn run(
             .map(|v| !v.is_empty())
             .unwrap_or(false);
 
-    global_mcp_registry_sync_with_channel(config.clone(), sms_channel.clone());
-
     let env = spear_next::spearlet::ai::collect_ai_global_environment(&config);
     let runtime_config = RuntimeConfig {
         runtime_type: RuntimeType::Wasm,
@@ -124,6 +125,10 @@ async fn run(
     let backend_report_trigger = BackendReportTrigger::default();
 
     if let Some(ch) = sms_channel.clone() {
+        controllers.register(Arc::new(McpRegistrySyncService::new(
+            config.clone(),
+            ch.clone(),
+        )));
         let poll_ms = config.ai.backend_control_plane_sync.poll_interval_ms;
         let credential_sync =
             CredentialSyncService::new(ch.clone(), std::time::Duration::from_millis(poll_ms));
@@ -138,79 +143,41 @@ async fn run(
         controllers.register(backend_assignment_controller);
     }
 
-    let grpc_server = GrpcServer::new(config.clone(), sms_channel.clone()).await?;
-    let (shutdown_tx_grpc, shutdown_rx_grpc) = tokio::sync::oneshot::channel::<()>();
+    let shared_services = SpearletSharedServices::new(config.clone(), sms_channel.clone()).await?;
+    let grpc_server = GrpcServer::from_shared(shared_services.clone());
 
-    let object_service = grpc_server.get_object_service();
-    let function_service = grpc_server.get_function_service();
-    let health_service = spear_next::spearlet::grpc_server::HealthService::new(
-        object_service,
-        function_service.clone(),
-    );
+    let function_service = shared_services.function_service();
+    let health_service = shared_services.health_service();
 
-    let grpc_handle = tokio::spawn(async move {
-        if let Err(e) = grpc_server
-            .start_with_shutdown(async move {
-                let _ = shutdown_rx_grpc.await;
-            })
-            .await
-        {
-            tracing::error!("gRPC server error: {}", e);
-        }
-    });
-
-    let grpc_channel = Channel::from_shared(format!("http://{}", config.grpc.addr))?.connect_lazy();
+    let sockets = BoundListeners::bind(config.grpc.addr, config.http.server.addr, None).await?;
+    let grpc_channel =
+        Channel::from_shared(format!("http://{}", sockets.grpc.local_addr()?))?.connect_lazy();
 
     let http_gateway = HttpGateway::new(
         config.clone(),
         Arc::new(health_service),
         function_service.clone(),
-        spear_next::proto::spearlet::object_service_client::ObjectServiceClient::new(
-            grpc_channel.clone(),
-        ),
-        spear_next::proto::spearlet::invocation_service_client::InvocationServiceClient::new(
-            grpc_channel.clone(),
-        ),
-        spear_next::proto::spearlet::execution_service_client::ExecutionServiceClient::new(
-            grpc_channel,
-        ),
+        grpc_channel,
     );
-    let (shutdown_tx_http, shutdown_rx_http) = tokio::sync::oneshot::channel::<()>();
-    let http_handle = tokio::spawn(async move {
-        if let Err(e) = http_gateway
-            .start_with_shutdown(async move {
-                let _ = shutdown_rx_http.await;
-            })
-            .await
-        {
-            tracing::error!("HTTP gateway error: {}", e);
-        }
-    });
-
     if connect_requested {
         let registration_service = RegistrationService::new(config.clone(), sms_channel.clone());
-        if let Err(e) = registration_service.start().await {
-            tracing::error!("Registration service start failed: {}", e);
-            return Err(e);
+        registration_service.connect_to_sms().await?;
+        if config.auto_register {
+            controllers.register(Arc::new(registration_service));
         }
-        tracing::info!(
-            "Registration service started (heartbeat every {}s)",
-            config.heartbeat_interval
-        );
         let execution_manager = function_service.get_execution_manager();
-        let subscriber = spear_next::spearlet::task_events::TaskEventSubscriber::new(
-            config.clone(),
-            sms_channel.clone(),
+        // Task cleanup converges from SMS state without a durable event cursor.
+        // Task 清理根据 SMS 状态收敛，不依赖持久事件游标。
+        controllers.register(Arc::new(spear_next::spearlet::TaskStateReconciler::new(
             execution_manager.clone(),
-        );
-        subscriber.start().await;
-        let assignment_subscriber =
-            spear_next::spearlet::task_assignments::TaskAssignmentSubscriber::new(
-                config.clone(),
-                sms_channel.clone(),
+        )));
+        // Assignment polling survives notification failures and follows controller shutdown.
+        // 分配轮询不依赖通知成功，并随控制器组停止。
+        controllers.register(Arc::new(
+            spear_next::spearlet::task_assignments::TaskAssignmentReconciler::new(
                 execution_manager,
-            );
-        assignment_subscriber.start().await;
+            ),
+        ));
 
         let backend_reporter = BackendReporterService::new(
             config.clone(),
@@ -220,16 +187,45 @@ async fn run(
         controllers.register(std::sync::Arc::new(backend_reporter));
     }
 
-    controllers.start_all();
-
-    tokio::signal::ctrl_c().await?;
+    // No listener or execution worker runs before fallible startup work finishes.
+    // 可能失败的启动步骤完成前，不运行监听器或执行 worker。
+    let shutdown = spear_next::network::shutdown_signal::shutdown_signal()?;
+    let execution_workers = spear_next::spearlet::execution::manager::ExecutionWorkers::start(
+        function_service.get_execution_manager(),
+    )?;
+    let mut listeners = ProcessListeners::with_grpc(|stop| grpc_server.serve(sockets.grpc, stop));
+    listeners.add_http("Spearlet HTTP", |stop| {
+        http_gateway.serve(sockets.http, stop)
+    });
+    let mut controllers = controllers.start();
+    let stop_reason = tokio::select! {
+        signal = shutdown => signal,
+        error = controllers.unexpected_exit() => Err(error),
+        failure = listeners.unexpected_exit() => Err(failure),
+    };
     tracing::info!("SPEARlet shutting down");
-    controllers.shutdown_all();
-    let _ = shutdown_tx_grpc.send(());
-    let _ = shutdown_tx_http.send(());
-    let _ = grpc_handle.await;
-    let _ = http_handle.await;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    let transport = listeners.shutdown(deadline).await;
+    // Only close execution admission after the last transport handler returns.
+    // 最后一个传输处理器返回后才关闭执行准入。
+    let background = tokio::time::timeout_at(deadline, async {
+        let (controllers, workers) =
+            tokio::join!(controllers.shutdown(), execution_workers.shutdown());
+        controllers?;
+        workers?;
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+    })
+    .await
+    .map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "Spearlet shutdown deadline exceeded",
+        )
+    });
 
+    stop_reason?;
+    transport?;
+    background??;
     tracing::info!("SPEARlet shutdown complete");
     Ok(())
 }

@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tokio::sync::RwLock;
 use tonic::transport::Channel;
 use tonic::{Request, Response, Status};
 use tracing::debug;
@@ -20,8 +19,7 @@ use crate::proto::spearlet::{
 use crate::spearlet::execution::{
     execution_status::ExecutionPublicStatus,
     runtime::{ResourcePoolConfig, RuntimeConfig, RuntimeFactory, RuntimeManager},
-    ExecutionError, ExecutionResponse, InstancePool, InstancePoolConfig, InstanceScheduler,
-    SchedulingPolicy, TaskExecutionManager, TaskExecutionManagerConfig,
+    ExecutionError, ExecutionResponse, TaskExecutionManager, TaskExecutionManagerConfig,
     DEFAULT_ENTRY_FUNCTION_NAME,
 };
 use crate::spearlet::SpearletConfig;
@@ -44,10 +42,6 @@ pub struct FunctionServiceStats {
 pub struct FunctionServiceImpl {
     /// Task execution manager / 任务执行管理器
     execution_manager: Arc<TaskExecutionManager>,
-    /// Instance pool / 实例池
-    instance_pool: Arc<InstancePool>,
-    /// Service statistics / 服务统计信息
-    stats: Arc<RwLock<FunctionServiceStats>>,
 }
 
 impl FunctionServiceImpl {
@@ -77,28 +71,7 @@ impl FunctionServiceImpl {
             TaskExecutionManager::new(manager_config, runtime_manager, config.clone(), sms_channel)
                 .await?;
 
-        // Create instance pool / 创建实例池
-        let pool_config = InstancePoolConfig::default();
-        let scheduler = Arc::new(InstanceScheduler::new(SchedulingPolicy::RoundRobin));
-        let instance_pool = InstancePool::new(pool_config, scheduler).await?;
-
-        // Initialize statistics / 初始化统计信息
-        let stats = Arc::new(RwLock::new(FunctionServiceStats {
-            task_count: 0,
-            execution_count: 0,
-            running_executions: 0,
-            artifact_count: 0,
-            instance_count: 0,
-            successful_executions: 0,
-            failed_executions: 0,
-            average_response_time_ms: 0.0,
-        }));
-
-        Ok(Self {
-            execution_manager,
-            instance_pool,
-            stats,
-        })
+        Ok(Self { execution_manager })
     }
 
     pub fn get_execution_manager(&self) -> Arc<TaskExecutionManager> {
@@ -240,7 +213,8 @@ impl FunctionServiceImpl {
 
         let resp = self
             .execution_manager
-            .submit_invocation(req)
+            .invocation()
+            .submit(req)
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
 
@@ -249,23 +223,19 @@ impl FunctionServiceImpl {
 
     /// Get service statistics / 获取服务统计信息
     pub async fn get_stats(&self) -> FunctionServiceStats {
-        // Update statistics from execution manager and instance pool
-        // 从执行管理器和实例池更新统计信息
-        let execution_stats = self.execution_manager.get_statistics();
-        let pool_metrics = self.instance_pool.get_global_metrics();
-
-        let mut stats = self.stats.write().await;
-        stats.task_count = self.execution_manager.list_tasks().len();
-        stats.artifact_count = self.execution_manager.list_artifacts().len();
-        stats.instance_count = pool_metrics.total_instances as usize;
-        // Use active_instances instead of non-existent active_executions
-        // 使用 active_instances 而不是不存在的 active_executions
-        stats.running_executions = execution_stats.active_instances as usize;
-        stats.successful_executions = execution_stats.successful_executions as usize;
-        stats.failed_executions = execution_stats.failed_executions as usize;
-        stats.average_response_time_ms = pool_metrics.average_response_time_ms;
-
-        stats.clone()
+        // Observe the same registry and counters used by dispatch.
+        // 读取分发实际使用的登记表与计数器。
+        let stats = self.execution_manager.get_statistics();
+        FunctionServiceStats {
+            task_count: stats.active_tasks as usize,
+            artifact_count: stats.active_artifacts as usize,
+            instance_count: stats.active_instances as usize,
+            execution_count: stats.total_executions as usize,
+            running_executions: stats.running_executions as usize,
+            successful_executions: stats.successful_executions as usize,
+            failed_executions: stats.failed_executions as usize,
+            average_response_time_ms: stats.average_execution_time_ms,
+        }
     }
 }
 
@@ -334,7 +304,14 @@ impl ExecutionService for FunctionServiceImpl {
     ) -> Result<Response<ListExecutionsResponse>, Status> {
         let req = request.into_inner();
         let limit = if req.limit == 0 { 50 } else { req.limit } as usize;
-        let items = self.execution_manager.list_executions(
+        let offset = if req.page_token.is_empty() {
+            0
+        } else {
+            req.page_token.parse::<usize>().map_err(|_| {
+                Status::invalid_argument("page_token must be a non-negative integer offset")
+            })?
+        };
+        let (items, total) = self.execution_manager.list_executions_page(
             if req.task_id.is_empty() {
                 None
             } else {
@@ -346,16 +323,22 @@ impl ExecutionService for FunctionServiceImpl {
                 Some(req.invocation_id.as_str())
             },
             limit,
+            offset,
         );
 
         let executions = items
             .into_iter()
             .map(|execution| Self::execution_to_proto(execution, false, "application/octet-stream"))
             .collect();
+        let next_page_token = if offset.saturating_add(limit) < total {
+            offset.saturating_add(limit).to_string()
+        } else {
+            String::new()
+        };
 
         Ok(Response::new(ListExecutionsResponse {
             executions,
-            next_page_token: String::new(),
+            next_page_token,
         }))
     }
 }

@@ -1,15 +1,20 @@
+// Localize display text only; identifiers and user content remain unchanged.
+// 仅翻译展示文案，标识符与用户内容保持原样。
+import { useTranslation } from '../i18n'
 import { useMemo } from 'react'
 import { HashRouter, Link, NavLink, Route, Routes } from 'react-router-dom'
 import { LayoutDashboard, Moon, Server, Settings, Sun, FileBox, ListTodo, Plug, Boxes, History } from 'lucide-react'
 import { Toaster } from 'sonner'
 
-import { Button } from '@/components/ui/button'
+import { Button } from '@spear/web-ui/button'
+import { LanguageSelect } from '@spear/web-ui/i18n/LanguageSelect'
 import { cn } from '@/lib/utils'
-import { useThemeMode } from '@/app/useThemeMode'
+import { useSharedThemeMode as useThemeMode } from '@spear/web-ui/theme-mode'
 import DashboardPage from '@/features/dashboard/DashboardPage'
 import NodesPage from '@/features/nodes/NodesPage'
 import NodeDetailPage from '@/features/nodes/NodeDetailPage'
 import TasksPage from '@/features/tasks/TasksPage'
+import ProjectsPage from '@/features/projects/ProjectsPage'
 import TaskDetailPage from '@/features/tasks/TaskDetailPage'
 import TaskInstancesPage from '@/features/tasks/TaskInstancesPage'
 import AiBackendsPage from '@/features/ai-backends/AiBackendsPage'
@@ -35,11 +40,14 @@ type NavItem = {
 }
 
 function Shell() {
+  const { t: tr } = useTranslation('navigation')
   const { mode, setMode } = useThemeMode()
   const nav = useMemo(
     (): NavItem[] => [
       { to: '/', label: 'Dashboard', icon: LayoutDashboard },
       { to: '/nodes', label: 'Nodes', icon: Server },
+      // Project organization precedes task creation / Project 组织先于 task 创建
+      { to: '/projects', label: 'Projects', icon: Boxes },
       { to: '/tasks', label: 'Tasks', icon: ListTodo },
       { to: '/executions', label: 'Execution History', icon: History },
       { to: '/objects', label: 'Objects', icon: FileBox },
@@ -67,10 +75,8 @@ function Shell() {
               SP
             </div>
             <div>
-              <div className="text-sm font-semibold">SPEAR Operations</div>
-              <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                Operations Console
-              </div>
+              <div className="text-sm font-semibold">{tr('spear_operations')}</div>
+              <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('operations_console')} </div>
             </div>
           </div>
 
@@ -80,7 +86,7 @@ function Shell() {
                 <div key={item.label} className="space-y-1">
                   <div className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-[hsl(var(--foreground))]">
                     <item.icon className="h-4 w-4" />
-                    {item.label}
+                    {tr(`nav.${item.label}`)}
                   </div>
                   <div className="space-y-1 pl-3">
                     {item.children.map((child) => (
@@ -99,7 +105,7 @@ function Shell() {
                         }
                       >
                         <child.icon className="h-4 w-4 opacity-50" />
-                        {child.label}
+                        {tr(`nav.${child.label}`)}
                       </NavLink>
                     ))}
                   </div>
@@ -120,7 +126,7 @@ function Shell() {
                   }
                 >
                   <item.icon className="h-4 w-4" />
-                  {item.label}
+                  {tr(`nav.${item.label}`)}
                 </NavLink>
               ),
             )}
@@ -128,35 +134,32 @@ function Shell() {
 
           <div className="mt-auto">
             <div className="rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--card))] p-3 text-xs text-[hsl(var(--muted-foreground))]">
-              <div className="font-medium text-[hsl(var(--foreground))]">
-                Tips
-              </div>
-              <div className="mt-1">Set token in Settings if enabled.</div>
+              <div className="font-medium text-[hsl(var(--foreground))]">{tr('tips')} </div>
+              <div className="mt-1">{tr('set_token_in_settings_if_enabled')}</div>
             </div>
           </div>
         </aside>
 
         <main className="flex min-w-0 flex-1 flex-col">
-          <header className="flex items-center justify-between border-b border-[hsl(var(--border))] bg-[hsl(var(--background))] px-4 py-3 md:px-6">
+          <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[hsl(var(--border))] bg-[hsl(var(--background))] px-4 py-3 md:px-6">
             <div className="flex items-center gap-3">
               <Link
                 to="/"
                 className="md:hidden inline-flex items-center gap-2 text-sm font-semibold"
               >
-                <div className="flex h-6 w-6 items-center justify-center rounded-[calc(var(--radius)-4px)] bg-[hsl(var(--primary))] text-[10px] font-semibold text-[hsl(var(--primary-foreground))]">
+                <div className="flex h-6 w-6 items-center justify-center rounded-[calc(var(--radius)-4px)] bg-[hsl(var(--primary))] text-[0.625rem] font-semibold text-[hsl(var(--primary-foreground))]">
                   SP
-                </div>
-                SPEAR Operations
-              </Link>
+                </div>{tr('spear_operations')} </Link>
               <div className="hidden md:block">
-                <div className="text-sm font-semibold">SPEAR Operations Console</div>
-                <div className="text-xs text-[hsl(var(--muted-foreground))]">
-                  Enterprise console
-                </div>
+                <div className="text-sm font-semibold">{tr('spear_operations_console')}</div>
+                <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr('enterprise_console')} </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            {/* Allow enlarged preferences to wrap on narrow screens.
+                放大后的偏好控件在窄屏中允许换行。 */}
+            <div className="flex max-w-full flex-wrap items-center gap-2">
+              <LanguageSelect />
               <Button
                 variant="secondary"
                 size="sm"
@@ -167,7 +170,7 @@ function Shell() {
                 ) : (
                   <Moon className="h-4 w-4" />
                 )}
-                {mode === 'dark' ? 'Light' : 'Dark'}
+                {mode === 'dark' ? tr('light') : tr('dark')}
               </Button>
             </div>
           </header>
@@ -179,6 +182,7 @@ function Shell() {
                 <Route path="/nodes" element={<NodesPage />} />
                 <Route path="/nodes/:uuid" element={<NodeDetailPage />} />
                 <Route path="/tasks" element={<TasksPage />} />
+                <Route path="/projects" element={<ProjectsPage />} />
                 <Route path="/tasks/:taskId" element={<TaskDetailPage />} />
                 <Route path="/tasks/:taskId/instances" element={<TaskInstancesPage />} />
                 <Route path="/instances/:instanceId" element={<InstanceDetailPage />} />

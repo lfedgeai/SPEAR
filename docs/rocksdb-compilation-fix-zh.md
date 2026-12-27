@@ -1,5 +1,10 @@
 # RocksDB 编译问题修复指南
 
+> 此文保留历史排障记录。当前使用 `make build`、`make test`
+> 或 `bash scripts/cargo.sh <cargo 参数>` 自动发现当前 SDK，
+> 不应复制下文固定版本的 SDK 路径。
+> 参见[当前构建与存储指南](storage-backend-cleanup-zh.md)。
+
 ## 概述 / Overview
 
 本文档记录了在 macOS 环境下解决 RocksDB 编译问题的完整过程，包括 C++ 编译器配置和 Rust API 兼容性修复。

@@ -1,3 +1,6 @@
+// Resolve local UI messages at invocation time, not module initialization.
+// 本地界面文案在调用时解析，不在模块初始化时固化。
+import { i18n } from '../i18n'
 import { useCallback, useRef, useState } from 'react'
 import { createMicCapture, createVoiceStreamSender, type MicMode, type VoiceConfig, type VoiceSession } from '../voice'
 import { newId } from '../models/conversation'
@@ -48,7 +51,7 @@ export function useVoiceController(params: {
     if (!conversationId) return
     const client = params.getClient(conversationId)
     if (!client?.isConnected()) {
-      setVoiceError('not connected')
+      setVoiceError(i18n.t('console:message_not_connected'))
       return
     }
     if (voiceRecording) return

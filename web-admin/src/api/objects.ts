@@ -5,6 +5,8 @@
 
 import { fetchJson, getAdminToken } from '@/api/client'
 import type {
+  ObjectConsumer,
+  ObjectConsumersResult,
   ListObjectsParams,
   ListObjectsResult,
   ObjectClassification,
@@ -56,6 +58,29 @@ function fromClassification(value: unknown): ObjectClassification | undefined {
   }
 }
 
+function fromConsumer(value: unknown): ObjectConsumer | undefined {
+  const record = asStringRecord(value)
+  if (!record || (record.kind !== 'task_executable' && record.kind !== 'project_file') || record.consumer_status !== 'active') {
+    return undefined
+  }
+  return {
+    kind: record.kind,
+    consumerId: typeof record.consumer_id === 'string' ? record.consumer_id : '',
+    consumerDisplayName:
+      typeof record.consumer_display_name === 'string'
+        ? record.consumer_display_name
+        : typeof record.consumer_id === 'string'
+          ? record.consumer_id
+          : '',
+    consumerStatus: 'active',
+    taskId: typeof record.task_id === 'string' ? record.task_id : undefined,
+    projectId: typeof record.project_id === 'string' ? record.project_id : undefined,
+    taskName: typeof record.task_name === 'string' ? record.task_name : undefined,
+    taskStatus: typeof record.task_status === 'string' ? record.task_status : undefined,
+    endpoint: typeof record.endpoint === 'string' ? record.endpoint : undefined,
+  }
+}
+
 function fromMeta(key: string, meta: Record<string, unknown>): ObjectDetail {
   const metadata =
     asStringRecord(meta.metadata) ??
@@ -93,6 +118,16 @@ function fromMeta(key: string, meta: Record<string, unknown>): ObjectDetail {
       toEpochSeconds(meta.updated_at) ??
       toEpochSeconds(meta.modified_at) ??
       toEpochSeconds(meta.last_modified),
+    activeConsumerCount:
+      typeof meta.active_consumer_count === 'number' ? meta.active_consumer_count : undefined,
+    blockingDelete:
+      typeof meta.blocking_delete === 'boolean' ? meta.blocking_delete : undefined,
+    consumerKinds: Array.isArray(meta.consumer_kinds)
+      ? meta.consumer_kinds.filter(
+          (value): value is NonNullable<ObjectDetail['consumerKinds']>[number] =>
+            value === 'task_executable' || value === 'project_file',
+        )
+      : undefined,
     metadata,
     classification: fromClassification(meta.classification),
     raw: meta,
@@ -133,6 +168,23 @@ export async function headObject(key: string): Promise<ObjectDetail> {
     `/admin/api/objects/${encodeURIComponent(key)}`,
   )
   return fromMeta(key, meta)
+}
+
+export async function listObjectConsumers(key: string): Promise<ObjectConsumersResult> {
+  const payload = await fetchJson<Record<string, unknown>>(
+    `/admin/api/objects/${encodeURIComponent(key)}/consumers`,
+  )
+  return {
+    key: typeof payload.key === 'string' ? payload.key : key,
+    consumers: Array.isArray(payload.consumers)
+      ? payload.consumers
+          .map((item) => fromConsumer(item))
+          .filter((item): item is ObjectConsumer => !!item)
+      : [],
+    activeConsumerCount:
+      typeof payload.active_consumer_count === 'number' ? payload.active_consumer_count : 0,
+    blockingDelete: payload.blocking_delete === true,
+  }
 }
 
 export async function putObject(file: File) {

@@ -4,98 +4,22 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ai_backend_preflight::PreflightCheck;
+use crate::ai_backend_types::ApiProfile;
+#[cfg(test)]
 use crate::ai_backend_types::{
-    CanonicalBackendKind, CanonicalBackendProvider, BACKEND_PROVIDER_OLLAMA,
-    BACKEND_PROVIDER_OPENAI, BACKEND_PROVIDER_QWEN,
+    BACKEND_PROVIDER_OLLAMA, BACKEND_PROVIDER_OPENAI, BACKEND_PROVIDER_QWEN,
 };
 use crate::proto::sms::BackendSpec;
 use crate::spearlet::ai::credential_resolver::{CredentialResolution, CredentialResolver};
 use crate::spearlet::execution::ai::backends::http_json::join_url;
-
-/// Supported remote preflight provider families.
-/// 当前支持的 remote preflight provider 家族。
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RemotePreflightProviderFamily {
-    /// OpenAI HTTP family / OpenAI HTTP 家族
-    OpenAiCompatible,
-    /// Qwen-compatible HTTP control-plane checks / Qwen 兼容的 HTTP 控制面检查
-    Qwen,
-    /// Ollama-compatible HTTP family / Ollama-compatible HTTP 家族
-    Ollama,
-    /// Unsupported provider family / 不支持的 provider 家族
-    Unknown(String),
-}
-
-impl RemotePreflightProviderFamily {
-    /// Classify one backend spec into a remote preflight provider family.
-    /// 将一个 backend spec 分类到 remote preflight provider 家族。
-    fn from_spec(spec: &BackendSpec) -> Self {
-        let raw_provider = spec.provider.trim().to_ascii_lowercase();
-        let raw_kind = spec.kind.trim().to_ascii_lowercase();
-        let provider = CanonicalBackendProvider::parse(&spec.provider);
-        let kind = CanonicalBackendKind::parse(&spec.kind);
-
-        if provider == CanonicalBackendProvider::Ollama || kind == CanonicalBackendKind::OllamaChat
-        {
-            return Self::Ollama;
-        }
-        if provider == CanonicalBackendProvider::Qwen || kind == CanonicalBackendKind::RtAsrQwenWs {
-            return Self::Qwen;
-        }
-        if provider == CanonicalBackendProvider::OpenAi
-            || matches!(
-                kind,
-                CanonicalBackendKind::ChatHttp | CanonicalBackendKind::RtAsrOpenAiWs
-            )
-        {
-            return Self::OpenAiCompatible;
-        }
-        if !raw_provider.is_empty() {
-            Self::Unknown(raw_provider)
-        } else {
-            Self::Unknown(raw_kind)
-        }
-    }
-
-    /// Return the stable serialized family name.
-    /// 返回稳定序列化使用的家族名称。
-    fn as_str(&self) -> &str {
-        match self {
-            Self::OpenAiCompatible => BACKEND_PROVIDER_OPENAI,
-            Self::Qwen => BACKEND_PROVIDER_QWEN,
-            Self::Ollama => BACKEND_PROVIDER_OLLAMA,
-            Self::Unknown(value) => value.as_str(),
-        }
-    }
-
-    /// Return the default requested checks for one provider family.
-    /// 返回一个 provider 家族的默认检查项。
-    fn default_requested_checks(&self) -> Vec<String> {
-        match self {
-            Self::Ollama => vec!["connectivity".to_string(), "model_access".to_string()],
-            Self::OpenAiCompatible | Self::Qwen | Self::Unknown(_) => vec![
-                "connectivity".to_string(),
-                "auth".to_string(),
-                "model_access".to_string(),
-            ],
-        }
-    }
-}
-
-/// One named preflight check outcome.
-/// 单个具名预检检查项结果。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct RemoteBackendPreflightCheck {
-    pub name: String,
-    pub ok: bool,
-}
 
 /// Node-side remote backend preflight report.
 /// 节点侧 remote backend 预检报告。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteBackendPreflightReport {
     pub success: bool,
-    pub provider: String,
+    pub provider_name: String,
     pub phase: String,
     pub error_code: Option<String>,
     pub message: String,
@@ -103,7 +27,7 @@ pub struct RemoteBackendPreflightReport {
     pub http_status: Option<u16>,
     pub provider_code: Option<String>,
     pub latency_ms: Option<u64>,
-    pub checks: Vec<RemoteBackendPreflightCheck>,
+    pub checks: Vec<PreflightCheck>,
     pub auth_valid: Option<bool>,
     pub model_accessible: Option<bool>,
 }
@@ -112,19 +36,19 @@ impl RemoteBackendPreflightReport {
     /// Create a successful report with consistent defaults.
     /// 构造一个具有一致默认值的成功报告。
     fn success(
-        provider: &str,
+        provider_name: &str,
         phase: &str,
         message: String,
         resolved_endpoint: Option<String>,
         http_status: Option<u16>,
         latency_ms: u64,
-        checks: Vec<RemoteBackendPreflightCheck>,
+        checks: Vec<PreflightCheck>,
         auth_valid: Option<bool>,
         model_accessible: Option<bool>,
     ) -> Self {
         Self {
             success: true,
-            provider: provider.to_string(),
+            provider_name: provider_name.to_string(),
             phase: phase.to_string(),
             error_code: None,
             message,
@@ -141,7 +65,7 @@ impl RemoteBackendPreflightReport {
     /// Create a failed report with consistent defaults.
     /// 构造一个具有一致默认值的失败报告。
     fn failure(
-        provider: &str,
+        provider_name: &str,
         phase: &str,
         error_code: &str,
         message: String,
@@ -149,13 +73,13 @@ impl RemoteBackendPreflightReport {
         http_status: Option<u16>,
         provider_code: Option<String>,
         latency_ms: u64,
-        checks: Vec<RemoteBackendPreflightCheck>,
+        checks: Vec<PreflightCheck>,
         auth_valid: Option<bool>,
         model_accessible: Option<bool>,
     ) -> Self {
         Self {
             success: false,
-            provider: provider.to_string(),
+            provider_name: provider_name.to_string(),
             phase: phase.to_string(),
             error_code: Some(error_code.to_string()),
             message,
@@ -170,8 +94,8 @@ impl RemoteBackendPreflightReport {
     }
 }
 
-/// Probe a remote backend from the real node-side network path.
-/// 从真实节点侧网络路径探测 remote backend。
+/// Probe an endpoint from the node, including externally managed local services.
+/// 从节点探测 endpoint，包括由外部托管的本地服务。
 pub async fn preflight_remote_backend(
     http: &Client,
     resolver: &CredentialResolver,
@@ -179,16 +103,35 @@ pub async fn preflight_remote_backend(
     requested_checks: &[String],
 ) -> RemoteBackendPreflightReport {
     let started = Instant::now();
-    let provider_family = RemotePreflightProviderFamily::from_spec(spec);
-    let requested = normalized_requested_checks(requested_checks);
+    let api_profile = ApiProfile::parse(&spec.api_profile);
+    let requested = if requested_checks.is_empty() {
+        default_requested_checks(spec)
+    } else {
+        normalized_requested_checks(requested_checks)
+    };
     let base_url = spec.base_url.trim().to_string();
 
-    if base_url.is_empty() {
+    let validation = crate::spearlet::ai::backend_assembly::verify_backend_spec_for_runtime(spec)
+        .and_then(|_| {
+            if base_url.is_empty() {
+                Err("remote backends require spec.base_url".to_string())
+            } else if spec.model.trim().is_empty() {
+                Err("remote preflight requires model".to_string())
+            } else if requested
+                .iter()
+                .any(|name| !matches!(name.as_str(), "connectivity" | "auth" | "model_access"))
+            {
+                Err("unsupported preflight check".to_string())
+            } else {
+                Ok(())
+            }
+        });
+    if let Err(error) = validation {
         return RemoteBackendPreflightReport::failure(
-            provider_family.as_str(),
+            &spec.provider_name,
             "input",
             "invalid_input",
-            "remote backends require spec.base_url".to_string(),
+            error,
             None,
             None,
             None,
@@ -199,23 +142,37 @@ pub async fn preflight_remote_backend(
         );
     }
 
-    match provider_family {
-        RemotePreflightProviderFamily::OpenAiCompatible => {
-            preflight_openai(http, resolver, spec, &requested, started).await
+    match api_profile {
+        ApiProfile::AsrQwenHttp => {
+            preflight_qwen_asr_http(resolver, spec, &requested, started).await
         }
-        RemotePreflightProviderFamily::Qwen => {
-            preflight_qwen(http, resolver, spec, &requested, started).await
+        // OpenAI file ASR preflight verifies model access, never audio transcription.
+        // OpenAI 文件 ASR 预检仅验证模型访问，不代表音频转写。
+        ApiProfile::ChatHttp
+        | ApiProfile::Vllm
+        | ApiProfile::VllmOpenAiCompatible
+        | ApiProfile::AsrOpenAiHttp => {
+            preflight_bearer_models_endpoint(
+                http,
+                resolver,
+                spec,
+                &requested,
+                started,
+                &spec.provider_name,
+            )
+            .await
         }
-        RemotePreflightProviderFamily::Ollama => {
-            preflight_ollama(http, spec, &requested, started).await
+        ApiProfile::OllamaChat => preflight_ollama(http, spec, &requested, started).await,
+        ApiProfile::RtAsrOpenAiWs | ApiProfile::RtAsrQwenWs => {
+            super::realtime_preflight::preflight_realtime(resolver, spec, &requested).await
         }
-        RemotePreflightProviderFamily::Unknown(provider) => RemoteBackendPreflightReport::failure(
-            &provider,
+        _ => RemoteBackendPreflightReport::failure(
+            &spec.provider_name,
             "input",
-            "unsupported_provider",
+            "unsupported_preflight",
             format!(
-                "remote preflight does not support provider '{}' with kind '{}'",
-                spec.provider, spec.kind
+                "remote preflight is not implemented for api_profile '{}'",
+                spec.api_profile
             ),
             Some(base_url),
             None,
@@ -231,7 +188,111 @@ pub async fn preflight_remote_backend(
 /// Build the default check list for one backend spec.
 /// 为一个 backend spec 构建默认检查项列表。
 pub fn default_requested_checks(spec: &BackendSpec) -> Vec<String> {
-    RemotePreflightProviderFamily::from_spec(spec).default_requested_checks()
+    match ApiProfile::parse(&spec.api_profile) {
+        // Upload permission is not evidence of transcription model execution.
+        // 上传权限不是模型转写执行成功的证据。
+        ApiProfile::AsrQwenHttp => vec!["connectivity".into(), "auth".into()],
+        ApiProfile::OllamaChat => vec!["connectivity".into(), "model_access".into()],
+        ApiProfile::Vllm | ApiProfile::VllmOpenAiCompatible if spec.credential_ref.is_empty() => {
+            vec!["connectivity".into(), "model_access".into()]
+        }
+        _ => vec!["connectivity".into(), "auth".into(), "model_access".into()],
+    }
+}
+
+/// Probe Qwen HTTP ASR upload authorization without executing a Filetrans task.
+/// 探测 Qwen HTTP ASR 上传权限，不执行 Filetrans 任务。
+async fn preflight_qwen_asr_http(
+    resolver: &CredentialResolver,
+    spec: &BackendSpec,
+    requested: &[String],
+    started: Instant,
+) -> RemoteBackendPreflightReport {
+    use crate::spearlet::execution::ai::{audio::asr_error, backends::asr_transport};
+    let endpoint = join_url(&spec.base_url, "uploads");
+    if requested.iter().any(|name| name == "model_access") {
+        return RemoteBackendPreflightReport::failure(&spec.provider_name, "input", "unsupported_preflight",
+            "Filetrans can verify upload authorization, not transcription model access without a paid invocation".into(),
+            Some(endpoint), None, None, 0, vec![], None, None);
+    }
+    let probe = async {
+        let token = asr_transport::credential(spec, Some(resolver))?.ok_or_else(|| {
+            asr_error(
+                "auth_missing",
+                "Filetrans preflight requires credentials",
+                false,
+            )
+        })?;
+        let client = asr_transport::client()?;
+        let response = client
+            .get(&endpoint)
+            .bearer_auth(token)
+            .query(&[("action", "getPolicy"), ("model", spec.model.as_str())])
+            .send()
+            .await
+            .map_err(asr_transport::network_error)?;
+        let value = asr_transport::json_response(response, 64 * 1024).await?;
+        if value
+            .pointer("/data/policy")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .is_none()
+            || value
+                .pointer("/data/upload_host")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .is_none()
+        {
+            return Err(asr_error(
+                "invalid_response",
+                "invalid upload authorization response",
+                false,
+            ));
+        }
+        Ok(())
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(15), probe)
+        .await
+        .unwrap_or_else(|_| {
+            Err(asr_error(
+                "timeout",
+                "upload authorization probe timed out",
+                false,
+            ))
+        });
+    let elapsed = started.elapsed().as_millis() as u64;
+    match result {
+        Ok(()) => RemoteBackendPreflightReport::success(
+            &spec.provider_name,
+            "upload_authorization",
+            "Upload authorization verified; no audio uploaded or transcription verified".into(),
+            Some(endpoint),
+            Some(200),
+            elapsed,
+            requested
+                .iter()
+                .map(|name| PreflightCheck {
+                    name: name.clone(),
+                    ok: true,
+                })
+                .collect(),
+            Some(true),
+            None,
+        ),
+        Err(error) => RemoteBackendPreflightReport::failure(
+            &spec.provider_name,
+            "upload_authorization",
+            &error.code,
+            error.message.clone(),
+            Some(endpoint),
+            None,
+            None,
+            elapsed,
+            checks_with_default_values(requested),
+            None,
+            None,
+        ),
+    }
 }
 
 fn normalized_requested_checks(requested_checks: &[String]) -> Vec<String> {
@@ -242,31 +303,32 @@ fn normalized_requested_checks(requested_checks: &[String]) -> Vec<String> {
         .collect::<Vec<_>>();
     out.sort();
     out.dedup();
-    if !out.is_empty() {
-        return out;
+    if out.is_empty() {
+        vec![
+            "connectivity".to_string(),
+            "auth".to_string(),
+            "model_access".to_string(),
+        ]
+    } else {
+        out
     }
-    vec![
-        "connectivity".to_string(),
-        "auth".to_string(),
-        "model_access".to_string(),
-    ]
 }
 
 fn check_enabled(requested: &[String], check: &str) -> bool {
     requested.iter().any(|value| value == check)
 }
 
-fn checks_with_default_values(requested: &[String]) -> Vec<RemoteBackendPreflightCheck> {
+fn checks_with_default_values(requested: &[String]) -> Vec<PreflightCheck> {
     requested
         .iter()
-        .map(|name| RemoteBackendPreflightCheck {
+        .map(|name| PreflightCheck {
             name: name.clone(),
             ok: false,
         })
         .collect()
 }
 
-fn mark_check(checks: &mut [RemoteBackendPreflightCheck], name: &str, ok: bool) {
+fn mark_check(checks: &mut [PreflightCheck], name: &str, ok: bool) {
     if let Some(check) = checks.iter_mut().find(|check| check.name == name) {
         check.ok = ok;
     }
@@ -334,51 +396,15 @@ fn map_reqwest_error_code(error: &reqwest::Error) -> &'static str {
     }
 }
 
-async fn preflight_openai(
-    http: &Client,
-    resolver: &CredentialResolver,
-    spec: &BackendSpec,
-    requested: &[String],
-    started: Instant,
-) -> RemoteBackendPreflightReport {
-    preflight_bearer_models_endpoint(
-        http,
-        resolver,
-        spec,
-        requested,
-        started,
-        BACKEND_PROVIDER_OPENAI,
-    )
-    .await
-}
-
-async fn preflight_qwen(
-    http: &Client,
-    resolver: &CredentialResolver,
-    spec: &BackendSpec,
-    requested: &[String],
-    started: Instant,
-) -> RemoteBackendPreflightReport {
-    preflight_bearer_models_endpoint(
-        http,
-        resolver,
-        spec,
-        requested,
-        started,
-        BACKEND_PROVIDER_QWEN,
-    )
-    .await
-}
-
-/// Preflight providers that expose a bearer-authenticated model-list endpoint.
-/// 预检通过 Bearer 鉴权并暴露 models 列表接口的 provider 家族。
+/// Probe the chat HTTP model-list endpoint, irrespective of provider identity.
+/// 探测 chat HTTP 模型列表接口，与厂商身份无关。
 async fn preflight_bearer_models_endpoint(
     http: &Client,
     resolver: &CredentialResolver,
     spec: &BackendSpec,
     requested: &[String],
     started: Instant,
-    provider_name: &'static str,
+    provider_name: &str,
 ) -> RemoteBackendPreflightReport {
     let endpoint = if spec.base_url.contains("/v1") {
         join_url(&spec.base_url, "models")
@@ -540,7 +566,7 @@ async fn preflight_ollama(
         Ok(response) => response,
         Err(error) => {
             return RemoteBackendPreflightReport::failure(
-                BACKEND_PROVIDER_OLLAMA,
+                &spec.provider_name,
                 "connectivity",
                 map_reqwest_error_code(&error),
                 error.to_string(),
@@ -560,13 +586,13 @@ async fn preflight_ollama(
     let payload = response.json::<Value>().await.ok();
     if !(200..300).contains(&status) {
         let (error_code, provider_code, message) = map_http_failure(
-            BACKEND_PROVIDER_OLLAMA,
+            &spec.provider_name,
             "connectivity",
             status,
             payload.as_ref(),
         );
         return RemoteBackendPreflightReport::failure(
-            BACKEND_PROVIDER_OLLAMA,
+            &spec.provider_name,
             "connectivity",
             error_code,
             message,
@@ -597,7 +623,7 @@ async fn preflight_ollama(
             .unwrap_or(false);
         if !found {
             return RemoteBackendPreflightReport::failure(
-                BACKEND_PROVIDER_OLLAMA,
+                &spec.provider_name,
                 "model_access",
                 "model_not_found",
                 format!("model '{}' is not available from this node", model),
@@ -614,7 +640,7 @@ async fn preflight_ollama(
     }
 
     RemoteBackendPreflightReport::success(
-        BACKEND_PROVIDER_OLLAMA,
+        &spec.provider_name,
         if check_enabled(requested, "model_access") && !model.is_empty() {
             "model_access"
         } else {
@@ -638,8 +664,8 @@ async fn preflight_ollama(
 mod tests {
     use super::*;
     use crate::ai_backend_types::{
-        BACKEND_FAMILY_CHAT_HTTP, BACKEND_FAMILY_OLLAMA_CHAT, BACKEND_FAMILY_RT_ASR_OPENAI_WS,
-        BACKEND_FAMILY_RT_ASR_QWEN_WS,
+        API_PROFILE_OLLAMA_CHAT_HTTP, API_PROFILE_OPENAI_CHAT_HTTP,
+        API_PROFILE_OPENAI_REALTIME_ASR_WS, API_PROFILE_QWEN_REALTIME_ASR_WS,
     };
     use axum::{routing::get, Json, Router};
     use serde_json::json;
@@ -670,14 +696,14 @@ mod tests {
     fn test_backend_spec(kind: &str, provider: &str) -> BackendSpec {
         BackendSpec {
             name: "backend".to_string(),
-            kind: kind.to_string(),
+            api_profile: kind.to_string(),
             operations: vec!["chat_completions".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 100,
             priority: 0,
             base_url: "https://example.invalid".to_string(),
-            provider: provider.to_string(),
+            provider_name: provider.to_string(),
             model: "demo".to_string(),
             hosting: crate::proto::sms::BackendHosting::Remote as i32,
             credential_ref: String::new(),
@@ -686,38 +712,38 @@ mod tests {
         }
     }
 
-    #[test]
-    fn remote_preflight_provider_family_uses_canonical_openai_provider() {
-        let spec = test_backend_spec(BACKEND_FAMILY_RT_ASR_OPENAI_WS, BACKEND_PROVIDER_OPENAI);
-        assert_eq!(
-            RemotePreflightProviderFamily::from_spec(&spec),
-            RemotePreflightProviderFamily::OpenAiCompatible
-        );
+    // An HTTP model list is not evidence of a realtime WebSocket session.
+    // HTTP 模型列表不能作为实时 WebSocket 会话已验证的证据。
+    #[tokio::test]
+    async fn realtime_profiles_do_not_fall_back_to_http_probes() {
+        let (server, base_url) =
+            start_json_server("/v1/models", json!({"data": [{"id": "demo"}]})).await;
+        let resolver = CredentialResolver::from_config(&SpearletConfig::default());
+        for profile in [
+            API_PROFILE_OPENAI_REALTIME_ASR_WS,
+            API_PROFILE_QWEN_REALTIME_ASR_WS,
+        ] {
+            let mut spec = test_backend_spec(profile, "my-asr-proxy");
+            spec.base_url = base_url.clone();
+            spec.operations = vec!["speech_to_text".into()];
+            spec.transports = vec!["websocket".into()];
+            let report = preflight_remote_backend(&Client::new(), &resolver, &spec, &[]).await;
+            assert!(!report.success);
+            assert_eq!(
+                report.error_code.as_deref(),
+                Some("websocket_handshake_failed")
+            );
+            assert_eq!(report.provider_name, "my-asr-proxy");
+            assert!(report.checks.iter().all(|check| !check.ok));
+        }
+        server.abort();
     }
 
     #[test]
-    fn remote_preflight_provider_family_infers_qwen_from_kind() {
-        let spec = test_backend_spec(BACKEND_FAMILY_RT_ASR_QWEN_WS, "");
-        assert_eq!(
-            RemotePreflightProviderFamily::from_spec(&spec),
-            RemotePreflightProviderFamily::Qwen
-        );
-    }
-
-    #[test]
-    fn remote_preflight_provider_family_infers_ollama_from_kind() {
-        let spec = test_backend_spec(BACKEND_FAMILY_OLLAMA_CHAT, "");
-        assert_eq!(
-            RemotePreflightProviderFamily::from_spec(&spec),
-            RemotePreflightProviderFamily::Ollama
-        );
-    }
-
-    #[test]
-    fn default_requested_checks_follow_provider_family() {
-        let openai_spec = test_backend_spec(BACKEND_FAMILY_CHAT_HTTP, BACKEND_PROVIDER_OPENAI);
-        let qwen_spec = test_backend_spec(BACKEND_FAMILY_RT_ASR_QWEN_WS, "");
-        let ollama_spec = test_backend_spec(BACKEND_FAMILY_OLLAMA_CHAT, "");
+    fn default_requested_checks_follow_provider_selector() {
+        let openai_spec = test_backend_spec(API_PROFILE_OPENAI_CHAT_HTTP, BACKEND_PROVIDER_OPENAI);
+        let qwen_spec = test_backend_spec(API_PROFILE_QWEN_REALTIME_ASR_WS, "");
+        let ollama_spec = test_backend_spec(API_PROFILE_OLLAMA_CHAT_HTTP, "");
 
         assert_eq!(
             default_requested_checks(&openai_spec),
@@ -754,14 +780,14 @@ mod tests {
             CredentialResolver::from_config(&crate::spearlet::config::SpearletConfig::default());
         let spec = BackendSpec {
             name: "backend-1".to_string(),
-            kind: BACKEND_FAMILY_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             operations: vec!["chat_completions".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 100,
             priority: 0,
             base_url,
-            provider: BACKEND_PROVIDER_OPENAI.to_string(),
+            provider_name: BACKEND_PROVIDER_OPENAI.to_string(),
             model: "gpt-4o-mini".to_string(),
             hosting: crate::proto::sms::BackendHosting::Remote as i32,
             credential_ref: String::new(),
@@ -784,11 +810,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn qwen_preflight_verifies_model_access() {
+    async fn qwen_chat_preflight_verifies_model_access() {
         let (handle, server_base_url) = start_json_server(
             "/compatible-mode/v1/models",
             json!({
-                "data": [{"id": "qwen3-asr-flash-realtime"}]
+                "data": [{"id": "qwen4-max"}]
             }),
         )
         .await;
@@ -810,10 +836,10 @@ mod tests {
             &BackendSpec {
                 base_url: format!("{server_base_url}/compatible-mode/v1"),
                 credential_ref: "qwen-live".to_string(),
-                model: "qwen3-asr-flash-realtime".to_string(),
-                kind: BACKEND_FAMILY_RT_ASR_QWEN_WS.to_string(),
-                provider: BACKEND_PROVIDER_QWEN.to_string(),
-                ..test_backend_spec(BACKEND_FAMILY_RT_ASR_QWEN_WS, BACKEND_PROVIDER_QWEN)
+                model: "qwen4-max".to_string(),
+                api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
+                provider_name: BACKEND_PROVIDER_QWEN.to_string(),
+                ..test_backend_spec(API_PROFILE_OPENAI_CHAT_HTTP, BACKEND_PROVIDER_QWEN)
             },
             &[
                 "connectivity".to_string(),
@@ -824,7 +850,7 @@ mod tests {
         .await;
 
         assert!(report.success);
-        assert_eq!(report.provider, BACKEND_PROVIDER_QWEN);
+        assert_eq!(report.provider_name, BACKEND_PROVIDER_QWEN);
         assert_eq!(report.phase, "model_access");
         assert_eq!(report.auth_valid, Some(true));
         assert_eq!(report.model_accessible, Some(true));
@@ -844,14 +870,14 @@ mod tests {
             CredentialResolver::from_config(&crate::spearlet::config::SpearletConfig::default());
         let spec = BackendSpec {
             name: "backend-2".to_string(),
-            kind: BACKEND_FAMILY_OLLAMA_CHAT.to_string(),
+            api_profile: API_PROFILE_OLLAMA_CHAT_HTTP.to_string(),
             operations: vec!["chat_completions".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 100,
             priority: 0,
             base_url,
-            provider: BACKEND_PROVIDER_OLLAMA.to_string(),
+            provider_name: BACKEND_PROVIDER_OLLAMA.to_string(),
             model: "qwen2.5".to_string(),
             hosting: crate::proto::sms::BackendHosting::Remote as i32,
             credential_ref: String::new(),

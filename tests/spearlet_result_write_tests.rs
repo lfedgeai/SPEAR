@@ -99,7 +99,21 @@ async fn test_spearlet_writes_result_on_completion() {
         backend: "memory".to_string(),
         ..Default::default()
     })
-    .await;
+    .await
+    .unwrap();
+    // Task ownership must survive result reporting / 结果上报必须保留任务归属
+    use spear_next::proto::sms::project_service_server::ProjectService;
+    let project = sms
+        .create_project(tonic::Request::new(
+            spear_next::proto::sms::CreateProjectRequest {
+                parent_project_id: String::new(),
+                name: "result-test".into(),
+                description: String::new(),
+            },
+        ))
+        .await
+        .unwrap()
+        .into_inner();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let serve = tokio::spawn(async move {
@@ -119,6 +133,7 @@ async fn test_spearlet_writes_result_on_completion() {
     let mut client =
         spear_next::proto::sms::task_service_client::TaskServiceClient::new(channel.clone());
     let reg = RegisterTaskRequest {
+        project_id: project.project_id.clone(),
         name: "t".to_string(),
         description: "d".to_string(),
         priority: 2,
@@ -158,6 +173,7 @@ async fn test_spearlet_writes_result_on_completion() {
 
     // Pre-register task locally using SMS-like details
     let sms_task = spear_next::proto::sms::Task {
+        project_id: project.project_id,
         task_id: task_id.clone(),
         name: "t".to_string(),
         version: "v1".to_string(),
@@ -192,8 +208,11 @@ async fn test_spearlet_writes_result_on_completion() {
     let task = mgr.get_task_by_id(&task_id).unwrap();
     mgr.create_instance_for_task(&task).await.unwrap();
 
+    let _workers =
+        spear_next::spearlet::execution::manager::ExecutionWorkers::start(mgr.clone()).unwrap();
     let _ = mgr
-        .submit_invocation(spear_next::proto::spearlet::InvokeRequest {
+        .invocation()
+        .submit(spear_next::proto::spearlet::InvokeRequest {
             invocation_id: "inv-1".to_string(),
             execution_id: "exec-1".to_string(),
             task_id: task_id.clone(),
@@ -221,7 +240,10 @@ async fn test_spearlet_writes_result_on_completion() {
         .await
         .unwrap()
         .into_inner();
-    let t = got.task.unwrap();
+    let t = got
+        .item
+        .and_then(|item| item.task)
+        .expect("get_task should return task view");
     assert_eq!(t.task_id, task_id);
     assert_eq!(t.last_result_status, "completed");
     assert!(t.last_completed_at > 0);

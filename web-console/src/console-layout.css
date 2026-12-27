@@ -1,0 +1,87 @@
+/* Layout only; colors come from the shared Admin/Console theme.
+   此处仅定义布局；颜色来自 Admin/Console 共享主题。 */
+.cw-icon { width: 16px; height: 16px; flex-shrink: 0; }
+.cw-page { height: 100%; height: 100dvh; display: flex; min-width: 0; overflow: hidden; }
+.cw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cw-sidebarShell, .cw-inspectorShell { position: relative; display: flex; min-height: 0; flex: 0 0 auto; }
+.cw-sidebarShell > .cw-sidebar, .cw-inspectorShell > .cw-inspector { width: 100%; min-width: 0; }
+.cw-sidebar { display: flex; flex-direction: column; background: hsl(var(--sidebar)); border-right: 1px solid var(--cw-borderSubtle); }
+.cw-sidebarCollapsed { width: 64px !important; }
+.cw-brand { padding: 24px 14px 18px; display: grid; gap: 26px; }
+.cw-panelHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cw-brandBlock { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cw-brandMark { width: 32px; height: 32px; display: grid; place-items: center; background: var(--cw-primaryBg); color: var(--cw-primaryFg); border-radius: 9px; font-size: 0.75rem; font-weight: 700; flex-shrink: 0; }
+.cw-brandTitle { font-size: 0.9375rem; font-weight: 600; }
+.cw-brandMeta, .cw-headerMeta, .cw-convMeta { font-size: 0.75rem; color: var(--cw-mutedFg); }
+.cw-newChat { justify-content: flex-start; }
+.cw-sidebarCollapsed .cw-panelHeader { flex-direction: column; }
+.cw-sidebarCollapsed .cw-brand { padding: 16px 8px; gap: 16px; }
+.cw-sidebarCollapsed .cw-newChat { padding: 0; justify-content: center !important; }
+.cw-listSectionTitle { padding: 12px 24px; font-size: 0.75rem; color: var(--cw-mutedFg); }
+.cw-list { flex: 1; min-height: 0; overflow: auto; padding: 0 12px; }
+.cw-conv { display: flex; position: relative; align-items: flex-start; border-radius: 8px; margin-bottom: 6px; min-width: 0; }
+.cw-conv:hover { background: var(--cw-surface2); }
+.cw-convActive { background: var(--cw-surface3); box-shadow: inset 2px 0 var(--cw-primaryBg); }
+.cw-convSelect { display: flex; gap: 10px; padding: 14px 10px; text-align: left; flex: 1; min-width: 0; border-radius: 8px; }
+.cw-convSelect > .cw-icon { margin-top: 3px; color: var(--cw-mutedFg); }
+.cw-convText { min-width: 0; }
+.cw-convTitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; font-weight: 500; }
+.cw-convMeta { margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cw-convMini { width: 32px; height: 32px; display: grid; place-items: center; font-size: 0.875rem; }
+.cw-sidebarCollapsed .cw-list { padding: 0 6px; }
+.cw-sidebarCollapsed .cw-convSelect { padding: 8px; }
+.cw-sidebarCollapsed .cw-conv { flex-direction: column; align-items: center; }
+.cw-sidebarCollapsed .cw-convMenu { margin: 0 0 6px; }
+.cw-convMenu { position: relative; margin: 10px 4px 0 0; }
+.cw-convMenu > button { color: var(--cw-mutedFg); }
+.cw-sidebarFooter { margin: 12px; padding-top: 12px; border-top: 1px solid var(--cw-border); }
+.cw-sidebarFooterLabel { color: var(--cw-mutedFg); font-size: 0.75rem; padding: 4px 8px 14px; }
+.cw-btnSidebarSettings { width: 100%; justify-content: flex-start !important; background: transparent !important; }
+.cw-sidebarCollapsed .cw-sidebarFooter { margin: 8px; }
+.cw-sidebarCollapsed .cw-btnSidebarSettings { justify-content: center !important; padding: 0; }
+.cw-header { min-height: 74px; padding: 16px 24px; border-bottom: 1px solid var(--cw-borderSubtle); background: var(--cw-surface1); display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.cw-headerLeft { flex: 1 1 140px; min-width: 0; }
+.cw-headerTitle { font-size: 0.9375rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; }
+.cw-headerMeta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 3px; }
+.cw-headerRight { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; min-width: 0; }
+.cw-headerRight select { max-width: 200px; }
+.cw-connectionMenu { position: relative; }
+.cw-connectionNotice { display: flex; align-items: center; gap: 12px; padding: 10px 24px; font-size: 0.75rem; color: var(--cw-mutedFg); background: var(--cw-surface2); border-bottom: 1px solid var(--cw-border); flex-wrap: wrap; }
+.cw-connectionNotice > span { flex: 1; min-width: 140px; }
+.cw-connectionNoticeError { background: color-mix(in srgb, var(--cw-warn) 10%, var(--cw-bg)); color: var(--cw-fg); }
+.cw-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--cw-dot); flex-shrink: 0; }
+.cw-dotOk { background: var(--cw-ok); }
+.cw-dotWarn { background: var(--cw-warn); }
+.cw-statusRow { display: inline-flex; gap: 8px; align-items: center; }
+.cw-resizeHandle { position: absolute; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 20; }
+.cw-resizeHandle:hover { background: color-mix(in srgb, var(--cw-primaryBg) 15%, transparent); }
+.cw-resizeHandleSidebar { right: -4px; }
+.cw-resizeHandleInspector { left: -4px; }
+.cw-pageOverlayOpen .cw-resizeHandle { pointer-events: none; }
+.cw-pageResizing { cursor: col-resize; }
+.cw-page :is(button, summary):focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+/* Small screens keep compact navigation; details overlay only when explicitly opened.
+   窄屏保留紧凑导航，仅在主动打开时覆盖显示详情。 */
+@media (max-width: 1000px) {
+  .cw-inspectorShell { position: absolute; right: 0; top: 0; bottom: 0; z-index: 30; max-width: calc(100% - 64px); box-shadow: -12px 0 40px var(--cw-shadow); }
+  .cw-resizeHandleInspector { display: none; }
+}
+@media (max-width: 720px) {
+  .cw-sidebarShell { width: 60px !important; min-width: 60px !important; }
+  .cw-brand { padding: 14px 8px; gap: 16px; }
+  .cw-brandBlock > :not(.cw-brandMark), .cw-brand .cw-panelHeader > button,
+  .cw-listSectionTitle, .cw-convText, .cw-sidebarFooterLabel,
+  .cw-newChat .cw-btnText, .cw-btnSidebarSettings .cw-btnText, .cw-resizeHandleSidebar { display: none; }
+  .cw-conv { flex-direction: column; align-items: center; }
+  .cw-convMenu { margin: 0 0 6px; }
+  .cw-newChat { justify-content: center !important; padding: 0 !important; }
+  .cw-list { padding: 0 6px; }
+  .cw-convSelect { justify-content: center; padding: 13px 6px; }
+  .cw-sidebarFooter { margin: 8px; }
+  .cw-btnSidebarSettings { justify-content: center !important; padding: 0 !important; }
+  .cw-header { padding: 12px; gap: 10px; }
+  .cw-headerRight { gap: 8px; }
+  .cw-headerRight select { max-width: 140px; }
+  .cw-detailsLabel { display: none; }
+  .cw-connectionNotice { padding: 10px 12px; gap: 8px; }
+}

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::proto::sms::BackendSpec;
 use crate::spearlet::execution::ai::backends::BackendAdapter;
-use crate::spearlet::execution::ai::ir::CanonicalRequestEnvelope;
+use crate::spearlet::execution::ai::ir::AiRequest;
 use crate::spearlet::execution::ai::router::capabilities::Capabilities;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +34,7 @@ impl BackendRegistry {
         &self.instances
     }
 
-    pub fn candidates<'a>(&'a self, req: &CanonicalRequestEnvelope) -> Vec<&'a BackendInstance> {
+    pub fn candidates<'a>(&'a self, req: &AiRequest) -> Vec<&'a BackendInstance> {
         self.instances
             .iter()
             .filter(|inst| inst.capabilities.supports_operation(&req.operation))

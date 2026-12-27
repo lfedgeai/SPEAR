@@ -1,125 +1,139 @@
-# Task和ObjectRef服务的gRPC API实现
+# SMS TaskService 的 gRPC API 实现
 
 ## 概述
 
-本文档描述了SMS（SPEAR元数据服务器）项目中基于gRPC的Task和ObjectRef服务的实现。该实现为管理计算任务和对象引用提供了gRPC和HTTP REST API接口。
+本文档描述当前 SMS 的 gRPC 与 HTTP gateway 接口，覆盖 task 注册、查询、endpoint 解析与协调删除。
+
+旧的独立 `ObjectRefService` 已不再属于当前 SMS 的活跃 API 面。task 的可执行来源现在直接在 `task.proto` 中通过 `TaskExecutableReference`、`TaskObjectReference` 与 `TaskUriReference` 建模。
 
 ## 架构
 
 ### 服务层架构
 
-实现遵循分层架构：
+当前请求链路为：
 
-```
-HTTP REST API (网关)
+```text
+HTTP REST API（Gateway）
     ↓
-HTTP处理器
+HTTP 处理器
     ↓
-gRPC服务 (TaskService, ObjectRefService)
+gRPC TaskService
     ↓
-存储层 (KV存储)
+Task 应用层 / 查询层
+    ↓
+基于 KV 的仓储与运行态协调
 ```
 
 ### 核心组件
 
-1. **Proto定义** (`proto/sms/`)
-   - `task.proto`: 定义Task相关消息和TaskService
-   - `objectref.proto`: 定义ObjectRef相关消息和ObjectRefService
-   - `sms.proto`: 主服务定义，组合所有服务
+1. **Proto 定义**（`proto/sms/`）
+   - `task.proto`：task 生命周期、查询、endpoint 解析、readiness 与 executable reference
+   - `project.proto` / `project_fs.proto`：相邻 project 领域，和 task transport 分离
 
-2. **服务实现** (`src/services/`)
-   - `TaskService`: 管理任务生命周期（submit, list, get, stop, kill）
-   - `ObjectRefService`: 管理对象引用（put, get, list, addref, removeref, pin, unpin）
+2. **Task RPC 实现**（`src/sms/task_rpc.rs`）
+   - 将 gRPC 请求适配到 task 应用流与查询流
+   - 返回 `TaskView` 与 `TaskResolution` 读模型
 
-3. **HTTP网关** (`src/http/`)
-   - 将REST API调用转换为gRPC服务调用的HTTP处理器
-   - REST端点的路由配置
+3. **HTTP Gateway**（`src/sms/handlers/task.rs`、`src/sms/routes.rs`）
+   - 把公共 JSON 请求转换为 `TaskService` RPC
+   - 暴露当前 `/api/v1/tasks` REST 路由
 
-## Task服务实现
-
-### 核心操作
-
-#### 提交任务
-- **端点**: `POST /api/v1/tasks`
-- **gRPC**: `SubmitTask(SubmitTaskRequest) -> SubmitTaskResponse`
-- **功能**: 创建并提交新的计算任务
-
-#### 列出任务
-- **端点**: `GET /api/v1/tasks`
-- **gRPC**: `ListTasks(ListTasksRequest) -> ListTasksResponse`
-- **特性**:
-  - 分页支持（limit, offset）
-  - 状态过滤（pending, running, completed, failed等）
-  - 任务类型过滤
-  - 节点UUID过滤
-
-#### 获取任务
-- **端点**: `GET /api/v1/tasks/{task_id}`
-- **gRPC**: `GetTask(GetTaskRequest) -> GetTaskResponse`
-- **功能**: 检索特定任务的详细信息
-
-#### 停止任务
-- **端点**: `POST /api/v1/tasks/{task_id}/stop`
-- **gRPC**: `StopTask(StopTaskRequest) -> StopTaskResponse`
-- **功能**: 优雅地停止正在运行的任务
-
-#### 杀死任务
-- **端点**: `POST /api/v1/tasks/{task_id}/kill`
-- **gRPC**: `KillTask(KillTaskRequest) -> KillTaskResponse`
-- **功能**: 强制终止正在运行的任务
-
-### 任务状态管理
-
-任务支持以下状态值：
-- `UNKNOWN`: 默认/未初始化状态
-- `PENDING`: 任务已提交但尚未开始
-- `RUNNING`: 任务正在执行
-- `COMPLETED`: 任务成功完成
-- `FAILED`: 任务执行失败
-- `CANCELLED`: 任务被用户取消
-- `STOPPED`: 任务被优雅停止
-- `KILLED`: 任务被强制终止
-
-## ObjectRef服务实现
+## TaskService 实现
 
 ### 核心操作
 
-#### 存储对象
-- **端点**: `POST /api/v1/objectrefs`
-- **gRPC**: `PutObject(PutObjectRequest) -> PutObjectResponse`
-- **功能**: 存储对象并返回引用
+#### Register Task
+- **HTTP**：`POST /api/v1/tasks`
+- **gRPC**：`RegisterTask(RegisterTaskRequest) -> RegisterTaskResponse`
+- **功能**：创建带有 project 归属、endpoint、version、调度提示和可选 executable 元数据的 task 声明记录
 
-#### 获取对象
-- **端点**: `GET /api/v1/objectrefs/{object_id}`
-- **gRPC**: `GetObject(GetObjectRequest) -> GetObjectResponse`
-- **功能**: 通过引用检索对象
+#### List Tasks
+- **HTTP**：`GET /api/v1/tasks`
+- **gRPC**：`ListTasks(ListTasksRequest) -> ListTasksResponse`
+- **响应结构**：`ListTasksResponse.items` 返回 `TaskView`，把声明态 `Task` 与派生 `TaskOperationalState` 绑定在一起
+- **当前支持的 HTTP 过滤项**：
+  - `project_id`
+  - `status`
+  - `priority`
+  - `limit`
+  - `offset`
 
-#### 列出对象
-- **端点**: `GET /api/v1/objectrefs`
-- **gRPC**: `ListObjects(ListObjectsRequest) -> ListObjectsResponse`
-- **特性**:
-  - 分页支持
-  - 按对象类型过滤
-  - 节点UUID过滤
+#### Get Task
+- **HTTP**：`GET /api/v1/tasks/{task_id}`
+- **gRPC**：`GetTask(GetTaskRequest) -> GetTaskResponse`
+- **响应结构**：`GetTaskResponse.item` 返回单个 `TaskView`
+- **功能**：读取当前 task 声明信息以及派生的 readiness / operational state
 
-#### 引用管理
-- **添加引用**: `POST /api/v1/objectrefs/{object_id}/addref`
-- **移除引用**: `POST /api/v1/objectrefs/{object_id}/removeref`
-- **固定对象**: `POST /api/v1/objectrefs/{object_id}/pin`
-- **取消固定**: `POST /api/v1/objectrefs/{object_id}/unpin`
+#### Delete Task
+- **HTTP**：`DELETE /api/v1/tasks/{task_id}`
+- **gRPC**：`DeleteTask(DeleteTaskRequest) -> DeleteTaskResponse`
+- **功能**：启动协调删除，停止新的路由，并在无需额外运行时清理时立即完成收尾
 
-## HTTP网关实现
+#### Complete Task Deletion
+- **仅 gRPC**：`CompleteTaskDeletion(CompleteTaskDeletionRequest) -> CompleteTaskDeletionResponse`
+- **功能**：当异步运行时清理稍后完成时，复用同一条 finalize 路径
 
-### 查询参数处理
+#### Unregister Task
+- **仅 gRPC**：`UnregisterTask(UnregisterTaskRequest) -> UnregisterTaskResponse`
+- **功能**：把 task 从活跃注册中移除，不再使用旧的 stop/kill 执行模型
 
-HTTP网关正确处理过滤和分页的查询参数：
+#### Resolve Endpoint
+- **gRPC**：`ResolveEndpoint(ResolveEndpointRequest) -> ResolveEndpointResponse`
+- **响应结构**：`matched` 加可选 `TaskResolution`
+- **功能**：把 endpoint 解析为命中的 task 视图以及当前是否可路由的决策
+
+### Task 状态与 Readiness
+
+当前 task 声明态生命周期是“注册导向”的：
+
+- `TASK_STATUS_UNKNOWN`：默认 / 未指定
+- `TASK_STATUS_REGISTERED`：已注册
+- `TASK_STATUS_ACTIVE`：活跃
+- `TASK_STATUS_INACTIVE`：非活跃
+- `TASK_STATUS_DELETING`：协调删除进行中
+
+运行可用性通过 `TaskOperationalState` 中独立的 `TaskReadiness` 表达：
+
+- `TASK_READINESS_UNKNOWN`
+- `TASK_READINESS_READY`
+- `TASK_READINESS_DEGRADED`
+- `TASK_READINESS_BLOCKED`
+
+这种拆分让长期存在的 task 所有权 / 生命周期，与依赖校验得出的运行就绪度保持分离。
+
+## Executable Reference 模型
+
+task 的可执行来源现在直接在 `task.proto` 中结构化表达：
+
+- `TaskExecutableReference.object`：用结构化 object key 引用 SMS object
+- `TaskExecutableReference.uri`：引用外部 URI 来源
+- `TaskExecutable`：统一描述 executable type、source reference、checksum、args 与 env
+
+当前 Task API 文档中不再有单独的 ObjectRef 传输层。
+
+## HTTP Gateway 实现
+
+### 当前路由
+
+当前 gateway 路由为：
+
+```text
+POST   /api/v1/tasks
+GET    /api/v1/tasks
+GET    /api/v1/tasks/{task_id}
+DELETE /api/v1/tasks/{task_id}
+```
+
+### HTTP 查询参数
+
+当前 task 列表处理器接受：
 
 ```rust
 #[derive(Debug, Deserialize)]
 pub struct ListTasksParams {
-    pub node_uuid: Option<String>,
+    pub project_id: Option<String>,
     pub status: Option<String>,
-    pub task_type: Option<String>,
+    pub priority: Option<String>,
     pub limit: Option<i32>,
     pub offset: Option<i32>,
 }
@@ -127,85 +141,40 @@ pub struct ListTasksParams {
 
 ### 错误处理
 
-实现包含全面的错误处理：
-- gRPC状态码映射到适当的HTTP状态码
-- 以JSON格式提供详细的错误消息
-- 实现日志记录用于调试和监控
+gateway 维持当前分层错误契约：
 
-### 测试策略
-
-实现包含全面的集成测试：
-- 任务生命周期测试（submit, get, stop, kill）
-- 使用各种过滤器的列表操作
-- 错误处理场景
-- 内容类型验证
-- 顺序操作测试
-
-## 配置
-
-### gRPC服务器设置
-
-gRPC服务器配置为服务多个服务：
-
-```rust
-let sms_service = SmsServiceImpl::with_kv_config(ttl_seconds, kv_config).await;
-let task_service = TaskServiceServer::new(sms_service.clone());
-let objectref_service = ObjectRefServiceServer::new(sms_service.clone());
-
-Server::builder()
-    .add_service(SmsServiceServer::new(sms_service))
-    .add_service(task_service)
-    .add_service(objectref_service)
-    .serve(addr)
-    .await?;
-```
-
-### HTTP网关设置
-
-HTTP网关配置了适当的路由：
-
-```rust
-let app = Router::new()
-    .route("/api/v1/tasks", post(submit_task))
-    .route("/api/v1/tasks", get(list_tasks))
-    .route("/api/v1/tasks/:task_id", get(get_task))
-    .route("/api/v1/tasks/:task_id/stop", post(stop_task))
-    .route("/api/v1/tasks/:task_id/kill", post(kill_task))
-    // ObjectRef路由...
-    .with_state(gateway_state);
-```
+- gRPC 失败会映射为 HTTP 状态码
+- 客户端接收到稳定的 JSON 错误结构
+- handler 日志保留请求层和传输层可观测性
 
 ## 关键实现细节
 
 ### 过滤器处理
 
-实现使用`-1`作为哨兵值来表示"无过滤器"：
-- 当未提供状态过滤器时，`status_filter`设置为`-1`
-- 当未提供优先级过滤器时，`priority_filter`设置为`-1`
-- 服务层检查`-1`以确定是否应用过滤器
+公共 handler 会先把可选过滤器转换为现有 `FilterState` 兼容形式，再构造 `ListTasksRequest`。
 
-### Axum查询参数集成
+- 缺省过滤器表示“不做过滤”
+- 状态解析使用公开的注册态词汇
+- 优先级解析使用公开的优先级词汇
 
-HTTP网关使用Axum的`Query`提取器进行适当的参数处理：
-- 查询参数自动反序列化为结构体
-- 可选参数得到优雅处理
-- 支持多个查询参数（例如，`?limit=10&offset=0&status=pending`）
+### 存储与读模型
 
-### 存储集成
+task 传输层把声明态 task 持久化到共享的 KV 领域模型里，并对外暴露读模型而不是原始存储记录：
 
-服务与现有的KV存储抽象集成：
-- Task和ObjectRef作为JSON存储在KV存储中
-- 使用适当的键前缀以避免冲突
-- 为临时对象提供TTL支持
+- `TaskView`：绑定 `Task` 与 `TaskOperationalState`
+- `TaskResolution`：绑定命中的 `TaskView` 与 `routable`
+- endpoint 解析与 task 列表使用同一套查询语义
 
-## 未来增强
+## 测试重点
 
-1. **流式支持**: 为大型结果集添加流式端点
-2. **身份验证**: 实现身份验证和授权
-3. **指标**: 添加Prometheus指标用于监控
-4. **速率限制**: 为API端点实现速率限制
-5. **缓存**: 为频繁访问的对象添加缓存层
+当前集成测试和单元测试主要覆盖：
+
+- 注册、查询与删除流程
+- endpoint 解析行为
+- 协调删除期间的 task 状态对账
+- HTTP 参数解析与 JSON 契约稳定性
+- executable reference 从公共 HTTP 请求到 protobuf 请求的映射
 
 ## 结论
 
-gRPC API实现为SMS系统中的任务和对象管理提供了强大的基础。双HTTP/gRPC接口确保了不同客户端类型的灵活性，同时保持一致性和性能。
+SMS 现在暴露的是 task-centric API surface。当前契约围绕注册、读模型、executable reference 与协调删除构建，而不是早期的 submit/stop/kill 与独立 ObjectRef 模型。

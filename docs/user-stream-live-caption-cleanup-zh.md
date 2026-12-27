@@ -1,8 +1,10 @@
 # User Stream Live Caption 清理说明
 
+> 历史清理记录。本文描述的 sample 清理已完成，本文仅作为变更历史保留。
+
 ## 范围
 
-本次清理针对 `samples/wasm-rust/user_stream_live_caption` 这个 Rust sample。
+本次清理针对 `examples/guests/rust/user_stream_live_caption` 这个 Rust sample。
 目标是在不改变运行时行为、也不引入额外抽象层的前提下提升可读性。
 
 ## 变更

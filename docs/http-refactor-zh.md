@@ -1,5 +1,7 @@
 # HTTP 模块重构文档
 
+> 历史重构记录。本文描述的一次性模块迁移已完成，保留仅用于仓库演进追溯。
+
 ## 概述 / Overview
 
 本文档记录了 SPEAR Metadata Server 中 HTTP 模块的重构过程，将原本集中在 `common` 模块中的 HTTP 相关代码重新组织到专门的 `http` 模块中。

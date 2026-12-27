@@ -8,7 +8,7 @@ SPEARlet 的后端路由与执行使用 `spearlet.ai.backends`。为了让本地
 
 ## 行为概述
 
-- 导入发生在 SPEARlet 启动阶段；会把模型映射成 `kind = "ollama_chat"` 的后端。
+- 导入发生在 SPEARlet 启动阶段；会把模型映射成 `api_profile = "ollama_chat"` 的后端。
 - 导入结果会写入运行时配置（内存），并参与 backend 上报与 Web Admin 展示。
 - Backend 可用性目前只做“配置/环境”层面的检查（例如 OpenAI 会检查 api_key_env 是否存在）；不会主动探测 Ollama 网络连通性。
 
@@ -54,7 +54,7 @@ default_transports = ["http"]
 
 每个模型会被导入为一个 backend：
 
-- `kind = "ollama_chat"`
+- `api_profile = "ollama_chat"`
 - `base_url = <ollama base_url>`
 - `hosting = "local"`
 - `model = "<model_name>"`（固定绑定模型）

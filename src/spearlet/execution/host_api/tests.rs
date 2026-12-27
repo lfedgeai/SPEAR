@@ -1,8 +1,10 @@
 use super::*;
-use crate::spearlet::execution::ai::backends::{KIND_CHAT_HTTP, KIND_RT_ASR_OPENAI_WS, KIND_STUB};
+use crate::spearlet::execution::ai::backends::{
+    API_PROFILE_INTERNAL_STUB, API_PROFILE_OPENAI_CHAT_HTTP, API_PROFILE_OPENAI_REALTIME_ASR_WS,
+};
 use crate::spearlet::execution::ai::ir::{
-    CanonicalRequestEnvelope, ChatCompletionsPayload, ChatMessage, Operation, Payload,
-    RoutingHints, SpeechToTextPayload,
+    AiRequest, ChatCompletionsPayload, ChatMessage, Operation, Payload, RoutingHints,
+    SpeechToTextPayload,
 };
 use crate::spearlet::execution::ai::streaming::StreamingPlan;
 use crate::spearlet::execution::archive::{
@@ -56,8 +58,8 @@ impl ExecutionArchiveWriter for RecordingArchiveWriter {
     }
 }
 
-fn chat_req() -> CanonicalRequestEnvelope {
-    CanonicalRequestEnvelope {
+fn chat_req() -> AiRequest {
+    AiRequest {
         version: 1,
         request_id: "r1".to_string(),
         operation: Operation::ChatCompletions,
@@ -81,8 +83,8 @@ fn chat_req() -> CanonicalRequestEnvelope {
     }
 }
 
-fn stt_req() -> CanonicalRequestEnvelope {
-    CanonicalRequestEnvelope {
+fn stt_req() -> AiRequest {
+    AiRequest {
         version: 1,
         request_id: "r1".to_string(),
         operation: Operation::SpeechToText,
@@ -92,6 +94,7 @@ fn stt_req() -> CanonicalRequestEnvelope {
         timeout_ms: None,
         payload: Payload::SpeechToText(SpeechToTextPayload {
             model: Some("gpt-test".to_string()),
+            audio: None,
             sample_rate: None,
         }),
         extra: HashMap::new(),
@@ -126,12 +129,12 @@ fn test_cchat_send_pipeline_stub_backend() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "stub".to_string(),
-            kind: KIND_STUB.to_string(),
+            api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
             base_url: String::new(),
             hosting: Some("local".to_string()),
             model: None,
             credential_ref: None,
-            provider: None,
+            provider_name: Some("internal".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -142,7 +145,7 @@ fn test_cchat_send_pipeline_stub_backend() {
                 "supports_json_schema".to_string(),
                 "supports_stream".to_string(),
             ],
-            transports: vec!["in_process".to_string()],
+            transports: vec!["memory".to_string()],
         });
 
     let api = DefaultHostApi::new(RuntimeConfig {
@@ -175,8 +178,10 @@ fn test_cchat_send_pipeline_stub_backend() {
     assert_eq!(v["_spear"]["backend"], "stub");
     assert_eq!(v["_spear"]["model"], "gpt-test");
     assert_eq!(v["_backend"]["backend_name"], "stub");
-    assert_eq!(v["_backend"]["provider"], "stub");
-    assert_eq!(v["_backend"]["adapter_kind"], "stub");
+    assert_eq!(v["_backend"]["provider_name"], "internal");
+    assert_eq!(v["_backend"]["api_profile"], "stub");
+    assert!(v["_backend"].get("provider").is_none());
+    assert!(v["_backend"].get("adapter_kind").is_none());
 }
 
 async fn start_mock_openai_chat_completion() -> String {
@@ -245,12 +250,12 @@ async fn test_cchat_send_attaches_backend_metadata_from_real_backend_response() 
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "openai-prod".to_string(),
-            kind: KIND_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: base_url.clone(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: None,
-            provider: Some("openai".to_string()),
+            provider_name: Some("openai".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -290,8 +295,11 @@ async fn test_cchat_send_attaches_backend_metadata_from_real_backend_response() 
     assert_eq!(value["_spear"]["backend"], "openai-prod");
     assert_eq!(value["_spear"]["model"], "gpt-response");
     assert_eq!(value["_backend"]["backend_name"], "openai-prod");
-    assert_eq!(value["_backend"]["provider"], "openai");
-    assert_eq!(value["_backend"]["adapter_kind"], KIND_CHAT_HTTP);
+    assert_eq!(value["_backend"]["provider_name"], "openai");
+    assert_eq!(
+        value["_backend"]["api_profile"],
+        API_PROFILE_OPENAI_CHAT_HTTP
+    );
     assert_eq!(value["_backend"]["model"], "gpt-response");
     assert_eq!(value["_backend"]["endpoint"], base_url);
 }
@@ -304,12 +312,12 @@ async fn test_cchat_send_persists_transport_capture_artifacts_for_chat_http_back
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "openai-prod".to_string(),
-            kind: KIND_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url,
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: None,
-            provider: Some("openai".to_string()),
+            provider_name: Some("openai".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -343,7 +351,10 @@ async fn test_cchat_send_persists_transport_capture_artifacts_for_chat_http_back
         ),
         0
     );
-    let _ = api.cchat_send(fd, 0).expect("cchat_send");
+    let response = api.cchat_send(fd, 0).expect("cchat_send");
+    // Response readiness includes completion of capture persistence.
+    // 响应就绪也表示调用归档持久化已完成。
+    api.cchat_recv(response).expect("completed response");
 
     let artifacts = writer.artifacts.lock().clone();
     assert!(artifacts
@@ -358,6 +369,15 @@ async fn test_cchat_send_persists_transport_capture_artifacts_for_chat_http_back
     assert!(artifacts
         .iter()
         .any(|(_, artifact)| artifact.path.ends_with("/response.json")));
+    // Stored transport metadata uses the same contract as guest-visible responses.
+    // 持久化的 transport 元数据与 guest 可见响应使用相同契约。
+    let transport = last_artifact_with_path(&artifacts, "backend_calls/capture-1/transport.json")
+        .expect("transport capture");
+    let transport: serde_json::Value = serde_json::from_slice(&transport.body).unwrap();
+    assert_eq!(transport["backend"]["provider_name"], "openai");
+    assert_eq!(transport["backend"]["api_profile"], "chat_http");
+    assert!(transport["backend"].get("provider").is_none());
+    assert!(transport["backend"].get("adapter_kind").is_none());
     assert!(last_artifact_with_path(&artifacts, "backend_calls/manifest.json").is_none());
 }
 
@@ -369,12 +389,12 @@ async fn test_cchat_send_persists_error_capture_artifacts_for_failed_chat_http_b
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "openai-prod".to_string(),
-            kind: KIND_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url,
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: None,
-            provider: Some("openai".to_string()),
+            provider_name: Some("openai".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -429,6 +449,21 @@ async fn test_cchat_send_persists_error_capture_artifacts_for_failed_chat_http_b
     assert!(!artifacts
         .iter()
         .any(|(_, artifact)| artifact.path.ends_with("/semantic.json")));
+    for path in ["transport.json", "error.json"] {
+        let artifact =
+            last_artifact_with_path(&artifacts, &format!("backend_calls/capture-1/{path}"))
+                .expect("failure capture");
+        let value: serde_json::Value = serde_json::from_slice(&artifact.body).unwrap();
+        assert_eq!(value["backend"]["provider_name"], "openai");
+        assert_eq!(value["backend"]["api_profile"], "chat_http");
+        assert!(value["backend"].get("provider").is_none());
+        assert!(value["backend"].get("adapter_kind").is_none());
+    }
+    let errors = artifacts_with_path(&artifacts, "backend_calls/capture-1/error.json");
+    assert_eq!(errors.len(), 1, "adapter errors must not be overwritten");
+    let error: serde_json::Value = serde_json::from_slice(&errors[0].body).unwrap();
+    assert_eq!(error["error"]["code"], "upstream_error");
+    assert_eq!(error["error"]["retryable"], true);
 }
 
 #[test]
@@ -439,19 +474,19 @@ fn test_cchat_send_persists_semantic_artifact() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "stub".to_string(),
-            kind: KIND_STUB.to_string(),
+            api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
             base_url: String::new(),
             hosting: Some("local".to_string()),
             model: None,
             credential_ref: None,
-            provider: None,
+            provider_name: Some("internal".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
             priority: 0,
             ops: vec!["chat_completions".to_string()],
             features: vec!["supports_tools".to_string()],
-            transports: vec!["in_process".to_string()],
+            transports: vec!["memory".to_string()],
         });
     let writer = Arc::new(RecordingArchiveWriter::default());
     let mut api = DefaultHostApi::new(RuntimeConfig {
@@ -470,7 +505,8 @@ fn test_cchat_send_persists_semantic_artifact() {
         api.cchat_write_msg(fd, "user".to_string(), "hello".to_string()),
         0
     );
-    let _ = api.cchat_send(fd, 0).expect("cchat_send");
+    let response = api.cchat_send(fd, 0).expect("cchat_send");
+    api.cchat_recv(response).expect("completed response");
 
     let artifacts = writer.artifacts.lock().clone();
     let semantic = artifacts_with_path(&artifacts, "backend_calls/capture-1/semantic.json");
@@ -498,6 +534,11 @@ fn test_cchat_send_persists_semantic_artifact() {
     assert_eq!(value["capture"]["capture_index"], "1");
     assert!(value["capture"]["captured_at_ms"].as_str().is_some());
     assert_eq!(value["response"]["backend"], "stub");
+    assert_eq!(
+        value["response"]["backend_meta"]["provider_name"],
+        "internal"
+    );
+    assert_eq!(value["response"]["backend_meta"]["api_profile"], "stub");
     assert!(last_artifact_with_path(&artifacts, "backend_calls/manifest.json").is_none());
 }
 
@@ -509,12 +550,12 @@ fn test_cchat_send_auto_tool_call_loop_stub_backend() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "stub".to_string(),
-            kind: KIND_STUB.to_string(),
+            api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
             base_url: String::new(),
             hosting: Some("local".to_string()),
             model: None,
             credential_ref: None,
-            provider: None,
+            provider_name: Some("internal".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -525,7 +566,7 @@ fn test_cchat_send_auto_tool_call_loop_stub_backend() {
                 "supports_json_schema".to_string(),
                 "supports_stream".to_string(),
             ],
-            transports: vec!["in_process".to_string()],
+            transports: vec!["memory".to_string()],
         });
 
     let api = DefaultHostApi::new(RuntimeConfig {
@@ -575,12 +616,12 @@ fn test_cchat_send_with_tools_persists_semantic_artifact_per_iteration() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "stub".to_string(),
-            kind: KIND_STUB.to_string(),
+            api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
             base_url: String::new(),
             hosting: Some("local".to_string()),
             model: None,
             credential_ref: None,
-            provider: None,
+            provider_name: Some("internal".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -591,7 +632,7 @@ fn test_cchat_send_with_tools_persists_semantic_artifact_per_iteration() {
                 "supports_json_schema".to_string(),
                 "supports_stream".to_string(),
             ],
-            transports: vec!["in_process".to_string()],
+            transports: vec!["memory".to_string()],
         });
     let writer = Arc::new(RecordingArchiveWriter::default());
     let mut api = DefaultHostApi::new(RuntimeConfig {
@@ -664,19 +705,19 @@ fn test_cchat_send_allocates_monotonic_capture_paths_across_repeated_calls() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "stub".to_string(),
-            kind: KIND_STUB.to_string(),
+            api_profile: API_PROFILE_INTERNAL_STUB.to_string(),
             base_url: String::new(),
             hosting: Some("local".to_string()),
             model: None,
             credential_ref: None,
-            provider: None,
+            provider_name: Some("internal".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
             priority: 0,
             ops: vec!["chat_completions".to_string()],
             features: vec!["supports_tools".to_string()],
-            transports: vec!["in_process".to_string()],
+            transports: vec!["memory".to_string()],
         });
     let writer = Arc::new(RecordingArchiveWriter::default());
     let mut api = DefaultHostApi::new(RuntimeConfig {
@@ -695,14 +736,16 @@ fn test_cchat_send_allocates_monotonic_capture_paths_across_repeated_calls() {
         api.cchat_write_msg(fd1, "user".to_string(), "hello one".to_string()),
         0
     );
-    let _ = api.cchat_send(fd1, 0).expect("first cchat_send");
+    let first = api.cchat_send(fd1, 0).expect("first cchat_send");
+    api.cchat_recv(first).expect("first completed response");
 
     let fd2 = api.cchat_create();
     assert_eq!(
         api.cchat_write_msg(fd2, "user".to_string(), "hello two".to_string()),
         0
     );
-    let _ = api.cchat_send(fd2, 0).expect("second cchat_send");
+    let second = api.cchat_send(fd2, 0).expect("second cchat_send");
+    api.cchat_recv(second).expect("second completed response");
 
     let artifacts = writer.artifacts.lock().clone();
     let semantic = artifacts
@@ -736,12 +779,12 @@ fn test_configured_openai_backend_missing_key_is_filtered() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "openai-us".to_string(),
-            kind: KIND_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_default".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -785,12 +828,12 @@ fn test_registry_credential_ref_missing_env_keeps_backend_registered() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "openai-chat".to_string(),
-            kind: KIND_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_chat".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -830,12 +873,12 @@ fn test_registry_credential_ref_with_env_registers_backend() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "openai-chat".to_string(),
-            kind: KIND_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_chat".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -865,7 +908,7 @@ fn test_registry_credential_ref_with_env_registers_backend() {
 }
 
 #[test]
-fn test_registry_chat_http_kind_alias_registers_backend() {
+fn test_registry_chat_http_profile_registers_custom_backend() {
     let mut cfg = crate::spearlet::config::SpearletConfig::default();
     cfg.ai
         .credentials
@@ -878,12 +921,12 @@ fn test_registry_chat_http_kind_alias_registers_backend() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "openai-chat".to_string(),
-            kind: KIND_CHAT_HTTP.to_string(),
+            api_profile: API_PROFILE_OPENAI_CHAT_HTTP.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_chat".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -926,12 +969,12 @@ fn test_realtime_ws_plan_uses_resolved_env_template() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "rt-ws".to_string(),
-            kind: KIND_RT_ASR_OPENAI_WS.to_string(),
+            api_profile: API_PROFILE_OPENAI_REALTIME_ASR_WS.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_realtime".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -991,7 +1034,7 @@ fn test_cchat_response_fd_is_epollin() {
         api.spear_ep_ctl(epfd, EP_CTL_ADD, resp_fd, PollEvents::IN.bits() as i32),
         0
     );
-    let ready = api.spear_ep_wait_ready(epfd, 0).unwrap();
+    let ready = api.spear_ep_wait_ready(epfd, 5000).unwrap();
     assert!(ready
         .iter()
         .any(|(fd, ev)| *fd == resp_fd && ((*ev as u32) & PollEvents::IN.bits()) != 0));
@@ -1122,6 +1165,24 @@ async fn test_rtasr_read_epollin_and_eagain() {
     assert!(got_one);
 }
 
+#[test]
+fn test_rtasr_connect_rejects_unknown_transport_instead_of_falling_back_to_stub() {
+    let api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: HashMap::new(),
+        spearlet_config: None,
+        resource_pool: ResourcePoolConfig::default(),
+    });
+
+    let fd = api.rtasr_create();
+    let transport =
+        serde_json::to_vec(&serde_json::json!({"key":"transport","value":"mystery"})).unwrap();
+    let _ = api.rtasr_ctl(fd, 1, Some(&transport)).unwrap();
+
+    assert_eq!(api.rtasr_ctl(fd, 2, None), Err(-super::errno::EINVAL));
+}
+
 #[tokio::test]
 async fn test_rtasr_websocket_transport_receives_events() {
     use futures::{SinkExt, StreamExt};
@@ -1158,12 +1219,12 @@ async fn test_rtasr_websocket_transport_receives_events() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "rt-ws".to_string(),
-            kind: KIND_RT_ASR_OPENAI_WS.to_string(),
+            api_profile: API_PROFILE_OPENAI_REALTIME_ASR_WS.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_realtime".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -1223,6 +1284,130 @@ async fn test_rtasr_websocket_transport_receives_events() {
     );
 
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn test_rtasr_websocket_transport_transitions_to_connected_after_session_ack() {
+    use futures::{SinkExt, StreamExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::oneshot;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let (configured_tx, configured_rx) = oneshot::channel::<()>();
+    let (ack_tx, ack_rx) = oneshot::channel::<()>();
+
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let (mut w, mut r) = ws.split();
+        let _ = r.next().await;
+        configured_tx.send(()).unwrap();
+        ack_rx.await.unwrap();
+        let msg = serde_json::json!({
+            "type": "transcription_session.updated",
+        });
+        w.send(tokio_tungstenite::tungstenite::Message::Text(
+            serde_json::to_string(&msg).unwrap(),
+        ))
+        .await
+        .unwrap();
+        let _ = shutdown_rx.await;
+    });
+
+    let mut cfg = crate::spearlet::config::SpearletConfig::default();
+    cfg.ai
+        .credentials
+        .push(crate::spearlet::config::AiCredentialConfig {
+            name: "openai_realtime".to_string(),
+            kind: "env".to_string(),
+            api_key_env: "OPENAI_REALTIME_API_KEY".to_string(),
+        });
+    cfg.ai
+        .backends
+        .push(crate::spearlet::config::AiBackendConfig {
+            name: "rt-ws".to_string(),
+            api_profile: API_PROFILE_OPENAI_REALTIME_ASR_WS.to_string(),
+            base_url: "https://api.openai.com/v1".to_string(),
+            hosting: Some("remote".to_string()),
+            model: None,
+            credential_ref: Some("openai_realtime".to_string()),
+            provider_name: Some("test-gateway".to_string()),
+            origin: None,
+            deployment_id: None,
+            weight: 100,
+            priority: 0,
+            ops: vec!["speech_to_text".to_string()],
+            features: vec![],
+            transports: vec!["websocket".to_string()],
+        });
+
+    let mut env = HashMap::new();
+    env.insert("OPENAI_REALTIME_API_KEY".to_string(), "dummy".to_string());
+    let api = DefaultHostApi::new(RuntimeConfig {
+        runtime_type: RuntimeType::Wasm,
+        settings: HashMap::new(),
+        global_environment: env,
+        spearlet_config: Some(cfg),
+        resource_pool: ResourcePoolConfig::default(),
+    });
+
+    let fd = api.rtasr_create();
+    let p1 =
+        serde_json::to_vec(&serde_json::json!({"key":"transport","value":"websocket"})).unwrap();
+    let _ = api.rtasr_ctl(fd, 1, Some(&p1)).unwrap();
+    let p2 = serde_json::to_vec(&serde_json::json!({"key":"backend","value":"rt-ws"})).unwrap();
+    let _ = api.rtasr_ctl(fd, 1, Some(&p2)).unwrap();
+    let p3 = serde_json::to_vec(
+        &serde_json::json!({"key":"ws_url","value":format!("ws://{}/v1/realtime?intent=transcription", addr)}),
+    )
+    .unwrap();
+    let _ = api.rtasr_ctl(fd, 1, Some(&p3)).unwrap();
+    let p4 =
+        serde_json::to_vec(&serde_json::json!({"key":"client_secret","value":"dummy"})).unwrap();
+    let _ = api.rtasr_ctl(fd, 1, Some(&p4)).unwrap();
+
+    let _ = api.rtasr_ctl(fd, 2, None).unwrap();
+
+    // A completed handshake must not advertise an accepted model session yet.
+    // 已完成握手不能提前宣称模型会话已被接受。
+    configured_rx.await.unwrap();
+    let connecting = api.rtasr_ctl(fd, 3, None).unwrap().unwrap();
+    let connecting_status: serde_json::Value = serde_json::from_slice(&connecting).unwrap();
+    assert_eq!(
+        connecting_status.get("state").and_then(|x| x.as_str()),
+        Some("Connecting"),
+        "unexpected connecting status: {}",
+        connecting_status
+    );
+
+    api.rtasr_ctl(fd, 2, None).unwrap();
+    ack_tx.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        loop {
+            let bytes = api.rtasr_ctl(fd, 3, None).unwrap().unwrap();
+            let status: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            if status["state"] == "Connected" {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let connected = api.rtasr_ctl(fd, 3, None).unwrap().unwrap();
+    let connected_status: serde_json::Value = serde_json::from_slice(&connected).unwrap();
+    assert_eq!(
+        connected_status.get("state").and_then(|x| x.as_str()),
+        Some("Connected"),
+        "unexpected connected status: {}",
+        connected_status
+    );
+
+    let _ = shutdown_tx.send(());
+    server.await.unwrap();
+    api.shutdown().await;
 }
 
 #[test]
@@ -1351,6 +1536,15 @@ async fn test_rtasr_websocket_flush_sends_commit() {
             };
             let v: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
             let t = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+            if t == "session.update" || t == "transcription_session.update" {
+                // Mirror the provider's configuration acknowledgement before audio writes.
+                // 在音频写入之前模拟厂商的配置确认。
+                w.send(tokio_tungstenite::tungstenite::Message::Text(
+                    r#"{"type":"transcription_session.updated"}"#.into(),
+                ))
+                .await
+                .unwrap();
+            }
             if t == "input_audio_buffer.commit" {
                 commit_seen = true;
                 break;
@@ -1384,12 +1578,12 @@ async fn test_rtasr_websocket_flush_sends_commit() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "rt-ws".to_string(),
-            kind: KIND_RT_ASR_OPENAI_WS.to_string(),
+            api_profile: API_PROFILE_OPENAI_REALTIME_ASR_WS.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_realtime".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -1432,21 +1626,26 @@ async fn test_rtasr_websocket_flush_sends_commit() {
     assert_eq!(api.rtasr_write(fd, b"abc"), 3);
     let _ = api.rtasr_ctl(fd, 5, None).unwrap();
 
-    let api2 = api.clone();
-    let ready = tokio::task::spawn_blocking(move || api2.spear_ep_wait_ready(epfd, 1000))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(ready
-        .iter()
-        .any(|(rfd, ev)| *rfd == fd && ((*ev as u32) & PollEvents::IN.bits()) != 0));
+    for expected in [
+        "transcription_session.updated",
+        "conversation.item.input_audio_transcription.delta",
+    ] {
+        let api2 = api.clone();
+        let ready = tokio::task::spawn_blocking(move || api2.spear_ep_wait_ready(epfd, 1000))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(ready
+            .iter()
+            .any(|(rfd, ev)| *rfd == fd && ((*ev as u32) & PollEvents::IN.bits()) != 0));
 
-    let bytes = api.rtasr_read(fd).unwrap();
-    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(
-        v.get("type").and_then(|x| x.as_str()).unwrap_or(""),
-        "conversation.item.input_audio_transcription.delta"
-    );
+        let bytes = api.rtasr_read(fd).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            v.get("type").and_then(|x| x.as_str()).unwrap_or(""),
+            expected
+        );
+    }
 
     assert!(rx.await.unwrap());
     server.await.unwrap();
@@ -1501,12 +1700,12 @@ async fn test_rtasr_websocket_autoflush_bytes_sends_commit() {
         .backends
         .push(crate::spearlet::config::AiBackendConfig {
             name: "rt-ws".to_string(),
-            kind: KIND_RT_ASR_OPENAI_WS.to_string(),
+            api_profile: API_PROFILE_OPENAI_REALTIME_ASR_WS.to_string(),
             base_url: "https://api.openai.com/v1".to_string(),
             hosting: Some("remote".to_string()),
             model: None,
             credential_ref: Some("openai_realtime".to_string()),
-            provider: None,
+            provider_name: Some("test-gateway".to_string()),
             origin: None,
             deployment_id: None,
             weight: 100,
@@ -1629,7 +1828,7 @@ async fn test_mic_read_epollin_and_close_hup() {
         "channels": 1,
         "format": "pcm16",
         "frame_ms": 20,
-        "source": KIND_STUB
+        "source": API_PROFILE_INTERNAL_STUB
     }))
     .unwrap();
     let _ = api.mic_ctl(mic_fd, 1, Some(&mic_cfg)).unwrap();
@@ -1684,7 +1883,7 @@ async fn test_mic_stub_pcm16_base64_loops() {
         "channels": 1,
         "format": "pcm16",
         "frame_ms": 10,
-        "source": KIND_STUB,
+        "source": API_PROFILE_INTERNAL_STUB,
         "stub_pcm16_base64": b64,
     }))
     .unwrap();
@@ -1741,7 +1940,7 @@ async fn test_user_stream_inbound_read_epollin_and_eagain() {
     });
 
     let exec_id = "exec-user-stream-in".to_string();
-    set_current_wasm_execution_id(Some(exec_id.clone()));
+    api.set_scoped_execution_id(Some(exec_id.clone()));
 
     let epfd = api.spear_ep_create();
     let fd = api.user_stream_open(1, 1);
@@ -1768,7 +1967,7 @@ async fn test_user_stream_inbound_read_epollin_and_eagain() {
     assert_eq!(got, frame);
     assert_eq!(api.user_stream_read(fd).unwrap_err(), -super::errno::EAGAIN);
 
-    set_current_wasm_execution_id(None);
+    api.set_scoped_execution_id(None);
 }
 
 #[tokio::test]
@@ -1782,7 +1981,7 @@ async fn test_user_stream_outbound_write_eagain_and_epollout() {
     });
 
     let exec_id = "exec-user-stream-out".to_string();
-    set_current_wasm_execution_id(Some(exec_id.clone()));
+    api.set_scoped_execution_id(Some(exec_id.clone()));
 
     let epfd = api.spear_ep_create();
     let fd = api.user_stream_open(1, 2);
@@ -1838,7 +2037,7 @@ async fn test_user_stream_outbound_write_eagain_and_epollout() {
         .iter()
         .any(|(rfd, ev)| *rfd == fd && ((*ev as u32) & PollEvents::OUT.bits()) != 0));
 
-    set_current_wasm_execution_id(None);
+    api.set_scoped_execution_id(None);
 }
 
 #[tokio::test]
@@ -1852,7 +2051,7 @@ async fn test_user_stream_ctl_discovers_stream_ids() {
     });
 
     let exec_id = "exec-user-stream-ctl".to_string();
-    set_current_wasm_execution_id(Some(exec_id.clone()));
+    api.set_scoped_execution_id(Some(exec_id.clone()));
 
     let epfd = api.spear_ep_create();
     let ctl_fd = api.user_stream_ctl_open();
@@ -1890,7 +2089,7 @@ async fn test_user_stream_ctl_discovers_stream_ids() {
     let got = api.user_stream_read(in_fd).unwrap();
     assert_eq!(got, frame);
 
-    set_current_wasm_execution_id(None);
+    api.set_scoped_execution_id(None);
 }
 
 #[cfg(feature = "mic-device")]

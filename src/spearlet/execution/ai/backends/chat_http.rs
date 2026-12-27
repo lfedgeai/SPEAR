@@ -5,21 +5,19 @@ use crate::spearlet::ai::credential_resolver::{CredentialResolution, CredentialR
 use crate::spearlet::execution::ai::backends::http_json::{
     build_backend_response_metadata, build_json_payload_response, ensure_chat_operation,
     extract_response_model, filtered_chat_params, insert_tools_if_any, join_url,
-    parse_json_response_body, post_json_blocking, require_non_empty_field, upstream_status_error,
+    parse_json_response_body, post_json, require_non_empty_field, upstream_status_error,
 };
 use crate::spearlet::execution::ai::backends::BackendAdapter;
 use crate::spearlet::execution::ai::debug_capture::{
     backend_invocation_capture_scope, record_backend_invocation_debug_capture,
     BackendHttpRequestDebugCapture, BackendHttpResponseDebugCapture, BackendInvocationDebugCapture,
 };
-use crate::spearlet::execution::ai::ir::{
-    CanonicalError, CanonicalRequestEnvelope, CanonicalResponseEnvelope, Operation, Payload,
-};
+use crate::spearlet::execution::ai::ir::{AiRequest, CanonicalError, Operation, Payload};
 
 pub struct OpenAIChatCompletionBackendAdapter {
     name: String,
-    provider: Option<String>,
-    adapter_kind: Option<String>,
+    provider_name: Option<String>,
+    api_profile: Option<String>,
     base_url: String,
     static_api_key: Option<String>,
     credential_ref: Option<String>,
@@ -36,8 +34,8 @@ impl OpenAIChatCompletionBackendAdapter {
     ) -> Self {
         Self {
             name: name.into(),
-            provider: None,
-            adapter_kind: None,
+            provider_name: None,
+            api_profile: None,
             base_url: base_url.into(),
             static_api_key: None,
             credential_ref: credential_ref.and_then(|s| {
@@ -53,13 +51,15 @@ impl OpenAIChatCompletionBackendAdapter {
         }
     }
 
+    /// Preserve the declared profile, including local profiles reusing HTTP chat.
+    /// 保留声明的 profile，包括复用 HTTP chat 的本地 profile。
     pub fn with_backend_identity(
         mut self,
-        provider: Option<String>,
-        adapter_kind: Option<String>,
+        provider_name: Option<String>,
+        api_profile: Option<String>,
     ) -> Self {
-        self.provider = normalize_optional_string(provider);
-        self.adapter_kind = normalize_optional_string(adapter_kind);
+        self.provider_name = normalize_optional_string(provider_name);
+        self.api_profile = normalize_optional_string(api_profile);
         self
     }
 
@@ -76,10 +76,7 @@ impl OpenAIChatCompletionBackendAdapter {
         self
     }
 
-    fn build_chat_completions_body(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<Value, CanonicalError> {
+    fn build_chat_completions_body(&self, req: &AiRequest) -> Result<Value, CanonicalError> {
         let Payload::ChatCompletions(p) = &req.payload else {
             return Err(CanonicalError {
                 code: "payload_mismatch".to_string(),
@@ -195,7 +192,7 @@ impl OpenAIChatCompletionBackendAdapter {
     /// 将一次 backend 调用的 debug capture 持久化到 request 作用域注册表。
     fn record_transport_capture(
         &self,
-        req: &CanonicalRequestEnvelope,
+        req: &AiRequest,
         request: BackendHttpRequestDebugCapture,
         response: Option<BackendHttpResponseDebugCapture>,
         error: Option<CanonicalError>,
@@ -205,8 +202,8 @@ impl OpenAIChatCompletionBackendAdapter {
             &backend_invocation_capture_scope(req),
             BackendInvocationDebugCapture {
                 backend_name: self.name.clone(),
-                provider: self.provider.clone(),
-                adapter_kind: self.adapter_kind.clone(),
+                provider_name: self.provider_name.clone(),
+                api_profile: self.api_profile.clone(),
                 model,
                 endpoint: Some(self.base_url.clone()),
                 request,
@@ -222,82 +219,81 @@ impl BackendAdapter for OpenAIChatCompletionBackendAdapter {
         &self.name
     }
 
-    fn invoke(
-        &self,
-        req: &CanonicalRequestEnvelope,
-    ) -> Result<CanonicalResponseEnvelope, CanonicalError> {
-        ensure_chat_operation(req, "backend supports chat_completions only")?;
+    fn invoke<'a>(&'a self, req: &'a AiRequest) -> super::InvocationFuture<'a> {
+        Box::pin(async move {
+            ensure_chat_operation(req, "backend supports chat_completions only")?;
 
-        let body_json = self.build_chat_completions_body(req)?;
-        let body_bytes = serde_json::to_vec(&body_json).map_err(|e| CanonicalError {
-            code: "serialization".to_string(),
-            message: e.to_string(),
-            retryable: false,
-            operation: Some(req.operation.clone()),
-        })?;
+            let body_json = self.build_chat_completions_body(req)?;
+            let body_bytes = serde_json::to_vec(&body_json).map_err(|e| CanonicalError {
+                code: "serialization".to_string(),
+                message: e.to_string(),
+                retryable: false,
+                operation: Some(req.operation.clone()),
+            })?;
 
-        let url = if self.base_url.contains("/v1") {
-            join_url(&self.base_url, "chat/completions")
-        } else {
-            join_url(&self.base_url, "v1/chat/completions")
-        };
+            let url = if self.base_url.contains("/v1") {
+                join_url(&self.base_url, "chat/completions")
+            } else {
+                join_url(&self.base_url, "v1/chat/completions")
+            };
 
-        let timeout = req.timeout_ms.map(Duration::from_millis);
-        let credential_state = self.resolve_api_key_state();
-        let api_key = match credential_state {
-            CredentialResolution::Ready(secret) => Some(secret),
-            CredentialResolution::Disabled
-            | CredentialResolution::NotSynced
-            | CredentialResolution::Missing
-                if self.credential_ref.is_some() =>
-            {
-                return Err(CanonicalError {
-                    code: credential_state.code().to_string(),
-                    message: credential_state
-                        .message(self.credential_ref.as_deref().unwrap_or_default()),
-                    retryable: !matches!(credential_state, CredentialResolution::Disabled),
-                    operation: Some(Operation::ChatCompletions),
-                });
-            }
-            CredentialResolution::Disabled
-            | CredentialResolution::NotSynced
-            | CredentialResolution::Missing => None,
-        };
-        let request_model = body_json
-            .get("model")
-            .and_then(|value| value.as_str())
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned);
-        let request_capture =
-            self.build_transport_request_capture(&url, &body_json, api_key.is_some());
-        let resp = post_json_blocking(
-            Operation::ChatCompletions,
-            url.clone(),
-            body_bytes,
-            timeout,
-            api_key.as_deref(),
-        )
-        .map_err(|error| {
-            self.record_transport_capture(
-                req,
-                request_capture.clone(),
-                None,
-                Some(error.clone()),
-                request_model.clone(),
-            );
-            error
-        })?;
-
-        let status_u16 = resp.status as u16;
-        let ok = (200..300).contains(&status_u16);
-        let response_capture = BackendHttpResponseDebugCapture {
-            status: resp.status,
-            headers: resp.headers.clone(),
-            body: resp.body.clone(),
-        };
-        let parsed = parse_json_response_body(req.operation.clone(), resp.status, &resp.body)
+            let timeout = req.timeout_ms.map(Duration::from_millis);
+            let credential_state = self.resolve_api_key_state();
+            let api_key = match credential_state {
+                CredentialResolution::Ready(secret) => Some(secret),
+                CredentialResolution::Disabled
+                | CredentialResolution::NotSynced
+                | CredentialResolution::Missing
+                    if self.credential_ref.is_some() =>
+                {
+                    return Err(CanonicalError {
+                        code: credential_state.code().to_string(),
+                        message: credential_state
+                            .message(self.credential_ref.as_deref().unwrap_or_default()),
+                        retryable: !matches!(credential_state, CredentialResolution::Disabled),
+                        operation: Some(Operation::ChatCompletions),
+                    });
+                }
+                CredentialResolution::Disabled
+                | CredentialResolution::NotSynced
+                | CredentialResolution::Missing => None,
+            };
+            let request_model = body_json
+                .get("model")
+                .and_then(|value| value.as_str())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(ToOwned::to_owned);
+            let request_capture =
+                self.build_transport_request_capture(&url, &body_json, api_key.is_some());
+            let resp = post_json(
+                Operation::ChatCompletions,
+                url.clone(),
+                body_bytes,
+                timeout,
+                api_key.as_deref(),
+            )
+            .await
             .map_err(|error| {
+                self.record_transport_capture(
+                    req,
+                    request_capture.clone(),
+                    None,
+                    Some(error.clone()),
+                    request_model.clone(),
+                );
+                error
+            })?;
+
+            let status_u16 = resp.status as u16;
+            let ok = (200..300).contains(&status_u16);
+            let response_capture = BackendHttpResponseDebugCapture {
+                status: resp.status,
+                headers: resp.headers.clone(),
+                body: resp.body.clone(),
+            };
+            let parsed = parse_json_response_body(req.operation.clone(), resp.status, &resp.body)
+                .map_err(|error| {
                 self.record_transport_capture(
                     req,
                     request_capture.clone(),
@@ -308,43 +304,44 @@ impl BackendAdapter for OpenAIChatCompletionBackendAdapter {
                 error
             })?;
 
-        if !ok {
-            let extra = Self::extract_openai_error_message(&parsed);
-            let error = upstream_status_error(req.operation.clone(), resp.status, extra);
+            if !ok {
+                let extra = Self::extract_openai_error_message(&parsed);
+                let error = upstream_status_error(req.operation.clone(), resp.status, extra);
+                self.record_transport_capture(
+                    req,
+                    request_capture,
+                    Some(response_capture),
+                    Some(error.clone()),
+                    request_model,
+                );
+                return Err(error);
+            }
+
+            let effective_model = extract_response_model(&parsed).or_else(|| request_model.clone());
+            let backend_meta = build_backend_response_metadata(
+                &self.name,
+                self.provider_name.as_deref(),
+                self.api_profile.as_deref(),
+                effective_model.as_deref(),
+                Some(&self.base_url),
+                None,
+            );
             self.record_transport_capture(
                 req,
                 request_capture,
                 Some(response_capture),
-                Some(error.clone()),
-                request_model,
+                None,
+                effective_model.clone(),
             );
-            return Err(error);
-        }
 
-        let effective_model = extract_response_model(&parsed).or_else(|| request_model.clone());
-        let backend_meta = build_backend_response_metadata(
-            &self.name,
-            self.provider.as_deref(),
-            self.adapter_kind.as_deref(),
-            effective_model.as_deref(),
-            Some(&self.base_url),
-            None,
-        );
-        self.record_transport_capture(
-            req,
-            request_capture,
-            Some(response_capture),
-            None,
-            effective_model.clone(),
-        );
-
-        Ok(build_json_payload_response(
-            req,
-            &self.name,
-            parsed,
-            resp.body,
-            Some(backend_meta),
-        ))
+            Ok(build_json_payload_response(
+                req,
+                &self.name,
+                parsed,
+                resp.body,
+                Some(backend_meta),
+            ))
+        })
     }
 }
 
@@ -375,7 +372,7 @@ mod tests {
             None,
             None,
         );
-        let req = CanonicalRequestEnvelope {
+        let req = AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -440,7 +437,7 @@ mod tests {
         params.insert(mcp_keys::param::ENABLED.to_string(), json!(true));
         params.insert(mcp_keys::param::SERVER_IDS.to_string(), json!(["fs"]));
 
-        let req = CanonicalRequestEnvelope {
+        let req = AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -477,8 +474,8 @@ mod tests {
         assert!(body.get(mcp_keys::param::SERVER_IDS).is_none());
     }
 
-    #[test]
-    fn test_invoke_returns_credential_disabled_when_dynamic_credential_is_disabled() {
+    #[tokio::test]
+    async fn test_invoke_returns_credential_disabled_when_dynamic_credential_is_disabled() {
         let _guard =
             crate::spearlet::ai::dynamic_credential_store::global_dynamic_credentials_test_lock()
                 .lock()
@@ -500,7 +497,7 @@ mod tests {
             Some("openai-default".to_string()),
             Some(CredentialResolver::from_config(&SpearletConfig::default())),
         );
-        let req = CanonicalRequestEnvelope {
+        let req = AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -523,7 +520,7 @@ mod tests {
             extra: HashMap::new(),
         };
 
-        let err = adapter.invoke(&req).expect_err("should fail");
+        let err = adapter.invoke(&req).await.expect_err("should fail");
         assert_eq!(err.code, "credential_disabled");
         store.clear();
     }
@@ -565,7 +562,7 @@ mod tests {
         let adapter =
             OpenAIChatCompletionBackendAdapter::new("openai-prod", base.clone(), None, None)
                 .with_backend_identity(Some("openai".to_string()), Some("chat_http".to_string()));
-        let req = CanonicalRequestEnvelope {
+        let req = AiRequest {
             version: 1,
             request_id: "r1".to_string(),
             operation: Operation::ChatCompletions,
@@ -587,16 +584,13 @@ mod tests {
             }),
             extra: HashMap::new(),
         };
-        let resp = tokio::task::spawn_blocking(move || adapter.invoke(&req))
-            .await
-            .expect("join")
-            .expect("invoke");
+        let resp = adapter.invoke(&req).await.expect("invoke");
 
         assert!(matches!(resp.result, ResultPayload::Payload(_)));
         let backend_meta = resp.backend_meta.expect("backend metadata");
         assert_eq!(backend_meta.backend_name.as_str(), "openai-prod");
-        assert_eq!(backend_meta.provider.as_deref(), Some("openai"));
-        assert_eq!(backend_meta.adapter_kind.as_deref(), Some("chat_http"));
+        assert_eq!(backend_meta.provider_name.as_deref(), Some("openai"));
+        assert_eq!(backend_meta.api_profile.as_deref(), Some("chat_http"));
         assert_eq!(backend_meta.model.as_deref(), Some("gpt-response"));
         assert_eq!(backend_meta.endpoint.as_deref(), Some(base.as_str()));
     }

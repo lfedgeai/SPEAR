@@ -1,0 +1,38 @@
+{
+  "summary": {
+    "label": "Resource summary",
+    "total": "Total",
+    "loading": "Loading count",
+    "unavailable": "Statistics unavailable",
+    "scopes": {
+      "credentials": "All credentials · Independent of filters",
+      "nodes": "All nodes · Independent of search",
+      "tasks": "All tasks · Independent of search",
+      "projectTasks": "Current project only · Excludes subprojects",
+      "projects": "All projects · Includes subprojects",
+      "objects": "User-uploaded objects only · Excludes ProjectFS",
+      "mcp": "All MCP servers · Includes built-in capabilities",
+      "backends": "All backends · Independent of filters",
+      "models": "All model views · Independent of filters",
+      "localModels": "Local model views · Independent of filters",
+      "remoteModels": "Remote model views · Independent of filters"
+    }
+  },
+  "showing": "Showing",
+  "of": "of",
+  "page": "Page",
+  "showing_549": ", showing",
+  "page_size": "Page size",
+  "page_550": "/ page",
+  "previous": "Previous",
+  "next": "Next",
+  "reason_optional": "Reason (optional)",
+  "reason": "Reason",
+  "cancel": "Cancel",
+  "no_data": "No data",
+  "unknown": "unknown",
+  "completed": "completed",
+  "running": "running",
+  "pending": "pending",
+  "ready": "ready"
+}

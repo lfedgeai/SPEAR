@@ -1,11 +1,9 @@
-//! vLLM local runtime skeleton.
-//! vLLM 本地运行时骨架。
+//! vLLM existing-endpoint assignment preparation.
+//! vLLM 已有 endpoint 的 assignment 准备。
 //!
-//! This module intentionally exposes only preparation logic for now. It gives
-//! the unified control plane a stable place to grow real vLLM lifecycle
-//! management later, without committing to process orchestration today.
-//! 当前该模块只提供准备阶段逻辑；这样统一控制面后续可以在这里继续演进真实
-//! 的 vLLM 生命周期管理，而无需现在就承诺实现进程编排。
+//! The controller probes the resolved endpoint before registration. This module
+//! does not launch processes or claim endpoint readiness.
+//! controller 在注册前探测解析出的 endpoint。本模块不启动进程，也不声明 endpoint 就绪。
 
 use std::collections::HashMap;
 
@@ -21,7 +19,7 @@ pub enum VllmPreparedAssignment {
     ExternalEndpoint(VllmExternalEndpoint),
     /// Process orchestration is intentionally not implemented yet.
     /// 进程编排目前刻意不实现。
-    Placeholder { reason: String },
+    Unsupported { reason: String },
 }
 
 /// Typed vLLM external endpoint source.
@@ -47,14 +45,14 @@ pub struct VllmExternalEndpoint {
     pub source: VllmEndpointSource,
 }
 
-/// Lightweight vLLM supervisor skeleton.
-/// 轻量级 vLLM supervisor 骨架。
+/// Preparation for externally managed vLLM endpoints.
+/// 外部托管的 vLLM endpoint 准备器。
 #[derive(Debug, Clone, Default)]
 pub struct VllmSupervisor;
 
 impl VllmSupervisor {
-    /// Create a new vLLM supervisor skeleton.
-    /// 创建新的 vLLM supervisor 骨架。
+    /// Create the vLLM endpoint preparation helper.
+    /// 创建 vLLM endpoint 准备辅助器。
     pub fn new(_config: &SpearletConfig) -> Self {
         Self
     }
@@ -68,8 +66,8 @@ impl VllmSupervisor {
     ) -> VllmPreparedAssignment {
         match resolve_vllm_external_endpoint(spec, params) {
             Some(endpoint) => VllmPreparedAssignment::ExternalEndpoint(endpoint),
-            None => VllmPreparedAssignment::Placeholder {
-                reason: "placeholder: vLLM local backend process orchestration is not implemented yet; set metadata.mode=external_endpoint with spec.base_url to use an existing node-local vLLM service".to_string(),
+            None => VllmPreparedAssignment::Unsupported {
+                reason: "unsupported: vLLM local backend process orchestration is not implemented yet; set metadata.mode=external_endpoint with spec.base_url to use an existing node-local vLLM service".to_string(),
             },
         }
     }
@@ -84,7 +82,7 @@ pub enum VllmAssignmentMode {
     ExternalEndpoint,
     /// No concrete execution mode is available yet.
     /// 当前还没有可执行的具体模式。
-    Placeholder,
+    Unsupported,
 }
 
 /// Resolve the execution mode for a vLLM assignment.
@@ -96,7 +94,7 @@ pub fn infer_vllm_assignment_mode(
     if resolve_vllm_external_endpoint(spec, params).is_some() {
         VllmAssignmentMode::ExternalEndpoint
     } else {
-        VllmAssignmentMode::Placeholder
+        VllmAssignmentMode::Unsupported
     }
 }
 
@@ -111,11 +109,12 @@ pub fn resolve_vllm_external_endpoint(
         return None;
     }
 
-    let mode = params
-        .get("mode")
-        .map(|value| value.trim().to_ascii_lowercase())
-        .unwrap_or_default();
-    if mode == "external_endpoint" {
+    // Explicit unsupported modes must not fall through to endpoint inference.
+    // 显式不支持的模式不能回退到 endpoint 推断。
+    if let Some(mode) = params.get("mode") {
+        if mode != "external_endpoint" {
+            return None;
+        }
         return Some(VllmExternalEndpoint {
             base_url: base_url.to_string(),
             source: VllmEndpointSource::MetadataMode,
@@ -155,20 +154,20 @@ fn parse_truthy(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai_backend_types::{BACKEND_FAMILY_VLLM_OPENAI_COMPATIBLE, BACKEND_PROVIDER_VLLM};
+    use crate::ai_backend_types::{API_PROFILE_VLLM_OPENAI_COMPATIBLE_HTTP, BACKEND_PROVIDER_VLLM};
     use crate::proto::sms::{BackendHosting, BackendOrigin};
 
     fn sample_spec() -> BackendSpec {
         BackendSpec {
             name: "vllm-local".to_string(),
-            kind: BACKEND_FAMILY_VLLM_OPENAI_COMPATIBLE.to_string(),
-            operations: vec!["chat".to_string()],
+            api_profile: API_PROFILE_VLLM_OPENAI_COMPATIBLE_HTTP.to_string(),
+            operations: vec!["chat_completions".to_string()],
             features: vec![],
             transports: vec!["http".to_string()],
             weight: 1,
             priority: 0,
             base_url: String::new(),
-            provider: BACKEND_PROVIDER_VLLM.to_string(),
+            provider_name: BACKEND_PROVIDER_VLLM.to_string(),
             model: "foo".to_string(),
             hosting: BackendHosting::NodeLocal as i32,
             credential_ref: String::new(),
@@ -197,15 +196,15 @@ mod tests {
     }
 
     #[test]
-    fn prepare_assignment_returns_placeholder_without_endpoint_mode() {
+    fn prepare_assignment_returns_unsupported_without_endpoint_mode() {
         let supervisor = VllmSupervisor::new(&SpearletConfig::default());
         let prepared = supervisor.prepare_assignment(&sample_spec(), &HashMap::new());
 
         match prepared {
-            VllmPreparedAssignment::Placeholder { reason } => {
-                assert!(reason.contains("placeholder"));
+            VllmPreparedAssignment::Unsupported { reason } => {
+                assert!(reason.contains("unsupported"));
             }
-            other => panic!("expected placeholder, got {other:?}"),
+            other => panic!("expected unsupported, got {other:?}"),
         }
     }
 
@@ -230,5 +229,16 @@ mod tests {
         let endpoint = resolve_vllm_external_endpoint(&spec, &params).expect("external endpoint");
         assert_eq!(endpoint.base_url, "http://127.0.0.1:8002/v1");
         assert_eq!(endpoint.source, VllmEndpointSource::ManagedExternally);
+    }
+
+    #[test]
+    fn explicit_unsupported_mode_never_falls_back_to_external_management() {
+        let mut spec = sample_spec();
+        spec.base_url = "http://127.0.0.1:8000/v1".into();
+        let params = HashMap::from([
+            ("mode".into(), "managed".into()),
+            ("managed_externally".into(), "true".into()),
+        ]);
+        assert!(resolve_vllm_external_endpoint(&spec, &params).is_none());
     }
 }

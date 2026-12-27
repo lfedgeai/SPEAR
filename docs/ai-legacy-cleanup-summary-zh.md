@@ -49,7 +49,7 @@
 
 仍保留且被 unified 路径使用的本地模块：
 
-- `src/spearlet/local_models/provider.rs`
+- `src/spearlet/local_models/runtime.rs`
 - `src/spearlet/local_models/vllm.rs`
 - `src/spearlet/local_models/llamacpp.rs`
 

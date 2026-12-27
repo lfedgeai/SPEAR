@@ -1,8 +1,10 @@
 # Unified KV Storage Architecture
 
+> Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
+
 ## Overview
 
-This document describes the refactoring of the unified KV storage architecture in the spear-next project, which unifies the previously separate NodeRegistry and NodeResourceRegistry into a KV storage-based architecture.
+This document describes the unified KV storage architecture around the current backend set. Today the persistent path is RocksDB and the volatile path is Memory; older references to Sled are historical only.
 
 ## Architecture Changes
 
@@ -28,12 +30,12 @@ NodeResourceRegistry (Memory-based)
 NodeRegistry (Unified KV-based)
 ├── kv_store: Box<dyn KvStore>
 ├── Namespace: "node:"
-└── Configurable backend (Memory/Sled)
+└── Configurable backend (Memory/RocksDB)
 
 NodeResourceRegistry (Unified KV-based)
 ├── kv_store: Box<dyn KvStore>  
 ├── Namespace: "resource:"
-└── Configurable backend (Memory/Sled)
+└── Configurable backend (Memory/RocksDB)
 ```
 
 ## Core Improvements
@@ -41,7 +43,7 @@ NodeResourceRegistry (Unified KV-based)
 ### 1. Unified Storage Interface
 
 - **Single KV Store Instance**: All data operations go through a unified KV storage interface
-- **Configuration-Driven**: Configure storage backend type (memory, Sled, etc.) through `KvStoreConfig`
+- **Configuration-Driven**: Configure the current storage backend type (`memory` or `rocksdb`) through `KvStoreConfig`
 - **Type Safety**: Use strongly-typed serialization/deserialization mechanisms
 - **Shared Storage**: `NodeRegistry` and `NodeResourceRegistry` share the same `Arc<dyn KvStore>` instance
 
@@ -225,23 +227,19 @@ Currently supports the following storage backends:
    - Based on RocksDB high-performance key-value database
    - Provides high-performance persistent storage
    - Suitable for high-load production environments
-   - Requires enabling the `rocksdb` feature
+   - Used as the current persistent backend
 
 ## Configuration Examples
 
-### Environment Variable Configuration
+### Current SMS Configuration
 
 ```bash
 # Use memory storage
-export KV_BACKEND=memory
+export SMS_DB_TYPE=memory
 
-# Use Sled storage
-export KV_BACKEND=sled
-export KV_PATH=/path/to/sled/db
-
-# Use RocksDB storage (requires rocksdb feature)
-export KV_BACKEND=rocksdb
-export KV_PATH=/path/to/rocksdb
+# Use RocksDB storage
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
 ```
 
 ### Memory Storage

@@ -26,4 +26,4 @@ expected value at line 1 column 1
 
 ## Verification
 
-- Added a regression test that serves a gzip-compressed JSON response and verifies that `post_json_blocking(...)` returns a decoded body that can be parsed successfully.
+- A regression test serves a gzip-compressed JSON response and verifies that `post_json(...).await` returns a decoded body that can be parsed successfully.

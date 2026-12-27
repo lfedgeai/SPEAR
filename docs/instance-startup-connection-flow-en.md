@@ -54,6 +54,8 @@ let connection_manager = ConnectionManager::new_with_validator(
 - **Secret Validation**: Enhanced token-based authentication
 - **Connection Pooling**: Efficient connection resource management
 - **Event Monitoring**: Real-time connection event tracking
+- **Auxiliary State Cleanup**: Once a connection enters disconnect, heartbeat-timeout, or authentication-failure paths, the matching shutdown sender is released as part of the same flow so the auxiliary shutdown map does not grow with historical connections
+- **Monitoring State Convergence**: Once a connection disconnects, its in-memory connection metrics row is removed as well, so monitoring retains live connection state instead of accumulating historical `connection_id` entries forever
 
 ### 3. Process Launch
 

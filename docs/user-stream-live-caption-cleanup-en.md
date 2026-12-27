@@ -1,8 +1,10 @@
 # User Stream Live Caption Cleanup
 
+> Historical cleanup note. The sample cleanup described here has already landed; this document is retained as change history only.
+
 ## Scope
 
-This cleanup targets the Rust sample at `samples/wasm-rust/user_stream_live_caption`.
+This cleanup targets the Rust sample at `examples/guests/rust/user_stream_live_caption`.
 The goal is to improve readability without changing the runtime behavior or adding new abstraction layers.
 
 ## Changes

@@ -303,12 +303,12 @@ export type PressToTalkButtonProps = {
 
 当前 sample 落地点：
 
-- `samples/wasm-c/user_stream_voice_chat.c`：实现完整的状态机与 rtasr/cchat 调用
-- `samples/wasm-c/user_stream_live_caption.c`：实现语音到字幕的链路，不进入下游对话
-- `samples/wasm-js/user_stream_voice_chat/src/entry.mjs`：JS-first 版本的 voice chat 流程
-- `samples/wasm-js/user_stream_live_caption/src/entry.mjs`：JS-first 版本的 live caption 流程
-- `samples/wasm-rust/user_stream_live_caption/src/main.rs`：Rust-first 版本的 live caption 流程，基于 Rust SDK `epoll` wrapper 与强类型模块拆分实现
-- `samples/wasm-rust/user_stream_voice_chat/src/main.rs`：Rust-first 版本的 voice chat 流程，基于 Rust SDK `epoll` wrapper、RTASR helper 与下游 Chat Completion 适配层实现
+- `examples/guests/c/user_stream_voice_chat.c`：实现完整的状态机与 rtasr/cchat 调用
+- `examples/guests/c/user_stream_live_caption.c`：实现语音到字幕的链路，不进入下游对话
+- `examples/guests/js/user_stream_voice_chat/src/entry.mjs`：JS-first 版本的 voice chat 流程
+- `examples/guests/js/user_stream_live_caption/src/entry.mjs`：JS-first 版本的 live caption 流程
+- `examples/guests/rust/user_stream_live_caption/src/main.rs`：Rust-first 版本的 live caption 流程，基于 Rust SDK `epoll` wrapper 与强类型模块拆分实现
+- `examples/guests/rust/user_stream_voice_chat/src/main.rs`：Rust-first 版本的 voice chat 流程，基于 Rust SDK `epoll` wrapper、RTASR helper 与下游 Chat Completion 适配层实现
 
 实现要点（MVP）：
 - 仅验证语音 → 文本链路：收到语音 COMMIT 后，把最终 transcript 写回 `stream_id=1`（不调用 LLM）。

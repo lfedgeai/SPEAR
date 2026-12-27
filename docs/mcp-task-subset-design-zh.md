@@ -13,11 +13,23 @@
 
 ## 现状梳理（基于现有代码）
 
+### 内建 Core 的边界
+
+内建 `core` 与外部 MCP server 共用 Task 授权和 Session 选择策略。SMS 创建新 Task 时持久化 `mcp.enabled=true`、默认 IDs `["core"]`，allowlist 默认等于默认 IDs。显式 false、空列表及已提供的 allowlist 均保留。旧 Task 不迁移，也不会被隐式授予 core 权限。
+
+Wasm 发现接口将两类能力合并到 `servers`，提供 `kind`、`is_selected` 和 `is_available`，不再提供 core 专用可用性字段。内建可用性依据可信上下文：mailbox 需要非空实例 ID；ProjectFS 需要非空 Task 和 execution ID。不可用内建项提供 `unavailable_reason`。外部可用仅表示注册记录存在，不代表网络健康检查成功。文件操作仍校验 Project 权限。
+
+管理台能力列表合并共享内建元数据与外部记录；core 只读，外部注册表不可用时仍展示并提示告警。创建 UI 默认开启 MCP 并继承目录选择，但保留显式取消选择，提交 false 和空列表。默认选择为空是合法状态。SMS registry 仍只存外部记录；内建 ID 不可覆盖或删除。
+
+关闭 MCP 会抑制包括 core 在内的全部 MCP 工具，不影响 guest 工具或文件 hostcall。发现、注入和执行均遵守 Task 授权及 Session 选择；执行还拒绝未向该请求公布的内建调用。调试日志记录会话开关、选中 IDs 和注入数量，不记录参数。
+
+Rust 的 `ChatRequestContext::send_default()` / `send_with_defaults()` 及 JS/Boa 在存在 guest 工具，或 MCP 开启且存在选中、可用的 MCP 能力时自动调用。显式底层 `send(0)` 仍为单轮。需要更新 SMS、Spearlet、管理台构建产物，并为新发现格式重新构建 SDK 消费者。重建 Wasm 后上传新对象；仅本地构建不会替换已有 Task 产物。
+
 ### MCP tools 注入入口（数据面）
 
 当前 Spearlet 在 ChatCompletion 发送前会执行 MCP tools 注入，核心逻辑在：
 
-- 注入：[`src/spearlet/execution/host_api/cchat.rs`](../src/spearlet/execution/host_api/cchat.rs)
+- 注入：[`src/spearlet/execution/host_api/cchat_mcp.rs`](../src/spearlet/execution/host_api/cchat_mcp.rs)
   - `cchat_inject_mcp_tools`：读取 `snapshot.mcp`（内存中的 `McpSessionParams`），对指定 server 执行 `tools/list` 并注入工具
 - 策略与路由辅助：[`src/spearlet/mcp/policy.rs`](../src/spearlet/mcp/policy.rs)
   - `present_openai_mcp_tools`：把 server 返回的工具转换成更短的、面向 provider 的 OpenAI tool 定义
@@ -62,7 +74,7 @@
 
 ## 设计原则（业界 best practice）
 
-1. **默认拒绝，显式启用**：没有配置就不注入 MCP tools。
+1. **最小创建默认值**：新 Task 只默认选择 core，外部 server 必须显式启用；未配置的旧 Task 仍保持禁用。
 2. **分层收敛**：每一层只能进一步缩小权限集合，不能放大。
 3. **稳定外部命名**：对外暴露的 tool 名需要可审计、可避免冲突，同时满足上游 provider 的长度限制。
 4. **可观测**：注入/执行需要暴露指标与日志，包含 server 维度的失败原因。
@@ -98,7 +110,7 @@
 
 规则：
 
-1. `platform_allowed_server_ids = registry_servers.keys()`
+1. `platform_allowed_server_ids = builtin_catalog.keys() ∪ registry_servers.keys()`
 2. `task_allowed_server_ids`：
    - 如果 task 未显式配置 allowed：默认等同于 task_default（最小授权原则）
 3. `requested_server_ids`：
@@ -137,7 +149,7 @@
 不变量：
 
 - `default_enabled_server_ids ⊆ allowed_server_ids`
-- 推荐：若 `mcp.enabled=true`，则 `default_enabled_server_ids` 至少包含 1 个 server（否则等价于“开启但默认不可用”，除非你们显式要这种灰度形态）
+- `default_enabled_server_ids` 允许为空：应用显式选择已获授权的能力前，不选中任何 MCP 能力。
 
 两种推荐配置形态（业界常见）：
 
@@ -156,7 +168,7 @@ UI 建议映射（便于治理）：
 
 推荐规则：
 
-- 未配置 `mcp.enabled=true` 时默认禁用 MCP
+- 运行时解析器在未配置 `mcp.enabled=true` 时禁用 MCP；Task 创建入口默认将此开关持久化为 true。
 - `allowed_server_ids` 未配置时，默认为 `default_enabled_server_ids`（最小授权）
 - 会话侧若请求的 server 不在 `allowed_server_ids` 中，需要被拒绝（并可记录原因）
 

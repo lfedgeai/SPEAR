@@ -42,10 +42,11 @@ pub mod object_service;
 pub mod ollama_discovery;
 pub mod param_keys;
 pub mod registration;
+pub mod shared_services;
 pub mod sms_connector;
 pub mod task_assignments;
-mod task_event_cursor;
-pub mod task_events;
+pub mod task_sync;
+pub(crate) mod task_files;
 
 #[cfg(test)]
 mod config_test;
@@ -59,6 +60,8 @@ mod http_gateway_test;
 mod object_service_test;
 #[cfg(test)]
 mod registration_test;
+#[cfg(test)]
+mod shared_services_test;
 
 // Re-export commonly used types / 重新导出常用类型
 pub use config::{AppConfig, CliArgs, SpearletConfig};
@@ -67,5 +70,9 @@ pub use grpc_server::{GrpcServer, HealthService};
 pub use http_gateway::HttpGateway;
 pub use object_service::ObjectServiceImpl;
 pub use registration::{RegistrationService, RegistrationState};
-pub use task_assignments::TaskAssignmentSubscriber;
-pub use task_events::TaskEventSubscriber;
+pub use shared_services::SpearletSharedServices;
+pub use task_assignments::TaskAssignmentReconciler;
+pub use task_sync::TaskStateReconciler;
+
+#[cfg(test)]
+pub(crate) mod task_sync_materialization_tests;

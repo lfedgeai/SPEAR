@@ -17,11 +17,11 @@ async fn create_test_sms_service() -> SmsServiceImpl {
         backend: "memory".to_string(),
         data_dir: "/tmp/test_sms".to_string(),
         max_cache_size_mb: 100,
-        compression_enabled: false,
-        pool_size: 10,
     };
 
-    SmsServiceImpl::with_storage_config(&storage_config).await
+    SmsServiceImpl::with_storage_config(&storage_config)
+        .await
+        .unwrap()
 }
 
 /// Create test socket address / 创建测试套接字地址
@@ -46,6 +46,12 @@ async fn test_sms_grpc_server_creation() {
 async fn test_register_task_returns_uuid_on_success() {
     let sms_service = create_test_sms_service().await;
     let req = RegisterTaskRequest {
+        project_id: sms_service
+            .projects
+            .create("test", "", "")
+            .await
+            .unwrap()
+            .project_id,
         name: "echo".to_string(),
         description: "simple echo".to_string(),
         priority: crate::proto::sms::TaskPriority::Normal as i32,
@@ -155,11 +161,11 @@ async fn test_sms_grpc_server_with_different_storage_backends() {
         backend: "memory".to_string(),
         data_dir: "/tmp/test_memory".to_string(),
         max_cache_size_mb: 50,
-        compression_enabled: false,
-        pool_size: 5,
     };
 
-    let memory_service = SmsServiceImpl::with_storage_config(&memory_config).await;
+    let memory_service = SmsServiceImpl::with_storage_config(&memory_config)
+        .await
+        .unwrap();
     let _memory_server = GrpcServer::new(create_test_addr(50090), memory_service);
 
     // Test with rocksdb backend / 测试rocksdb后端
@@ -167,11 +173,11 @@ async fn test_sms_grpc_server_with_different_storage_backends() {
         backend: "memory".to_string(), // Use memory for testing / 测试时使用内存后端
         data_dir: "/tmp/test_rocksdb".to_string(),
         max_cache_size_mb: 100,
-        compression_enabled: true,
-        pool_size: 15,
     };
 
-    let rocksdb_service = SmsServiceImpl::with_storage_config(&rocksdb_config).await;
+    let rocksdb_service = SmsServiceImpl::with_storage_config(&rocksdb_config)
+        .await
+        .unwrap();
     let _rocksdb_server = GrpcServer::new(create_test_addr(50091), rocksdb_service);
 
     // Both servers should be created successfully / 两个服务器都应该成功创建

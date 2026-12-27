@@ -2,97 +2,75 @@
 
 ## Overview
 
-This document explains how to use RocksDB as a KV storage backend in the Spear-Next project. RocksDB is a high-performance embedded key-value database, particularly suitable for high-load production environments.
+RocksDB is the current persistent KV backend used by SMS. Memory remains available for ephemeral and test scenarios, but RocksDB is the normal metadata backend for persistent deployments.
 
-## Enabling RocksDB Feature
+This document describes the current RocksDB configuration and usage model. Older references to `KV_BACKEND`, `KV_PATH`, removed environment-factory helpers, or “optional-by-default” feature wiring are no longer current.
 
-### 1. Enable at Compile Time
+## Current Build Model
+
+RocksDB is part of the active build and runtime model. The current project no longer documents RocksDB as an opt-in backend behind `default = []` for normal SMS usage.
+
+Typical commands are:
 
 ```bash
-# Enable rocksdb feature during compilation
-cargo build --features rocksdb
+# Build
+cargo build
 
-# Run tests (including RocksDB tests)
-cargo test --features rocksdb
+# Run tests
+cargo test
 
 # Release build
-cargo build --release --features rocksdb
+cargo build --release
 ```
 
-### 2. Cargo.toml Configuration
+If you are working on a local environment that needs explicit RocksDB troubleshooting, see the platform notes below.
+
+## Current Configuration Model
+
+### SMS Configuration File
+
+RocksDB is selected through the SMS database config:
 
 ```toml
-[dependencies]
-rocksdb = { version = "0.22", optional = true }
-
-[features]
-default = []
-rocksdb = ["dep:rocksdb"]
+[database]
+db_type = "rocksdb"
+path = "./data/sms.db"
+max_cache_size_mb = 64
 ```
 
-## Usage
+### CLI Overrides
 
-### 1. Basic Configuration
+```bash
+sms --db-type rocksdb --db-path ./data/sms.db
+```
+
+### Environment Variable Overrides
+
+```bash
+export SMS_DB_TYPE=rocksdb
+export SMS_DB_PATH=./data/sms.db
+sms
+```
+
+## Programmatic Usage
+
+The current programmatic path still goes through `KvStoreConfig` and `create_kv_store_from_config`:
 
 ```rust
 use spear_next::storage::kv::{KvStoreConfig, create_kv_store_from_config};
 
-#[cfg(feature = "rocksdb")]
 async fn setup_rocksdb_storage() -> Result<(), Box<dyn std::error::Error>> {
-    // Create RocksDB configuration
     let config = KvStoreConfig::rocksdb("/path/to/rocksdb/data");
-    
-    // Create storage instance
     let kv_store = create_kv_store_from_config(&config).await?;
-    
-    // Use storage
+
     kv_store.put(&"key".to_string(), &b"value".to_vec()).await?;
     let value = kv_store.get(&"key".to_string()).await?;
-    
+
     Ok(())
 }
 ```
 
-### 2. Environment Variable Configuration
-
-```bash
-# Set environment variables
-export KV_BACKEND=rocksdb
-export KV_PATH=/var/lib/spear/rocksdb
-
-# Create config from environment
-```
-
-```rust
-use spear_next::storage::kv::{KvStoreConfig, create_kv_store_from_env};
-
-async fn setup_from_env() -> Result<(), Box<dyn std::error::Error>> {
-    let kv_store = create_kv_store_from_env().await?;
-    // Use storage
-    Ok(())
-}
-```
-
-### 3. Integration with NodeRegistry
-
-```rust
-use spear_next::common::{NodeRegistry, NodeResourceRegistry};
-use spear_next::storage::kv::KvStoreConfig;
-use std::sync::Arc;
-
-#[cfg(feature = "rocksdb")]
-async fn setup_with_rocksdb() -> Result<(), Box<dyn std::error::Error>> {
-    // Create shared KV storage
-    let config = KvStoreConfig::rocksdb("/path/to/rocksdb");
-    let kv_store = Arc::new(create_kv_store_from_config(&config).await?);
-    
-    // Create registries
-    let node_registry = NodeRegistry::new_with_kv_store(kv_store.clone());
-    let resource_registry = NodeResourceRegistry::new_with_kv_store(kv_store.clone());
-    
-    Ok(())
-}
-```
+Older helper paths based on `create_kv_store_from_env()` should be treated as historical documentation, not the current recommended configuration surface.
 
 ## Performance Characteristics
 
@@ -205,13 +183,13 @@ println!("Total keys: {}", count);
 ### 1. Unit Tests
 ```bash
 # Run RocksDB-related tests
-cargo test --features rocksdb test_rocksdb
+cargo test test_rocksdb
 ```
 
 ### 2. Integration Tests
 ```bash
 # Run full integration tests
-cargo test --features rocksdb
+cargo test
 ```
 
 ### 3. Performance Tests

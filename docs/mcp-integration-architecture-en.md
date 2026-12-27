@@ -49,7 +49,7 @@ References:
 ### Components
 
 1. **MCP Registry (SMS, control plane)**
-   - SMS keeps an in-memory registry snapshot of MCP server records and persists the source of truth in the admin KV store.
+   - SMS keeps an in-memory registry snapshot of MCP server records and persists the source of truth in the metadata KV store.
    - SMS can bootstrap records from a directory of `*.toml`/`*.json` config files and write them into the same persisted registry.
    - Spearlet fetches registry records from SMS via gRPC and keeps a local snapshot.
 
@@ -74,7 +74,7 @@ References:
 
 ## MCP Server Registry
 
-SMS is the authoritative registry owner. Spearlet should not persist registry state beyond caching, while SMS persists MCP registry records in the admin KV store.
+SMS is the authoritative registry owner. Spearlet should not persist registry state beyond caching, while SMS persists MCP registry records in the metadata KV store.
 
 ### Registry record
 
@@ -288,7 +288,7 @@ Current code map:
 
 Because SMS is the authoritative registry owner, the recommended workflow is to load MCP server registrations into SMS.
 
-SMS persists MCP registry records in the admin KV store. It can also load bootstrap files at startup and upsert those entries into the same persisted registry.
+SMS persists MCP registry records in the metadata KV store. It can also load bootstrap files at startup and upsert those entries into the same persisted registry.
 
 #### 1.1) Loading MCP server configs from a configurable directory (recommended)
 
@@ -297,7 +297,7 @@ If you want “MCP configs live under a directory and SMS discovers all supporte
 Suggested behavior:
 
 - SMS exposes a directory path (or CLI flag).
-- On startup, SMS first restores persisted MCP server records from the admin KV store.
+- On startup, SMS first restores persisted MCP server records from the metadata KV store.
 - SMS then scans the directory, parses each config file into a server record, and upserts into the registry keyed by `server_id`.
 - Those bootstrap upserts also write back into the persisted registry, so directory-managed and Web Admin-managed changes converge on the same source of truth.
 - Optional reload: SIGHUP, periodic polling, or a Web Admin/CLI-triggered rescan.

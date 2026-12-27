@@ -1,5 +1,7 @@
 # Temporary Files Cleanup Guide
 
+> Historical cleanup note. The cleanup described here has already landed; this document is retained as change history only.
+
 ## Overview
 
 This document records the process of identifying and cleaning temporary files in the project, as well as optimizing the `.gitignore` configuration.

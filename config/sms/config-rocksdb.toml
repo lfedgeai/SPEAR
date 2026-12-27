@@ -41,9 +41,10 @@ enable_tls = false
 [database]
 db_type = "rocksdb"
 path = "./data/rocksdb-node-service"
-pool_size = 10
+# Combined metadata/index read cache (MiB) / metadata/index 读缓存总额（MiB）
+max_cache_size_mb = 64
 
-[event_kv]
+[index_kv]
 backend = "rocksdb"
 params = { path = "./data/events-rocksdb" }
 

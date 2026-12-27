@@ -3,6 +3,7 @@ use crate::sms::blob_store::{
     BlobUsage, ListBlobsRequest, PutBlobRequest,
 };
 use crate::sms::gateway::GatewayState;
+use crate::sms::object_consumers::{ObjectConsumerKind, ObjectConsumerRecord};
 use axum::body::Body;
 use axum::extract::Query;
 use axum::http::header::CONTENT_TYPE;
@@ -103,6 +104,16 @@ pub async fn delete_object(
     Path(key): Path<String>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let key = parse_blob_id(&key)?;
+    // The store rechecks protection while holding the shared lifecycle lock.
+    // 存储层持有共享生命周期锁时会再次校验引用保护。
+    ensure_blob_exists(&state, &key).await?;
+    let consumer_summary = load_object_consumer_summary(&state, &key).await?;
+    if consumer_summary.blocking_delete {
+        return Ok(Json(object_delete_conflict_response(
+            &key,
+            &consumer_summary,
+        )));
+    }
     let store = state.blob_store.clone();
     match store.delete_blob(&key).await {
         Ok(()) => Ok(Json(json!({ "success": true }))),
@@ -126,6 +137,41 @@ pub async fn get_object_meta(
         Err(BlobStoreError::NotFound) => Ok(Json(json!({ "found": false, "key": key }))),
         Err(error) => Err(blob_store_error_to_status(error)),
     }
+}
+
+/// Return admin object metadata with delete-impact summary.
+/// 返回带删除影响摘要的管理台对象元数据。
+pub async fn get_object_admin_meta(
+    State(state): State<GatewayState>,
+    Path(key): Path<String>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let key = parse_blob_id(&key)?;
+    let store = state.blob_store.clone();
+    match store.get_blob_metadata(&key).await {
+        Ok(meta) => {
+            let consumer_summary = load_object_consumer_summary(&state, &key).await?;
+            Ok(Json(blob_admin_metadata_response(meta, &consumer_summary)))
+        }
+        Err(BlobStoreError::NotFound) => Ok(Json(json!({ "found": false, "key": key }))),
+        Err(error) => Err(blob_store_error_to_status(error)),
+    }
+}
+
+/// List the task consumers currently referencing one object.
+/// 列出当前引用某个对象的 task 使用者。
+pub async fn get_object_consumers(
+    State(state): State<GatewayState>,
+    Path(key): Path<String>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let key = parse_blob_id(&key)?;
+    ensure_blob_exists(&state, &key).await?;
+    let consumer_summary = load_object_consumer_summary(&state, &key).await?;
+    Ok(Json(json!({
+        "key": key,
+        "active_consumer_count": consumer_summary.active_consumer_count,
+        "blocking_delete": consumer_summary.blocking_delete,
+        "consumers": consumer_summary.consumers,
+    })))
 }
 
 /// Increase an object's reference count.
@@ -281,6 +327,37 @@ fn blob_metadata_response(meta: BlobMetadata) -> serde_json::Value {
     })
 }
 
+/// Convert canonical blob metadata plus admin-only usage summary into detail payload.
+/// 将标准 Blob 元数据与仅管理端可见的使用摘要合并为详情载荷。
+fn blob_admin_metadata_response(
+    meta: BlobMetadata,
+    consumer_summary: &ObjectConsumerSummary,
+) -> serde_json::Value {
+    let mut value = blob_metadata_response(meta);
+    let Some(map) = value.as_object_mut() else {
+        return value;
+    };
+    map.insert(
+        "active_consumer_count".into(),
+        serde_json::Value::from(consumer_summary.active_consumer_count),
+    );
+    map.insert(
+        "blocking_delete".into(),
+        serde_json::Value::from(consumer_summary.blocking_delete),
+    );
+    map.insert(
+        "consumer_kinds".into(),
+        serde_json::Value::Array(
+            consumer_summary
+                .consumer_kinds()
+                .into_iter()
+                .map(serde_json::Value::String)
+                .collect(),
+        ),
+    );
+    value
+}
+
 /// Convert lifecycle updates into the shared object action payload.
 /// 将生命周期更新转换为统一的对象操作响应。
 fn lifecycle_response(meta: BlobMetadata) -> serde_json::Value {
@@ -309,6 +386,16 @@ fn blob_classification_response(classification: &BlobClassification) -> serde_js
 fn classify_uploaded_object(file_name: &str, content_type: &str) -> BlobClassification {
     let is_wasm = content_type.eq_ignore_ascii_case("application/wasm")
         || file_name.to_ascii_lowercase().ends_with(".wasm");
+    let task_executable_types = if is_wasm {
+        vec![BlobExecutableType::Wasm]
+    } else {
+        vec![
+            BlobExecutableType::Binary,
+            BlobExecutableType::Script,
+            BlobExecutableType::Container,
+            BlobExecutableType::Process,
+        ]
+    };
     BlobClassification {
         source: BlobSource::UserUploaded,
         kind: if is_wasm {
@@ -316,16 +403,7 @@ fn classify_uploaded_object(file_name: &str, content_type: &str) -> BlobClassifi
         } else {
             BlobKind::GenericFile
         },
-        task_executable_types: if is_wasm {
-            vec![BlobExecutableType::Wasm]
-        } else {
-            vec![
-                BlobExecutableType::Binary,
-                BlobExecutableType::Script,
-                BlobExecutableType::Container,
-                BlobExecutableType::Process,
-            ]
-        },
+        task_executable_types,
     }
 }
 
@@ -374,9 +452,82 @@ fn parse_blob_id(id_or_key: &str) -> Result<String, StatusCode> {
         .map_err(|_| StatusCode::NOT_FOUND)
 }
 
+/// Delete-impact summary derived from current task snapshots.
+/// 从权威对象消费者仓储推导出的删除影响摘要。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ObjectConsumerSummary {
+    consumers: Vec<ObjectConsumerRecord>,
+    active_consumer_count: usize,
+    blocking_delete: bool,
+}
+
+impl ObjectConsumerSummary {
+    /// Return the unique consumer kinds represented in this summary.
+    /// 返回当前摘要中的去重 consumer kind 列表。
+    fn consumer_kinds(&self) -> Vec<String> {
+        let mut kinds = Vec::new();
+        for consumer in &self.consumers {
+            let kind = match consumer.kind {
+                ObjectConsumerKind::TaskExecutable => "task_executable".to_string(),
+                ObjectConsumerKind::ProjectFile => "project_file".to_string(),
+            };
+            if !kinds.iter().any(|existing| existing == &kind) {
+                kinds.push(kind);
+            }
+        }
+        kinds
+    }
+}
+
+/// Load one object usage summary from the authoritative object-consumer repository.
+/// 从权威对象消费者仓储加载对象使用摘要。
+async fn load_object_consumer_summary(
+    state: &GatewayState,
+    object_key: &str,
+) -> Result<ObjectConsumerSummary, StatusCode> {
+    let consumers = state
+        .object_consumer_repository
+        .list_active_consumers(object_key)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(ObjectConsumerSummary {
+        active_consumer_count: consumers.len(),
+        blocking_delete: !consumers.is_empty(),
+        consumers,
+    })
+}
+
+/// Ensure the target blob exists before admin-only impact inspection proceeds.
+/// 在执行仅管理端可见的影响检查前，先确认目标 blob 存在。
+async fn ensure_blob_exists(state: &GatewayState, key: &str) -> Result<(), StatusCode> {
+    state
+        .blob_store
+        .get_blob_metadata(key)
+        .await
+        .map(|_| ())
+        .map_err(blob_store_error_to_status)
+}
+
+/// Build the structured conflict response returned when one object is still in use.
+/// 构造对象仍被使用时返回的结构化冲突响应。
+fn object_delete_conflict_response(
+    key: &str,
+    consumer_summary: &ObjectConsumerSummary,
+) -> serde_json::Value {
+    json!({
+        "success": false,
+        "error": "OBJECT_IN_USE",
+        "key": key,
+        "message": "Object is still referenced by active task consumers",
+        "active_consumer_count": consumer_summary.active_consumer_count,
+        "consumers": consumer_summary.consumers,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sms::object_consumers::{ObjectConsumerRecord, ObjectConsumerStatus};
 
     #[test]
     fn parse_blob_id_accepts_canonical_uuid_keys() {
@@ -407,6 +558,85 @@ mod tests {
                 BlobExecutableType::Container,
                 BlobExecutableType::Process,
             ]
+        );
+    }
+
+    #[test]
+    fn consumer_summary_reports_consumer_kinds_and_blocking_flag() {
+        let summary = ObjectConsumerSummary {
+            consumers: vec![
+                ObjectConsumerRecord {
+                    object_key: Uuid::new_v4().to_string(),
+                    kind: ObjectConsumerKind::TaskExecutable,
+                    consumer_id: "task-1".to_string(),
+                    consumer_display_name: "demo-task".to_string(),
+                    consumer_status: ObjectConsumerStatus::Active,
+                    task_id: Some("task-1".to_string()),
+                    task_name: Some("demo-task".to_string()),
+                    task_status: Some("active".to_string()),
+                    endpoint: Some("demo-endpoint".to_string()),
+                    execution_id: None,
+                    project_id: None,
+                    created_at_ms: 1,
+                    updated_at_ms: 1,
+                },
+                ObjectConsumerRecord {
+                    object_key: Uuid::new_v4().to_string(),
+                    kind: ObjectConsumerKind::TaskExecutable,
+                    consumer_id: "task-2".to_string(),
+                    consumer_display_name: "demo-task-2".to_string(),
+                    consumer_status: ObjectConsumerStatus::Active,
+                    task_id: Some("task-2".to_string()),
+                    task_name: Some("demo-task-2".to_string()),
+                    task_status: Some("active".to_string()),
+                    endpoint: Some("demo-endpoint".to_string()),
+                    execution_id: None,
+                    project_id: None,
+                    created_at_ms: 1,
+                    updated_at_ms: 1,
+                },
+            ],
+            active_consumer_count: 2,
+            blocking_delete: true,
+        };
+
+        assert!(summary.blocking_delete);
+        assert_eq!(summary.active_consumer_count, 2);
+        assert_eq!(
+            summary.consumer_kinds(),
+            vec!["task_executable".to_string()]
+        );
+    }
+
+    #[test]
+    fn object_delete_conflict_response_embeds_consumer_records() {
+        let key = Uuid::new_v4().to_string();
+        let summary = ObjectConsumerSummary {
+            consumers: vec![ObjectConsumerRecord {
+                object_key: key.clone(),
+                kind: ObjectConsumerKind::TaskExecutable,
+                consumer_id: "task-1".to_string(),
+                consumer_display_name: "demo-task".to_string(),
+                consumer_status: ObjectConsumerStatus::Active,
+                task_id: Some("task-1".to_string()),
+                task_name: Some("demo-task".to_string()),
+                task_status: Some("active".to_string()),
+                endpoint: Some("demo-endpoint".to_string()),
+                execution_id: None,
+                project_id: None,
+                created_at_ms: 1,
+                updated_at_ms: 1,
+            }],
+            active_consumer_count: 1,
+            blocking_delete: true,
+        };
+
+        let value = object_delete_conflict_response(&key, &summary);
+        assert_eq!(value["error"].as_str(), Some("OBJECT_IN_USE"));
+        assert_eq!(value["active_consumer_count"].as_u64(), Some(1));
+        assert_eq!(
+            value["consumers"][0]["consumer_id"].as_str(),
+            Some("task-1")
         );
     }
 }

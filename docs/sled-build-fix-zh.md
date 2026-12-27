@@ -1,5 +1,7 @@
 # Sled 构建错误修复指南
 
+> 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
+
 ## 问题描述
 
 在使用 `cargo build --features sled` 构建项目时，出现以下编译错误：

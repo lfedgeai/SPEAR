@@ -161,9 +161,9 @@ pub struct TimeoutConfig {
 impl Default for TimeoutConfig {
     fn default() -> Self {
         Self {
-            init_timeout_ms: 30000,       // 30 seconds
-            execution_timeout_ms: 300000, // 5 minutes
-            shutdown_timeout_ms: 10000,   // 10 seconds
+            init_timeout_ms: 30000,     // 30 seconds / 30 秒
+            execution_timeout_ms: 0,    // Disabled by default / 默认不启用
+            shutdown_timeout_ms: 10000, // 10 seconds / 10 秒
         }
     }
 }
@@ -681,6 +681,38 @@ mod tests {
             Some(task.id().to_string())
         );
         assert_eq!(cfg.environment.get("FOO").cloned(), Some("bar".to_string()));
+    }
+
+    #[test]
+    fn test_default_timeout_config_disables_execution_timeout() {
+        let timeout = TimeoutConfig::default();
+
+        assert_eq!(timeout.execution_timeout_ms, 0);
+    }
+
+    #[test]
+    fn test_instance_config_uses_default_execution_timeout() {
+        let spec = TaskSpec {
+            name: "test-task".to_string(),
+            task_type: TaskType::HttpHandler,
+            runtime_type: RuntimeType::Wasm,
+            entry_point: "main".to_string(),
+            handler_config: HashMap::new(),
+            task_config: HashMap::new(),
+            environment: HashMap::new(),
+            invocation_type: InvocationType::NewTask,
+            min_instances: 1,
+            max_instances: 10,
+            target_concurrency: 100,
+            scaling_config: ScalingConfig::default(),
+            health_check: HealthCheckConfig::default(),
+            timeout_config: TimeoutConfig::default(),
+        };
+
+        let task = Task::new("artifact-123".to_string(), spec);
+        let cfg = task.create_instance_config();
+
+        assert_eq!(cfg.request_timeout_ms, 0);
     }
 
     #[test]

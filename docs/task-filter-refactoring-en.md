@@ -1,5 +1,7 @@
 # Task List Filtering Refactor
 
+> Historical implementation record: old paths, APIs and line numbers below describe that version. P1.3 lists read durable snapshots through `TaskQueries`, counting after project and other filters, before sorting/pagination; see [current query contracts](task-query-boundaries-en.md).
+
 ## Overview
 
 This document explains the current task list filtering behavior in SMS, including the HTTP query parameters, the protobuf request encoding, and the server-side filtering implementation.

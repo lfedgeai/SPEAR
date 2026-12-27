@@ -11,13 +11,15 @@ use axum::{
 
 use super::gateway::GatewayState;
 use super::handlers::{
-    console_index, console_static, create_stream_session, delete_node, delete_object, delete_task,
-    download_object, endpoint_ws_proxy, get_execution, get_instance, get_node, get_node_resource,
-    get_node_with_resource, get_object_meta, get_task, health_check, heartbeat,
-    list_instance_executions, list_node_resources, list_nodes, list_objects, list_task_instances,
+    console_index, console_static, delete_node, delete_object, delete_task, download_object,
+    endpoint_ws_proxy, get_execution, get_instance, get_node, get_node_resource,
+    get_node_with_resource, get_object_meta, get_task, get_task_gateway_session_detail,
+    health_check, heartbeat, list_instance_executions, list_node_resources, list_nodes,
+    list_objects, list_task_gateway_sessions, list_task_gateway_triggers, list_task_instances,
     list_tasks, openapi_spec, place_invocation, register_node, register_task,
-    report_invocation_outcome, stream_ws_proxy, swagger_ui, swagger_ui_assets, update_node,
-    update_node_resource, upload_object,
+    report_invocation_outcome, submit_task_schedule_trigger, submit_task_system_trigger,
+    submit_task_webhook_trigger, swagger_ui, swagger_ui_assets, update_node, update_node_resource,
+    upload_object,
 };
 
 /// Create HTTP routes / 创建HTTP路由
@@ -55,21 +57,36 @@ pub(crate) fn create_routes(state: GatewayState) -> Router {
             "/api/v1/tasks/{task_id}/instances",
             get(list_task_instances),
         )
+        .route(
+            "/api/v1/tasks/{task_id}/gateway-sessions",
+            get(list_task_gateway_sessions),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/gateway-sessions/{session_id}",
+            get(get_task_gateway_session_detail),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/gateway-triggers",
+            get(list_task_gateway_triggers),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/gateway-triggers/system",
+            post(submit_task_system_trigger),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/gateway-triggers/schedule",
+            post(submit_task_schedule_trigger),
+        )
+        .route(
+            "/api/v1/tasks/{task_id}/gateway-triggers/webhook",
+            post(submit_task_webhook_trigger),
+        )
         .route("/api/v1/instances/{instance_id}", get(get_instance))
         .route(
             "/api/v1/instances/{instance_id}/executions",
             get(list_instance_executions),
         )
         .route("/api/v1/executions/{execution_id}", get(get_execution))
-        // Stream session / WS proxy endpoints / 流会话与WS代理端点
-        .route(
-            "/api/v1/executions/{execution_id}/streams/session",
-            post(create_stream_session),
-        )
-        .route(
-            "/api/v1/executions/{execution_id}/streams/ws",
-            get(stream_ws_proxy),
-        )
         // Endpoint gateway / Endpoint 网关
         .route("/e/{endpoint}/ws", get(endpoint_ws_proxy))
         .route(

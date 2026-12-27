@@ -1,5 +1,7 @@
 # SPEAR Metadata Server 代码清理文档
 
+> 历史清理记录。本文描述的清理已完成，本文仅作为变更历史保留。
+
 ## 概述
 
 本文档记录了 SPEAR Metadata Server 项目中的代码清理工作，主要针对 `SmsServiceImpl` 中重复方法的移除。

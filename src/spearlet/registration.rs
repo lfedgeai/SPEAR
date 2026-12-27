@@ -89,21 +89,6 @@ impl RegistrationService {
         }
     }
 
-    /// Start registration service / 启动注册服务
-    pub async fn start(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        info!("Starting Spearlet registration service");
-
-        // Connect to SMS / 连接到SMS
-        self.connect_to_sms().await?;
-
-        // Start registration and heartbeat tasks / 启动注册和心跳任务
-        if self.config.auto_register {
-            self.start_registration_task().await;
-        }
-
-        Ok(())
-    }
-
     /// Connect to SMS service / 连接到SMS服务
     pub async fn connect_to_sms(&self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         debug!("Connecting to SMS at: {}", self.config.sms_grpc_addr);
@@ -116,112 +101,110 @@ impl RegistrationService {
         Ok(())
     }
 
-    // kept for clarity: start() already calls connect_to_sms() / start()已调用connect_to_sms()
+    /// The owner observes fatal reconnect errors instead of exiting inside a task.
+    /// 重连致命错误交给所有者，不在任务内部结束进程。
+    async fn heartbeat_loop(&self) -> std::io::Result<()> {
+        let Self {
+            config,
+            sms_channel,
+            node_client,
+            state,
+            disconnect_since,
+            cancel_token,
+        } = self;
+        let mut heartbeat_interval = interval(Duration::from_secs(config.heartbeat_interval));
 
-    /// Start registration task / 启动注册任务
-    async fn start_registration_task(&self) {
-        let config = self.config.clone();
-        let sms_channel = self.sms_channel.clone();
-        let node_client = self.node_client.clone();
-        let state = self.state.clone();
-        let disconnect_since = self.disconnect_since.clone();
-        let cancel_token = self.cancel_token.clone();
-
-        tokio::spawn(async move {
-            let mut heartbeat_interval = interval(Duration::from_secs(config.heartbeat_interval));
-
-            loop {
-                tokio::select! {
-                    _ = cancel_token.cancelled() => {
-                        break;
-                    }
-                    _ = heartbeat_interval.tick() => {}
+        loop {
+            tokio::select! {
+                biased;
+                _ = cancel_token.cancelled() => {
+                    break;
                 }
+                _ = heartbeat_interval.tick() => {}
+            }
 
-                // Exit if reconnection exceeded total timeout / 若重连超过总超时则退出
-                if let Some(start) = *disconnect_since.read().await {
-                    let elapsed = Instant::now().duration_since(start).as_millis() as u64;
-                    if elapsed >= config.reconnect_total_timeout_ms {
-                        error!("Reconnect timed out after {} ms; exiting", elapsed);
-                        std::process::exit(1);
-                    }
+            // Exit if reconnection exceeded total timeout / 若重连超过总超时则退出
+            if let Some(start) = *disconnect_since.read().await {
+                let elapsed = Instant::now().duration_since(start).as_millis() as u64;
+                if elapsed >= config.reconnect_total_timeout_ms {
+                    error!("Reconnect timed out after {} ms; exiting", elapsed);
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "SMS reconnect deadline exceeded",
+                    ));
                 }
+            }
 
-                let current_state = state.read().await.clone();
-                match current_state {
-                    RegistrationState::NotRegistered | RegistrationState::Failed { .. } => {
-                        // Attempt registration / 尝试注册
-                        // Ensure client is connected / 确保客户端已连接
-                        if node_client.read().await.is_none() {
-                            if let Err(e) =
-                                Self::attempt_reconnect(&sms_channel, &node_client).await
-                            {
-                                warn!("Reconnect to SMS failed: {}", e);
-                                *state.write().await = RegistrationState::Failed {
-                                    error: e.to_string(),
-                                    last_attempt: Instant::now(),
-                                };
-                                // mark disconnect start if not set / 若未设置则标记断线开始
-                                if disconnect_since.read().await.is_none() {
-                                    *disconnect_since.write().await = Some(Instant::now());
-                                }
-                                continue;
-                            }
-                            // reconnected, clear disconnect_since / 重连成功，清除断线标记
-                            *disconnect_since.write().await = None;
-                        }
-                        if let Err(e) = Self::register_node(&config, &node_client, &state).await {
-                            error!("Registration failed: {}", e);
+            let current_state = state.read().await.clone();
+            match current_state {
+                RegistrationState::NotRegistered | RegistrationState::Failed { .. } => {
+                    // Attempt registration / 尝试注册
+                    // Ensure client is connected / 确保客户端已连接
+                    if node_client.read().await.is_none() {
+                        if let Err(e) = Self::attempt_reconnect(&sms_channel, &node_client).await {
+                            warn!("Reconnect to SMS failed: {}", e);
                             *state.write().await = RegistrationState::Failed {
                                 error: e.to_string(),
                                 last_attempt: Instant::now(),
                             };
+                            // mark disconnect start if not set / 若未设置则标记断线开始
+                            if disconnect_since.read().await.is_none() {
+                                *disconnect_since.write().await = Some(Instant::now());
+                            }
+                            continue;
                         }
+                        // reconnected, clear disconnect_since / 重连成功，清除断线标记
+                        *disconnect_since.write().await = None;
                     }
-                    RegistrationState::Registered { .. } => {
-                        // Send heartbeat / 发送心跳
-                        debug!(
-                            "Heartbeat tick: interval={}s, node_name={}, sms_grpc_addr={}",
-                            config.heartbeat_interval, config.node_name, config.sms_grpc_addr
-                        );
-                        if let Err(e) = Self::send_heartbeat(&config, &node_client, &state).await {
-                            warn!("Heartbeat failed: {}", e);
-                            // Try reconnect immediately / 立即尝试重连
-                            if let Err(re) =
-                                Self::attempt_reconnect(&sms_channel, &node_client).await
+                    if let Err(e) = Self::register_node(&config, &node_client, &state).await {
+                        error!("Registration failed: {}", e);
+                        *state.write().await = RegistrationState::Failed {
+                            error: e.to_string(),
+                            last_attempt: Instant::now(),
+                        };
+                    }
+                }
+                RegistrationState::Registered { .. } => {
+                    // Send heartbeat / 发送心跳
+                    debug!(
+                        "Heartbeat tick: interval={}s, node_name={}, sms_grpc_addr={}",
+                        config.heartbeat_interval, config.node_name, config.sms_grpc_addr
+                    );
+                    if let Err(e) = Self::send_heartbeat(&config, &node_client, &state).await {
+                        warn!("Heartbeat failed: {}", e);
+                        // Try reconnect immediately / 立即尝试重连
+                        if let Err(re) = Self::attempt_reconnect(&sms_channel, &node_client).await {
+                            warn!("Reconnect to SMS failed after heartbeat error: {}", re);
+                            *state.write().await = RegistrationState::Failed {
+                                error: re.to_string(),
+                                last_attempt: Instant::now(),
+                            };
+                            if disconnect_since.read().await.is_none() {
+                                *disconnect_since.write().await = Some(Instant::now());
+                            }
+                        } else {
+                            // Re-register immediately after reconnect / 重连成功后立即重新注册
+                            *disconnect_since.write().await = None;
+                            if let Err(e) = Self::register_node(&config, &node_client, &state).await
                             {
-                                warn!("Reconnect to SMS failed after heartbeat error: {}", re);
+                                error!("Re-registration failed after reconnect: {}", e);
                                 *state.write().await = RegistrationState::Failed {
-                                    error: re.to_string(),
+                                    error: e.to_string(),
                                     last_attempt: Instant::now(),
                                 };
-                                if disconnect_since.read().await.is_none() {
-                                    *disconnect_since.write().await = Some(Instant::now());
-                                }
                             } else {
-                                // Re-register immediately after reconnect / 重连成功后立即重新注册
-                                *disconnect_since.write().await = None;
-                                if let Err(e) =
-                                    Self::register_node(&config, &node_client, &state).await
-                                {
-                                    error!("Re-registration failed after reconnect: {}", e);
-                                    *state.write().await = RegistrationState::Failed {
-                                        error: e.to_string(),
-                                        last_attempt: Instant::now(),
-                                    };
-                                } else {
-                                    info!("Re-registered successfully after reconnect");
-                                }
+                                info!("Re-registered successfully after reconnect");
                             }
                         }
                     }
-                    RegistrationState::Registering => {
-                        // Wait for registration to complete / 等待注册完成
-                        debug!("Registration in progress, waiting...");
-                    }
+                }
+                RegistrationState::Registering => {
+                    // Wait for registration to complete / 等待注册完成
+                    debug!("Registration in progress, waiting...");
                 }
             }
-        });
+        }
+        Ok(())
     }
 
     /// Register node with SMS / 向SMS注册节点
@@ -566,8 +549,19 @@ impl RegistrationService {
         *self.state.write().await = RegistrationState::NotRegistered;
         info!("Disconnected from SMS");
     }
+}
 
-    pub fn shutdown(&self) {
+#[async_trait::async_trait]
+impl crate::spearlet::controller::Controller for RegistrationService {
+    fn name(&self) -> &'static str {
+        "registration_heartbeat"
+    }
+
+    async fn serve(&self) -> std::io::Result<()> {
+        self.heartbeat_loop().await
+    }
+
+    fn shutdown(&self) {
         self.cancel_token.cancel();
     }
 }

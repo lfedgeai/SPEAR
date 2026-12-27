@@ -1,5 +1,7 @@
 # Task API 重构文档
 
+历史重构记录：下文事件订阅器与游标相关内容描述早期阶段。当前 Spearlet 生命周期处理已使用 [Task 状态对账](task-events-subscriber-zh.md)，订阅器和游标模块已删除。
+
 ## 概述
 
 本文档描述了 SPEAR-Next 项目中 Task API 的全面重构。重构将任务管理操作从复杂的生命周期模型简化为直观的注册模型。
@@ -55,15 +57,27 @@
 
 ### 3.1 协同删除流程
 
-任务删除路径现在采用两阶段流程：
+任务删除路径现在采用“两阶段 + eager best-effort 收尾”的流程：
 
 1. `DeleteTask` 先将任务标记为 `deleting`，并停止 endpoint 解析。
 2. SMS 向目标节点发布取消事件。
-3. Spearlet 停止并销毁该任务下的实例。
-4. Spearlet 在运行态清理完成后调用 `CompleteTaskDeletion`。
-5. SMS 完成最终删除，并清理任务主记录与 endpoint 索引。
+3. `DeleteTask` 会立刻执行一次 best-effort 的 `CompleteTaskDeletion` 尝试。
+4. 如果此时已经没有 active instance，SMS 会 eager 完成 task 主记录与 endpoint 索引的最终删除。
+5. 如果运行态清理尚未完成，task 会继续保持 `deleting`，后续的 `CompleteTaskDeletion` 仍会复用同一条最终收口路径。
 
 执行历史不会随着 task 主记录一起立即删除，而是保留在独立的历史链路中。
+
+删除期间的 runtime 状态上报具有两种不同契约：
+
+- 活跃实例使删除尚未完成时，`UpdateTaskStatus` 成功，但保留 `deleting`、
+  删除时间/原因和 force 标记。持久化快照必须与返回任务一致，
+  最终删除仍须等待实例移除。
+- eager 删除已移除任务后，随后到达的状态上报返回
+  `success=false`、`Task not found`，且不携带任务；任务和 endpoint 均保持不存在。
+
+[状态测试](../src/sms/task_status_test.rs) 为第一种情况注册真实活跃实例，
+并在两种情况下分别验证 registered 和 inactive 上报。
+没有活跃实例的测试不能假定 `DeleteTask` 后仍保留 `deleting` 任务。
 
 ### 4. 路由配置
 
@@ -79,6 +93,7 @@
 - 新增 `DELETE /admin/api/tasks/{task_id}` 的 Web Admin 代理接口。
 - 在任务列表页和任务详情页补充了删除入口。
 - Web Admin 现在会向协同删除 API 提交 `reason` 与 `force` 参数。
+- 对于 `deleting` 任务，副本健康相关 UI 现在会显示 `cleaning up`，不再在 `active=0 / ready=0` 时误展示为 `at target`。
 - 任务视角的管理台实例列表现在会先校验 task 是否仍存在，再读取 instance index；这样在 task 元数据已删除后，orphan instance 行不会再被误展示为该 task 的 active replica。
 - SMS 现在也会在控制面边界主动收敛 orphan instance：启动时执行一次 orphan sweep，而 `ReportInstance` 对于 `task_id` 已不存在的实例上报会直接拒绝并 tombstone，避免残留状态被重新写回索引。
 
@@ -122,7 +137,7 @@
 - 将 task / instance 的控制面模型进一步收口到“task 是 workload spec、instance 才绑定 node”的方向：`task.node_uuid` 与 `RegisterTaskRequest.node_uuid` 已从 task 协议面移除，task 新增 `desired_replicas` 与 `scheduling_strategy`（首个实现为 `SPREAD`），task 事件改为面向所有 spearlet 的全局 task stream，而 task 删除的最终完成条件改为 SMS 观察到该 task 的 active instances 已清空，不再依赖单节点 ownership。
 - 将 `TaskExecutionManager` 的长流程整理为 resolve、begin、park、finalize 等命名阶段 helper。
 - 将 `handle_async_completion()` 整理为 release、record、finalize、store 四个命名阶段。
-- 将 `TaskExecutionManager` 的测试从 `manager.rs` 迁移到 `src/spearlet/execution/manager_tests.rs`。
+- 将 `TaskExecutionManager` 的测试从 `manager.rs` 迁移到 `src/spearlet/execution/manager/tests.rs`，使用标准子模块解析。
 - 将实例获取/创建流程整理为选择、容量检查、配置准备、创建启动、注册副作用等命名阶段。
 - 删除 legacy 的 `TaskEventBus` 与 `SubscribeTaskEvents` RPC，spearlet 的 task 同步改为消费 `EventsService.SubscribeEvents` 的统一事件流。
 - 将 task/instance/execution 的公共字符串状态与通用状态判定统一收口到 `src/sms/types.rs`。

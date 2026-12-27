@@ -4,7 +4,6 @@
 pub mod node_service;
 pub mod resource_service;
 pub mod task_assignment_service;
-pub mod task_service;
 
 #[cfg(test)]
 pub mod test_utils;
@@ -12,7 +11,6 @@ pub mod test_utils;
 pub use node_service::NodeService;
 pub use resource_service::ResourceService;
 pub use task_assignment_service::TaskAssignmentService;
-pub use task_service::TaskService;
 
 pub mod error {
     //! Error types for SMS services / SMS服务的错误类型
@@ -22,6 +20,10 @@ pub mod error {
     /// SMS service error types / SMS服务错误类型
     #[derive(Error, Debug)]
     pub enum SmsError {
+        /// Storage failure retained at the application boundary / 应用边界保留存储故障及来源。
+        #[error("{0}")]
+        Storage(#[from] crate::storage::kv::KvError),
+
         /// Database error / 数据库错误
         #[error("Database error: {0}")]
         Database(String),
@@ -62,6 +64,18 @@ pub mod error {
     impl From<SmsError> for tonic::Status {
         fn from(err: SmsError) -> Self {
             match err {
+                SmsError::Storage(error) => {
+                    use crate::storage::kv::KvError;
+                    let code = match &error {
+                        KvError::InvalidArgument(_) | KvError::Configuration(_) => {
+                            tonic::Code::InvalidArgument
+                        }
+                        KvError::Unsupported(_)
+                        | KvError::Backend { .. }
+                        | KvError::Codec { .. } => tonic::Code::Internal,
+                    };
+                    tonic::Status::new(code, error.to_string())
+                }
                 SmsError::Database(msg) => {
                     tonic::Status::internal(format!("Database error: {}", msg))
                 }

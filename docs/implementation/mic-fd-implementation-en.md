@@ -16,7 +16,7 @@ For detailed Chinese notes, see: [mic-fd-implementation-zh.md](./mic-fd-implemen
 - `mic_*` host API: [mic/mod.rs](../../src/spearlet/execution/host_api/mic/mod.rs)
 - `MicState/MicConfig`: [types.rs](../../src/spearlet/execution/hostcall/types.rs)
 - fd table + epoll: [fd_table.rs](../../src/spearlet/execution/hostcall/fd_table.rs)
-- WASM hostcall glue: [wasm_hostcalls.rs](../../src/spearlet/execution/runtime/wasm_hostcalls.rs)
+- WASM hostcall glue: [wasmedge_hostcalls_impl.rs](../../src/spearlet/execution/runtime/wasm/backends/wasmedge_hostcalls_impl.rs)
 
 ### 0.3 Current status
 

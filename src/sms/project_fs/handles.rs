@@ -44,15 +44,24 @@ impl Buffer {
             .checked_add(amount)
             .filter(|n| *n <= limit)
             .ok_or_else(|| fs_error("EFBIG"))?;
-        self.budget
-            .used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(amount)
-                    .filter(|total| *total <= self.budget.maximum)
-            })
-            .map_err(|_| {
-                Status::resource_exhausted("Filesystem total write buffer quota exceeded")
-            })?;
+        let mut used = self.budget.used.load(Ordering::Acquire);
+        loop {
+            let total = used
+                .checked_add(amount)
+                .filter(|total| *total <= self.budget.maximum)
+                .ok_or_else(|| {
+                    Status::resource_exhausted("Filesystem total write buffer quota exceeded")
+                })?;
+            match self.budget.used.compare_exchange_weak(
+                used,
+                total,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(current) => used = current,
+            }
+        }
         self.reserved = next;
         Ok(())
     }

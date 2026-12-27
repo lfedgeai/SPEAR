@@ -1,3 +1,8 @@
 [build]
 incremental = true
 
+[target.'cfg(target_os = "linux")']
+# Use LLVM's linker on Linux to reduce peak memory during large binary links in CI.
+# / 在 Linux 上使用 LLVM linker，降低 CI 链接大型二进制时的峰值内存占用。
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

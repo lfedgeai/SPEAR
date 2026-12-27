@@ -3,3 +3,15 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer components {
+  /* Keep dense native tables readable inside their own scrollport, not the page.
+     仅在表格自身的滚动容器内保留多列表格的可读宽度，不撑宽整页。 */
+  .overflow-auto > table:has(> thead > tr > th:nth-child(5)) {
+    min-width: 48rem;
+  }
+
+  .overflow-auto > table:has(> thead > tr > th:nth-child(7)) {
+    min-width: 64rem;
+  }
+}

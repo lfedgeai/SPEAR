@@ -21,11 +21,21 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@spear/web-ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@spear/web-ui/card'
 import { Input } from '@spear/web-ui/input'
+import { Select } from '@spear/web-ui/select'
 import { formatObjectSize, formatObjectTs } from '@/features/objects/object-format'
 import { ListPagination } from '@/features/shared/ListPagination'
 import { ListSummary } from '@/features/shared/ListSummary'
 import { useListTotal } from '@/features/shared/useListTotal'
 import { useCursorPagination } from '@/features/shared/useCursorPagination'
+import type { ObjectSource } from '@/features/objects/object-types'
+
+type SourceFilter = 'all' | ObjectSource
+
+const SOURCE_FILTER_OPTIONS: Array<{ value: SourceFilter; labelKey: string }> = [
+  { value: 'all', labelKey: 'all_objects' },
+  { value: 'user_uploaded', labelKey: 'uploaded_objects' },
+  { value: 'execution_artifact', labelKey: 'execution_artifacts' },
+]
 
 /**
  * Object catalog list page.
@@ -39,14 +49,16 @@ export default function ObjectsPage() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [uploading, setUploading] = useState(false)
   const [query, setQuery] = useState('')
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all')
   const pagination = useCursorPagination(20)
+  const selectedSource = sourceFilter === 'all' ? undefined : sourceFilter
 
   const objectsQuery = useQuery({
-    queryKey: ['objects', query, pagination.pageSize, pagination.pageToken],
+    queryKey: ['objects', query, selectedSource, pagination.pageSize, pagination.pageToken],
     queryFn: () =>
       listObjects({
         prefix: query || undefined,
-        source: 'user_uploaded',
+        source: selectedSource,
         limit: pagination.pageSize,
         pageToken: pagination.pageToken,
       }),
@@ -54,10 +66,10 @@ export default function ObjectsPage() {
   })
 
   const rows = useMemo(() => objectsQuery.data?.items || [], [objectsQuery.data])
-  // Retain the catalog's source boundary; ProjectFS is a separate filesystem.
-  // 保留目录的来源边界；ProjectFS 是独立文件系统。
-  const overall = useListTotal(['objects', 'user_uploaded'], async () =>
-    (await listObjects({ source: 'user_uploaded', limit: 1 })).totalCount)
+  // Keep the summary aligned with the active filter instead of a hidden fixed scope.
+  // 让摘要与当前筛选保持一致，而不是绑定到隐藏的固定范围。
+  const overall = useListTotal(['objects', selectedSource ?? 'all'], async () =>
+    (await listObjects({ source: selectedSource, limit: 1 })).totalCount)
   const totalCount = objectsQuery.data?.totalCount
   const nextPageToken = objectsQuery.data?.nextPageToken
 
@@ -76,7 +88,7 @@ export default function ObjectsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-lg font-semibold">{tr('objects')}</div>
-          <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('browse_user_uploaded_object_metadata_and_trigger_object_lifecycle_operation')} </div>
+          <div className="text-sm text-[hsl(var(--muted-foreground))]">{tr('browse_object_metadata_and_filter_by_source_to_manage_different_object_lifec')} </div>
         </div>
         <Button variant="secondary" onClick={() => Promise.all([objectsQuery.refetch(), overall.refetch()])}>{tr('refresh')} </Button>
       </div>
@@ -163,7 +175,7 @@ export default function ObjectsPage() {
           <CardTitle>{tr('catalog')}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-end gap-2">
             <div className="relative w-full max-w-md">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[hsl(var(--muted-foreground))]" />
               <Input
@@ -172,11 +184,29 @@ export default function ObjectsPage() {
                   setQuery(e.target.value)
                   pagination.reset()
                 }}
-                placeholder={tr('search_uploaded_object_key')}
+                placeholder={tr('search_object_key_or_name')}
                 className="pl-9"
                 data-testid="objects-search"
               />
             </div>
+            <label className="grid gap-1 text-sm text-[hsl(var(--muted-foreground))]">
+              <span>{tr('source_filter')}</span>
+              <Select
+                aria-label={tr('source_filter')}
+                value={sourceFilter}
+                onChange={(event) => {
+                  setSourceFilter(event.target.value as SourceFilter)
+                  pagination.reset()
+                }}
+                data-testid="objects-source-filter"
+              >
+                {SOURCE_FILTER_OPTIONS.map(option => (
+                  <option key={option.value} value={option.value}>
+                    {tr(option.labelKey)}
+                  </option>
+                ))}
+              </Select>
+            </label>
           </div>
 
           <div className="overflow-x-auto overflow-y-hidden rounded-[var(--radius)] border border-[hsl(var(--border))] bg-[hsl(var(--background))]">
@@ -223,6 +253,11 @@ export default function ObjectsPage() {
                           <Badge variant={object.state === 'deleting' ? 'secondary' : 'success'}>
                             {object.state}
                           </Badge>
+                          {object.classification?.source === 'execution_artifact' ? (
+                            <Badge variant="secondary">{tr('execution_artifact')}</Badge>
+                          ) : object.classification?.source === 'user_uploaded' ? (
+                            <Badge variant="secondary">{tr('uploaded')}</Badge>
+                          ) : null}
                           {object.pinned ? <Badge variant="secondary">{tr('pinned')}</Badge> : null}
                           {object.classification?.kind === 'executable_wasm' ? (
                             <Badge variant="secondary">WASM</Badge>

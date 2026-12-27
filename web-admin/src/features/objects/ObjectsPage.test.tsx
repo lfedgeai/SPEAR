@@ -163,4 +163,94 @@ describe('ObjectsPage', () => {
     await within(pickerRegion).findByText('new.wasm')
     expect(within(pickerRegion).queryByText('old.wasm')).toBeNull()
   })
+
+  it('defaults to the full catalog and lets operators filter by source', async () => {
+    mockListObjects.mockImplementation(async (params?: { usage?: string; source?: string; limit?: number }) => {
+      if (params?.usage === 'task_executable') {
+        return {
+          items: [],
+          totalCount: 0,
+          nextPageToken: undefined,
+        }
+      }
+      if (params?.source === 'execution_artifact') {
+        return {
+          items: [
+            {
+              key: 'captures/run-1/stdout.json',
+              name: 'stdout.json',
+              size: 64,
+              updatedAt: 1_700_000_300,
+              refCount: 0,
+              pinned: false,
+              state: 'ready',
+              classification: {
+                source: 'execution_artifact',
+                kind: 'capture_artifact',
+                taskExecutableTypes: [],
+              },
+            },
+          ],
+          totalCount: 1,
+          nextPageToken: undefined,
+        }
+      }
+      return {
+        items: [
+          {
+            key: 'objects/uploaded.wasm',
+            name: 'uploaded.wasm',
+            size: 128,
+            updatedAt: 1_700_000_100,
+            refCount: 0,
+            pinned: false,
+            state: 'ready',
+            classification: {
+              source: 'user_uploaded',
+              kind: 'executable_wasm',
+              taskExecutableTypes: ['wasm'],
+            },
+          },
+          {
+            key: 'captures/run-1/stdout.json',
+            name: 'stdout.json',
+            size: 64,
+            updatedAt: 1_700_000_300,
+            refCount: 0,
+            pinned: false,
+            state: 'ready',
+            classification: {
+              source: 'execution_artifact',
+              kind: 'capture_artifact',
+              taskExecutableTypes: [],
+            },
+          },
+        ],
+        totalCount: 2,
+        nextPageToken: undefined,
+      }
+    })
+
+    renderPage()
+
+    await screen.findByText('uploaded.wasm')
+    await screen.findByText('stdout.json')
+    expect(screen.getAllByText('Uploaded').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Execution artifact').length).toBeGreaterThan(0)
+    expect(mockListObjects).toHaveBeenCalledWith(
+      expect.objectContaining({ limit: 20, pageToken: undefined, prefix: undefined, source: undefined }),
+    )
+
+    fireEvent.change(screen.getByTestId('objects-source-filter'), {
+      target: { value: 'execution_artifact' },
+    })
+
+    await waitFor(() => {
+      expect(mockListObjects).toHaveBeenCalledWith(
+        expect.objectContaining({ limit: 20, pageToken: undefined, prefix: undefined, source: 'execution_artifact' }),
+      )
+    })
+    await screen.findByText('stdout.json')
+    expect(screen.queryByText('uploaded.wasm')).toBeNull()
+  })
 })

@@ -39,7 +39,7 @@
 
 - 选择文件：点击 `Choose files` 打开系统文件选择器（隐藏原生 `<input type="file">`，前端使用按钮触发）
 - 上传：点击 `Upload` 将本地文件上传为对象；当前兼容模式下对象 key 由后端适配层生成
-- 列表现在默认聚焦用户上传对象；execution capture artifacts 保留在 execution/captures 视图，不再回流到任务对象选择器
+- 列表现在默认显示全部 SPEAR 对象，并提供 `全部对象`、`上传对象`、`执行产物` 三个来源筛选，让运维可以直接把目录总数与 Dashboard 对齐，同时保留 execution/captures 作为执行产物的专用视图
 - 对象主列表现在复用对象 API 的 cursor 分页能力；搜索命中过多时也支持前后翻页
 - 列表操作：
   - `Details`：进入对象详情页查看 metadata

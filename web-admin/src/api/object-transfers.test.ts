@@ -1,5 +1,6 @@
 // Exercise the public adapter at the HTTP boundary, including binary bodies.
 // 在 HTTP 边界验证公开适配器，包括二进制请求和响应。
+import { Blob as NodeBlob } from 'node:buffer'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { deleteObject, getObject, getObjectStorageStatus, pinObject, putObject,
   releaseObject, retainObject, toObjectUri, unpinObject } from './objects'
@@ -52,16 +53,14 @@ it.each([
 })
 
 it('downloads exact bytes and deletes by encoded key without changing the object URI', async () => {
+  // Pair Node's Response fixture with its native Blob instead of jsdom's Blob.
+  // 为 Node 的 Response 测试数据配套使用原生 Blob，避免混用 jsdom 的 Blob。
+  vi.stubGlobal('Blob', NodeBlob)
   localStorage.setItem('ADMIN_TOKEN', 'example')
   fetchMock.mockResolvedValueOnce(new Response(Uint8Array.of(255, 0, 254)))
     .mockResolvedValueOnce(Response.json({ success: true }))
   const blob = await getObject(key)
-  const bytes = await new Promise<Uint8Array>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer))
-    reader.onerror = () => reject(reader.error)
-    reader.readAsArrayBuffer(blob)
-  })
+  const bytes = new Uint8Array(await blob.arrayBuffer())
   expect([...bytes]).toEqual([255, 0, 254])
   expect(await deleteObject(key)).toEqual({ success: true })
   expect(fetchMock.mock.calls).toEqual([

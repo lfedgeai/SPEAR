@@ -46,7 +46,7 @@ describe('list summary page integration', () => {
   it.each([
     { name: 'nodes', page: <NodesPage />, api: 'nodes', params: { limit: 1 }, count: '73' },
     { name: 'project tasks', page: <TasksPage projectId="p-1" />, api: 'tasks', params: { project_id: 'p-1', limit: 1 }, count: '73' },
-    { name: 'objects', page: <ObjectsPage />, api: 'objects', params: { source: 'user_uploaded', limit: 1 }, count: '73' },
+    { name: 'objects', page: <ObjectsPage />, api: 'objects', params: { source: undefined, limit: 1 }, count: '73' },
     { name: 'MCP', page: <McpPage />, api: 'mcp', params: { limit: 1 }, count: '73' },
     { name: 'backends', page: <AiBackendsPage />, api: 'backends', params: { limit: 1 }, count: '73' },
     { name: 'local models', page: <AiModelsPage hosting="local" />, api: 'models', params: { hosting: 'local', limit: 1 }, count: '81' },

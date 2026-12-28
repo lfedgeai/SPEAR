@@ -963,10 +963,15 @@ impl NodeServiceTrait for SmsServiceImpl {
             .node
             .ok_or_else(|| Status::invalid_argument("Node is required"))?;
 
-        // Register node directly / 直接注册节点
-        let mut node_service = self.node_service.write().await;
-
-        match node_service.register_node(node.clone()).await {
+        // Finish the mutation before placement reads the same registry.
+        // 先完成节点写入并释放锁，再让调度器读取同一注册表。
+        let registered = self
+            .node_service
+            .write()
+            .await
+            .register_node(node.clone())
+            .await;
+        match registered {
             Ok(()) => {
                 tracing::info!(uuid = %node.uuid, ip = %node.ip_address, port = %node.port, "SPEARlet registered");
                 let response = RegisterNodeResponse {
@@ -1001,10 +1006,8 @@ impl NodeServiceTrait for SmsServiceImpl {
             .node
             .ok_or_else(|| Status::invalid_argument("Node is required"))?;
 
-        // Use update_node to update the existing node / 使用update_node来更新现有节点
-        let mut node_service = self.node_service.write().await;
-
-        match node_service.update_node(node).await {
+        let updated = self.node_service.write().await.update_node(node).await;
+        match updated {
             Ok(_) => {
                 let response = UpdateNodeResponse {
                     success: true,
@@ -1034,6 +1037,9 @@ impl NodeServiceTrait for SmsServiceImpl {
         match node_service.remove_node(&node_uuid.to_string()).await {
             Ok(_) => {
                 let _ = self.resource_service.remove_resource(&node_uuid).await;
+                // Keep cleanup serialized with registration, not with placement.
+                // 清理与注册保持互斥，但调度前必须释放锁。
+                drop(node_service);
                 tracing::info!(uuid = %node_uuid, "SPEARlet unregistered");
                 let response = DeleteNodeResponse {
                     success: true,
@@ -1055,12 +1061,13 @@ impl NodeServiceTrait for SmsServiceImpl {
         request: Request<HeartbeatRequest>,
     ) -> Result<Response<HeartbeatResponse>, Status> {
         let req = request.into_inner();
-        let mut node_service = self.node_service.write().await;
-
-        match node_service
-            .update_heartbeat(&req.uuid, chrono::Utc::now().timestamp())
+        let heartbeat = self
+            .node_service
+            .write()
             .await
-        {
+            .update_heartbeat(&req.uuid, chrono::Utc::now().timestamp())
+            .await;
+        match heartbeat {
             Ok(changed) => {
                 tracing::debug!(uuid = %req.uuid, "Heartbeat received");
                 if changed.is_some() {

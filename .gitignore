@@ -10,3 +10,4 @@ target
 **/dist
 .DS_Store
 *.pyc
+.trae

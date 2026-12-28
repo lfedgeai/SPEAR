@@ -10,6 +10,11 @@ Tasks、Objects、MCP）、两张 SVG 环形图、运行时关注事项与 MCP �
 任务页展示活跃实例。展开图例中的任一终止分类，可检查持久化记录，
 即使心跳已过期也可查看。每条记录显示最后心跳，并链接到现有实例详情页。
 
+节点图表反映 SMS 注册表的状态，不代表 Spearlet 已收到应答。注册、更新、删除节点
+及心跳恢复时，SMS 先释放注册表写锁，再核对任务分配。排查注册超时后，应在
+Spearlet 日志中确认先出现 `Successfully registered with SMS`，随后出现
+`Heartbeat ACK`（debug 级别），而不只看页面是否在线。
+
 ## 数据源与失败语义
 
 `GET /admin/api/dashboard` 复用现有管理端认证中间件。

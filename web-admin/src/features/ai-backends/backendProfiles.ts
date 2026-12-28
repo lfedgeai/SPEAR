@@ -156,46 +156,41 @@ export const API_PROFILE_PROVIDER_DEFAULTS: Record<
   Record<
     string,
     Partial<
-      Record<AiBackendApiProfileId, Pick<BackendProfileDefaults, 'base_url' | 'model' | 'features'>>
+      Record<AiBackendApiProfileId, Pick<BackendProfileDefaults, 'base_url' | 'features'>>
     >
   >
 > = {
   remote: {
     [AI_BACKEND_PROVIDERS.OPENAI]: {
       [AI_BACKEND_API_PROFILES.ASR_OPENAI_HTTP]: {
-        base_url: 'https://api.openai.com/v1', model: 'gpt-transcribe', features: '',
+        base_url: 'https://api.openai.com/v1', features: '',
       },
       [AI_BACKEND_API_PROFILES.CHAT_HTTP]: {
         base_url: 'https://api.openai.com/v1',
-        model: '',
         features: 'supports_tools',
       },
       [AI_BACKEND_API_PROFILES.RT_ASR_OPENAI_WS]: {
         base_url: 'https://api.openai.com/v1',
-        model: 'gpt-4o-mini-transcribe',
         features: '',
       },
     },
     [AI_BACKEND_PROVIDERS.QWEN]: {
       [AI_BACKEND_API_PROFILES.ASR_QWEN_HTTP]: {
         base_url: 'https://cn-beijing.maas.qianwenaiapi.com/api/v1',
-        model: 'qwen-audio-3.0-asr-flash-filetrans', features: '',
+        features: '',
       },
       [AI_BACKEND_API_PROFILES.CHAT_HTTP]: {
         base_url: 'https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1',
-        model: 'qwen4-max',
         features: 'supports_tools',
       },
       [AI_BACKEND_API_PROFILES.RT_ASR_QWEN_WS]: {
         base_url: 'https://maas.qianwenaiapi.com/compatible-mode/v1',
-        model: 'qwen3-asr-flash-realtime',
         features: '',
       },
     },
     [AI_BACKEND_PROVIDERS.OLLAMA]: {
       [AI_BACKEND_API_PROFILES.OLLAMA_CHAT]: {
         base_url: 'http://127.0.0.1:11434',
-        model: '',
         features: '',
       },
     },
@@ -204,14 +199,12 @@ export const API_PROFILE_PROVIDER_DEFAULTS: Record<
     [AI_BACKEND_PROVIDERS.LLAMACPP]: {
       [AI_BACKEND_API_PROFILES.LLAMACPP]: {
         base_url: '',
-        model: '',
         features: '',
       },
     },
     [AI_BACKEND_PROVIDERS.VLLM]: {
       [AI_BACKEND_API_PROFILES.VLLM]: {
         base_url: '',
-        model: '',
         features: '',
       },
     },

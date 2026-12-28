@@ -25,6 +25,10 @@ SPEAR Console is enabled by default (served by SMS HTTP gateway under `/console`
 - Converged disconnect UX: when the conversation is `disconnected` or `connecting`, the message textarea and send entry should stay disabled so the UI does not suggest the user can still send input.
 - Safe by default: limit concurrent requests, show rate-limit/backpressure errors explicitly.
 
+## Assistant Message Formatting
+
+The backend sends text, not HTML. Console renders accumulated assistant text as CommonMark during streaming and when replaying history. Use backticks for inline code, fenced blocks with an optional language for copyable code, and `>` for quotations. Headings, lists, emphasis and links are supported. Raw HTML is disabled, unsafe link schemes are filtered, and images display only their alternative text without loading resources. User input retains its existing text/code-block presentation; system logs remain plain text.
+
 ## Layout
 
 - Top bar: conversation title, endpoint, language selector, connection-state menu (`Connect` / `Disconnect`), and session-details toggle.

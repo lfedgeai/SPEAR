@@ -181,8 +181,12 @@ This document explains how to use the current `spear-next` Web Admin, covering n
   - `Base URL`
   - `Credential ref` for templates that need one
 - Remote templates default to `All Nodes`, so the guided flow does not expose the full placement editor.
+- In both editors, **Model** is free text. OpenAI, DeepSeek, and Qwen presets prefill a default for the selected API profile. Choose a suggestion or enter an exact deployment name; editing an existing backend preserves its saved model.
+- OpenAI suggestions follow the official model catalog (`developers.openai.com/zh-Hans/api/docs/models/all`). Chat defaults to `gpt-6.2-sol` and lists non-deprecated general-purpose text models that support Chat Completions. File and realtime transcription default to `gpt-transcribe`. For low-latency streaming, the realtime profile also suggests `gpt-live-transcribe` and `gpt-realtime-whisper`; use manual segmentation when the model does not support server VAD. These suggestions do not change the runtime configuration.
+- Generic gateways, Ollama, and local runtimes leave the model blank on creation because the name depends on the deployment. Suggestions are not a live inventory or a guarantee of access. To extend them, update the provider/profile entry in [modelPresets.ts](../web-admin/src/features/ai-backends/modelPresets.ts).
 - `OpenAI API`, `DeepSeek API`, `TokenRhythm API`, `Other OpenAI Compatible`, and `Qwen API` now enable `supports_tools` by default for `chat_http`.
 - `TokenRhythm API` is modeled as an OpenAI-compatible hosted endpoint:
+  - `chat_http` defaults to `neohorse-1.6-flash`. Suggestions come from the text category on `tokenrhythm.studio/models` and include only models that support OpenAI chat, not decision-only models. You can also enter a custom model ID.
   - `base_url` defaults to `https://tokenrhythm.studio/v1`
   - the runtime appends `/chat/completions`, matching the published `https://tokenrhythm.studio/v1/chat/completions` request path
   - auth still flows through `credential_ref`, which resolves to the standard `Authorization: Bearer <token>` header at request time
@@ -193,6 +197,7 @@ This document explains how to use the current `spear-next` Web Admin, covering n
 - `OpenAI-compatible` chat templates now inherit the canonical `openai` family defaults, so `supports_tools` stays on unless the operator explicitly disables it for a gateway that does not implement tool calling.
 - `Qwen API` chat now prefills:
   - `model = qwen4-max`
+  - Chat suggestions use the Beijing (`cn-beijing`) general text and code catalog on `www.qianwenai.com/models`. They cover Qwen 4, 3.8, 3.7, and 3.6 general-purpose models, not third-party, task-specific, or retiring models. Other model IDs can still be entered manually.
   - `base_url = https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`
 - When editing an existing OpenAI/Qwen chat backend that is missing `supports_tools`, the full editor now shows a one-click repair notice because tool-enabled cchat sessions may otherwise be filtered out before model routing.
 - `qwen` is now available in the remote provider selector:

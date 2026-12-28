@@ -482,7 +482,7 @@ describe('AiBackendsPage', () => {
           backend: expect.objectContaining({
             hosting: 'remote',
             provider_name: 'openai',
-            model: 'gpt-4o-mini-transcribe',
+            model: 'gpt-transcribe',
             api_profile: AI_BACKEND_API_PROFILES.RT_ASR_OPENAI_WS,
             remote: expect.objectContaining({
               config: expect.objectContaining({

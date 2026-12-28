@@ -184,8 +184,12 @@
   - `Base URL`
 - `Credential ref`（仅适用于需要凭据的模板）
 - remote 模板默认放到 `All Nodes`，不在精简向导中展开完整 placement 配置。
+- 两个编辑器的 **Model** 均可自由输入。OpenAI、DeepSeek 和 Qwen 会按所选 API profile 预填默认模型；可以选择候选项，也可以直接输入实际部署名。编辑已有 backend 时保留已保存的模型名。
+- OpenAI 候选来自官方模型目录（`developers.openai.com/zh-Hans/api/docs/models/all`）。聊天默认 `gpt-6.2-sol`，只推荐支持 Chat Completions 且未弃用的通用文本模型。文件和实时转写均默认 `gpt-transcribe`。低延迟流式转写还可选 `gpt-live-transcribe` 和 `gpt-realtime-whisper`；模型不支持服务端 VAD 时，请使用手动分段。选择推荐项不会更改运行时配置。
+- 通用网关、Ollama 和本地运行时的模型名取决于部署，创建时留空。候选项不是端点的实时清单，也不保证账号有权使用。扩展推荐时，只需更新 [modelPresets.ts](../web-admin/src/features/ai-backends/modelPresets.ts) 中对应的厂商和 profile 条目。
 - `OpenAI API`、`DeepSeek API`、`TokenRhythm API`、`Other OpenAI Compatible` 和 `Qwen API` 现在都会为 `chat_http` 默认启用 `supports_tools`。
 - `TokenRhythm API` 按 OpenAI-compatible 托管 endpoint 建模：
+  - `chat_http` 默认预填 `neohorse-1.6-flash`。候选项取自 `tokenrhythm.studio/models` 文本分类中支持 OpenAI 聊天协议的模型，不含仅支持决策接口的模型；也可直接输入自定义模型 ID。
   - `base_url` 默认是 `https://tokenrhythm.studio/v1`
   - 运行时会继续拼接 `/chat/completions`，对应公开的 `https://tokenrhythm.studio/v1/chat/completions` 请求地址
   - 鉴权仍通过 `credential_ref` 走标准 `Authorization: Bearer <token>` 请求头
@@ -196,6 +200,7 @@
 - OpenAI-compatible chat 模板现在会继承 canonical `openai` family 的默认值，因此 `supports_tools` 会默认开启；只有在明确确认某个 gateway 不支持 tool calling 时，才需要由操作员手动关闭。
 - `Qwen API` 的 chat 模板现在默认预填：
   - `model = qwen4-max`
+  - 聊天候选取自 `www.qianwenai.com/models` 北京地域（`cn-beijing`）的通用文本与代码目录，覆盖 Qwen 4、3.8、3.7 和 3.6 系列的通用模型，不含第三方、专用任务或即将下线的模型。其他模型 ID 仍可手动输入。
   - `base_url = https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`
 - 当编辑已有的 OpenAI/Qwen chat backend 且其缺少 `supports_tools` 时，完整编辑器现在会显示一个可一键修复的提示，因为带工具的 cchat 会话否则可能会在模型路由前就被过滤掉。
 - `qwen` 现已出现在 remote provider 选择器中：

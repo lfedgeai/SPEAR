@@ -55,7 +55,6 @@ export type GuidedAiBackendTemplatePreset = AiBackendTemplateBase & {
     transports?: string[]
     features?: string[]
     base_url?: string
-    model?: string
   }
   guided_fields: GuidedTemplateFieldConfig[]
   placement_scope: 'all_nodes' | 'single_node'
@@ -145,7 +144,6 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     defaults_override: {
       base_url: 'https://api.deepseek.com/v1',
-      model: 'deepseek-chat',
       features: ['supports_tools'],
     },
     guided_fields: [
@@ -225,7 +223,6 @@ export const AI_BACKEND_TEMPLATES: AiBackendTemplatePreset[] = [
     api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
     defaults_override: {
       base_url: '',
-      model: '',
     },
     guided_fields: [
       guidedField('display_name', { required: true }),

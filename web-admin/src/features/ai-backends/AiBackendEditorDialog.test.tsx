@@ -256,8 +256,7 @@ describe('AiBackendEditorDialog', () => {
     expect((screen.getByLabelText('supports_tools') as HTMLInputElement).checked).toBe(true)
     expect(screen.getByText(/OpenAI chat presets enable supports_tools by default/i)).toBeTruthy()
 
-    const selects = screen.getAllByRole('combobox')
-    fireEvent.change(selects[2], {
+    fireEvent.change(getSelectForLabel('API profile'), {
       target: { value: AI_BACKEND_API_PROFILES.RT_ASR_OPENAI_WS },
     })
 
@@ -269,9 +268,13 @@ describe('AiBackendEditorDialog', () => {
       (screen.getByPlaceholderText('e.g. https://api.openai.com/v1') as HTMLInputElement).value,
     ).toBe('https://api.openai.com/v1')
     expect((screen.getByPlaceholderText('e.g. gpt-4.1') as HTMLInputElement).value).toBe(
-      'gpt-4o-mini-transcribe',
+      'gpt-transcribe',
     )
     expect(screen.queryByText(/supports_tools by default/i)).toBeNull()
+    const model = screen.getByRole('combobox', { name: 'Model' }) as HTMLInputElement
+    expect(Array.from(model.list!.options, option => option.value)).toEqual([
+      'gpt-transcribe', 'gpt-live-transcribe', 'gpt-realtime-whisper',
+    ])
   })
 
   it('switches to qwen chat defaults and submits structured remote fields', async () => {
@@ -290,9 +293,15 @@ describe('AiBackendEditorDialog', () => {
     expect(
       (screen.getByPlaceholderText('e.g. https://api.openai.com/v1') as HTMLInputElement).value,
     ).toBe('https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1')
-    expect((screen.getByPlaceholderText('e.g. gpt-4.1') as HTMLInputElement).value).toBe(
-      'qwen4-max',
-    )
+    const model = screen.getByRole('combobox', { name: 'Model' }) as HTMLInputElement
+    expect(model.value).toBe('qwen4-max')
+    expect(Array.from(model.list!.options, option => option.value)).toEqual([
+      'qwen4-max', 'qwen4-35b-a3b',
+      'qwen3.8-max', 'qwen3.8-flash', 'qwen3.8-2.4t-a95b',
+      'qwen3.7-max', 'qwen3.7-plus', 'qwen3.7-flash',
+      'qwen3.6-plus', 'qwen3.6-flash', 'qwen3.6-27b',
+    ])
+    fireEvent.change(model, { target: { value: 'qwen3.8-flash' } })
     expect((screen.getByLabelText('chat_completions') as HTMLInputElement).checked).toBe(true)
     expect((screen.getByLabelText('supports_tools') as HTMLInputElement).checked).toBe(true)
     expect(screen.getByText(/Qwen chat presets enable supports_tools by default/i)).toBeTruthy()
@@ -309,6 +318,7 @@ describe('AiBackendEditorDialog', () => {
     expect(payload).toMatchObject({
       provider_name: 'qwen',
       api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
+      model: 'qwen3.8-flash',
       credential_ref: undefined,
       remote: {
         config: {

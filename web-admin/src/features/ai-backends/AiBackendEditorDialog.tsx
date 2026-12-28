@@ -20,6 +20,7 @@ import { listNodes } from '@/api/nodes'
 import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { Input } from '@spear/web-ui/input'
+import { BackendModelInput } from './BackendModelInput'
 import {
   apiProfileOptionsFor,
   buildPayload,
@@ -323,12 +324,11 @@ function AiBackendEditorDialogBody(props: {
             </div>
             <div className="space-y-1">
               <div className="text-sm font-medium">{tr('model')}</div>
-              <Input
+              <BackendModelInput
+                provider={effectiveForm.provider_name}
+                profile={effectiveForm.api_profile}
                 value={effectiveForm.model}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, model: event.target.value }))
-                }
-                placeholder={tr('e_g_gpt_4_1')}
+                onChange={(model) => setForm((current) => ({ ...current, model }))}
               />
             </div>
           </div>

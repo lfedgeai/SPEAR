@@ -36,14 +36,46 @@ describe('Console presentation', () => {
     expect(container.querySelector('.cw-text')?.textContent).toBe(text)
     render(<ChatBubble message={{ id: 'm', role: 'assistant', text, createdAt: 1 }} />)
     expect(container.querySelector('details')).toBeNull()
+    expect(container.querySelector('.cw-markdown p')?.textContent).toBe('Connected <&>\nCommands: /help')
+  })
+
+  it('formats assistant quotes, lists and inline code without formatting user prose', () => {
+    const text = '> Run `cargo test`\n\n- **First**'
+    render(<ChatBubble message={{ id: 'm', role: 'assistant', text, createdAt: 1 }} />)
+    expect(container.querySelector('blockquote code')?.textContent).toBe('cargo test')
+    expect(container.querySelector('ul li strong')?.textContent).toBe('First')
+    render(<ChatBubble message={{ id: 'm', role: 'user', text, createdAt: 1 }} />)
     expect(container.querySelector('.cw-text')?.textContent).toBe(text)
+    expect(container.querySelector('blockquote')).toBeNull()
+  })
+
+  it('renders a fence split across streaming updates and resumes prose after it', () => {
+    const show = (text: string, streaming: boolean) => render(
+      <ChatBubble message={{ id: 'm', role: 'assistant', text, streaming, createdAt: 1 }} />,
+    )
+    show('``', true)
+    expect(container.querySelector('pre')).toBeNull()
+    show('```ts\nconst x = 1', true)
+    expect(container.querySelector('pre code')?.textContent).toBe('const x = 1\n')
+    show('```ts\nconst x = 1\n```\n\nDone', false)
+    expect(container.querySelector('.cw-codeLang')?.textContent).toBe('ts')
+    expect(container.querySelector('pre code')?.textContent).toBe('const x = 1\n')
+    expect(container.querySelector('.cw-markdown > p')?.textContent).toBe('Done')
+  })
+
+  it('keeps safe links and image descriptions without mounting embedded resources', () => {
+    const text = '[ok](https://example.org) [blocked](data:text/plain,test) ![diagram](https://example.org/a.png) <iframe></iframe>'
+    render(<ChatBubble message={{ id: 'm', role: 'assistant', text, createdAt: 1 }} />)
+    expect(container.querySelector('img, iframe')).toBeNull()
+    expect(Array.from(container.querySelectorAll('a'), a => a.getAttribute('href'))).toEqual(['https://example.org'])
+    expect(container.querySelector('.cw-markdown p')?.textContent).toBe('ok blocked diagram ')
   })
 
   it('copies complete code including special characters and its trailing newline', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-    // BASE splitCodeBlocks captures the whole fenced body, including the final LF.
-    // BASE 的 splitCodeBlocks 捕获完整围栏正文，包括末尾换行。
+    // Clipboard output includes the final LF without any Markdown delimiters.
+    // 剪贴板应保留末尾换行，不包含 Markdown 围栏。
     const code = 'print("<&>")\n'
     render(<ChatBubble message={{ id: 'm', role: 'assistant', text: '```python\n' + code + '```', createdAt: 1 }} />)
     expect(container.querySelector('code')?.textContent).toBe(code)

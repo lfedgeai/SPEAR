@@ -24,6 +24,7 @@
 - [ListSummary](../web-admin/src/features/shared/ListSummary.tsx) 只负责展示。[useListTotal](../web-admin/src/features/shared/useListTotal.ts) 在各资源查询族中缓存总数 15 秒，并在页面活跃期间每 15 秒刷新。API 调用、范围及刷新由页面管理；原资源缓存失效通知和成功的变更操作会刷新概况。
 - 加载时显示 `...`；缺失、无效或失败的计数显示 `-`，不伪造为零。MCP 降级后仅含内建能力的部分目录，不作为完整总数。
 - 高密度网格列表现在会保留一个最小内容宽度，在较窄视口下退回为横向滚动，避免元数据列互相挤压。对象目录还把更新时间放到操作按钮组上方，保证最密集的行布局依旧稳定。
+- 窄屏下，执行历史、任务实例、MCP 和 AI 管理页的多列表格可以在表内左右滚动，查看最右侧的列；筛选器和分页保持原位。简短的键值详情表不强制设置最小宽度。
 - Dashboard 保留概览卡片。Execution History 没有可靠总数，Task Instances 是逐步加载的详情视图，均不推算全局数量。只有已有可靠聚合数据时才展示状态细分。
 - 在**实例健康状态**中，`终止中`要求心跳有效且未过期。`终止时心跳已过期`表示最后上报的状态是终止中，不代表已经终止。心跳缺失或时间来自未来则归为未知。展开任一终止分类，可按每页 20 条查看实例 ID、最后心跳并打开详情。任务的活跃实例列表仍不包含过期记录；查看明细不会删除记录或改变状态。
 - [展示测试](../web-admin/src/features/shared/ListSummary.test.tsx)、[缓存测试](../web-admin/src/features/shared/useListTotal.test.tsx)及[页面集成测试](../web-admin/src/features/shared/ListSummaryPages.test.tsx)覆盖未知值、语言切换、范围隔离、搜索独立、刷新和部分目录。

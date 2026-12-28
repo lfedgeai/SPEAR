@@ -12,6 +12,12 @@ Tasks show active instances. Expand either termination group in the chart legend
 to inspect persisted records even after heartbeats expire. Each row shows its
 last heartbeat and links to the existing instance detail page.
 
+The node chart reflects the SMS registry, not receipt of an acknowledgement by
+Spearlet. Registration, node updates, deletion, and heartbeat recovery release
+the registry write lock before reconciling task placement. To verify recovery
+after a registration timeout, check the Spearlet log for `Successfully registered
+with SMS` followed by `Heartbeat ACK` (debug level).
+
 ## Sources and Failure Semantics
 
 `GET /admin/api/dashboard` uses the existing admin authentication middleware.

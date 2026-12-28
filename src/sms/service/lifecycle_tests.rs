@@ -1,7 +1,99 @@
-//! Notification retirement must preserve mailbox lifecycle effects.
-//! 通知退役不得移除 mailbox 生命周期副作用。
+//! RPC completion and the lifecycle effects visible to callers.
+//! 验证 RPC 返回及调用方可见的生命周期变化。
 use super::*;
 use crate::proto::sms::{DeleteInstanceRequest, InstanceStatus, SendMailboxMessageRequest};
+
+/// Acknowledged node transitions must already be reflected in task placement.
+/// 节点状态变化得到确认时，任务分配应已体现这次变化。
+#[tokio::test]
+async fn node_lifecycle_reconciles_existing_task_before_ack() {
+    let service = SmsServiceImpl::with_storage_config(&crate::config::base::StorageConfig {
+        backend: "memory".into(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let task = crate::proto::sms::Task {
+        task_id: "existing".into(),
+        desired_replicas: 1,
+        status: crate::proto::sms::TaskStatus::Active as i32,
+        ..Default::default()
+    };
+    service
+        .tasks
+        .test_task_repository()
+        .upsert_task(&task)
+        .await
+        .unwrap();
+    let mut node = crate::proto::sms::Node {
+        uuid: Uuid::new_v4().to_string(),
+        status: "online".into(),
+        last_heartbeat: chrono::Utc::now().timestamp(),
+        ..Default::default()
+    };
+    let placements = || {
+        service
+            .task_assignment_service
+            .list_task_assignments(&task.task_id)
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let ack = service
+            .register_node(Request::new(RegisterNodeRequest {
+                node: Some(node.clone()),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(ack.success);
+        assert_eq!(ack.node_uuid, node.uuid);
+        let assigned = placements().await;
+        assert_eq!(assigned.len(), 1);
+        assert_eq!(assigned[0].node_uuid, node.uuid);
+        assert_eq!(assigned[0].desired_instances, 1);
+
+        node.status = "offline".into();
+        assert!(
+            service
+                .update_node(Request::new(UpdateNodeRequest {
+                    uuid: node.uuid.clone(),
+                    node: Some(node.clone())
+                }))
+                .await
+                .unwrap()
+                .into_inner()
+                .success
+        );
+        assert!(placements().await.is_empty());
+
+        assert!(
+            service
+                .heartbeat(Request::new(HeartbeatRequest {
+                    uuid: node.uuid.clone(),
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner()
+                .success
+        );
+        let recovered = placements().await;
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].node_uuid, node.uuid);
+        assert_eq!(recovered[0].desired_instances, 1);
+
+        assert!(
+            service
+                .delete_node(Request::new(DeleteNodeRequest { uuid: node.uuid }))
+                .await
+                .unwrap()
+                .into_inner()
+                .success
+        );
+        assert!(placements().await.is_empty());
+    })
+    .await
+    .expect("node lifecycle RPCs must complete");
+}
 
 #[tokio::test]
 async fn instance_deletion_orphans_mailbox_only_after_accepted_commit() {

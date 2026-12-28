@@ -50,8 +50,17 @@ async fn periodic_reconciliation_completes_deletion_without_ack() {
         ..Default::default()
     };
     use crate::proto::sms::instance_registry_service_server::InstanceRegistryService;
+    // This member predates the persisted deletion intent. / 此成员在持久化删除意图前已登记。
     service
-        .report_instance(Request::new(instance))
+        .instance_execution_index
+        .observe_instance(instance.clone())
+        .await
+        .unwrap();
+    service
+        .report_instance(Request::new(crate::proto::sms::InstanceObservation {
+            sequence: 1,
+            snapshot: Some(instance),
+        }))
         .await
         .unwrap();
     service.reconcile_all_task_assignments().await.unwrap();
@@ -63,10 +72,10 @@ async fn periodic_reconciliation_completes_deletion_without_ack() {
         .unwrap()
         .is_some());
     service
-        .delete_instance(Request::new(crate::proto::sms::DeleteInstanceRequest {
+        .retire_instance(Request::new(crate::proto::sms::RetireInstanceRequest {
             instance_id: "active".into(),
             task_id: "pending".into(),
-            deleted_at_ms: now + 1,
+            node_uuid: "node".into(),
         }))
         .await
         .unwrap();

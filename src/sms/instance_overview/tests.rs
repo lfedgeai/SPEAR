@@ -109,7 +109,7 @@ fn overview_does_not_mutate_persisted_records() {
 }
 
 #[tokio::test]
-async fn overview_excludes_completed_projections_without_deleting_records() {
+async fn execution_completion_cannot_hide_reported_instances() {
     use crate::proto::sms::{Execution, ExecutionStatus};
     use crate::sms::instance_execution_index::InstanceExecutionIndex;
     let index = InstanceExecutionIndex::default();
@@ -119,7 +119,7 @@ async fn overview_excludes_completed_projections_without_deleting_records() {
         ("mismatched", 0, "other-task"),
     ] {
         index
-            .upsert_instance_record(Instance {
+            .observe_instance(Instance {
                 instance_id: id.into(),
                 task_id: "task".into(),
                 node_uuid: "test-node".into(),
@@ -143,16 +143,17 @@ async fn overview_excludes_completed_projections_without_deleting_records() {
             .await
             .unwrap();
     }
-    // Terminal submission already removed the synthetic row; the query must change nothing.
-    // 终态提交已移除派生行；概览查询自身不能再修改任何记录。
+    // A missing creation timestamp does not invalidate a node observation.
+    // 缺少创建时间不影响节点观测的有效性。
     let before = index.list_all_instances().await.unwrap();
-    assert_eq!(before.len(), 2);
-    assert!(index.get_instance("projection").await.unwrap().is_none());
+    assert_eq!(before.len(), 3);
     assert_eq!(
-        read(&index, 1_000, &Default::default()).await.unwrap(),
+        read(&index, &["task".into()].into(), 1_000, &Default::default())
+            .await
+            .unwrap(),
         InstanceOverview {
-            total: 2,
-            running: 2,
+            total: 3,
+            running: 3,
             ..Default::default()
         }
     );

@@ -28,7 +28,7 @@ use crate::spearlet::execution::artifact_fetch;
 use crate::spearlet::execution::{
     archive::{ArchiveLogLine, ExecutionArchiveWriter},
     instance::{InstanceConfig, InstanceResourceLimits, TaskInstance},
-    ExecutionError, ExecutionResult, InstanceStatus, DEFAULT_ENTRY_FUNCTION_NAME,
+    ExecutionError, ExecutionResult, DEFAULT_ENTRY_FUNCTION_NAME,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -785,7 +785,6 @@ impl Runtime for WasmRuntime {
         let wasm_instance = self.create_wasm_instance(module_handle, config).await?;
 
         instance.set_runtime_handle(Arc::new(wasm_instance));
-        instance.set_status(InstanceStatus::Ready);
 
         Ok(instance)
     }
@@ -799,7 +798,6 @@ impl Runtime for WasmRuntime {
                 message: "No WASM instance handle found".to_string(),
             })?;
         backends::ensure_instance_started(self, instance, &wasm_handle).await?;
-        instance.set_status(InstanceStatus::Running);
         Ok(())
     }
 
@@ -812,7 +810,6 @@ impl Runtime for WasmRuntime {
             -libc::ECANCELED,
             Some("wasm instance stopping".into()),
         );
-        instance.set_status(InstanceStatus::Stopping);
         Self::emit_instance_lifecycle_event(
             self.lifecycle_sender().as_ref(),
             instance,
@@ -827,8 +824,7 @@ impl Runtime for WasmRuntime {
             .ok_or_else(|| ExecutionError::RuntimeError {
                 message: "No WASM instance handle found".to_string(),
             })?;
-        backends::stop_instance(self, instance, &wasm_handle).await?;
-        instance.set_status(InstanceStatus::Stopped);
+        backends::stop_instance(instance, &wasm_handle).await?;
         Self::emit_instance_lifecycle_event(
             self.lifecycle_sender().as_ref(),
             instance,
@@ -1405,7 +1401,7 @@ mod wasm_runtime_tests {
     };
     use crate::spearlet::execution::host_api::{clear_wasm_logs_by_execution, DefaultHostApi};
     use crate::spearlet::execution::instance::{
-        InstanceConfig, InstanceResourceLimits, InstanceStatus, NetworkConfig, TaskInstance,
+        InstanceConfig, InstanceResourceLimits, NetworkConfig, TaskInstance,
     };
     use crate::spearlet::execution::runtime::{RuntimeConfig, RuntimeType};
     use std::collections::HashMap;
@@ -1716,8 +1712,8 @@ mod wasm_runtime_tests {
     }
 
     #[tokio::test]
-    async fn test_stop_instance_sends_stop_and_updates_status() {
-        let rt = WasmRuntime::new(&rt_cfg()).unwrap();
+    async fn test_stop_instance_emits_native_stop_facts() {
+        let mut rt = WasmRuntime::new(&rt_cfg()).unwrap();
         let inst_cfg = dummy_instance_config();
         let instance = Arc::new(TaskInstance::new(
             inst_cfg.task_id.clone(),
@@ -1771,9 +1767,17 @@ mod wasm_runtime_tests {
         instance.set_runtime_handle(Arc::new(handle));
 
         rt.start_instance(&instance).await.unwrap();
-        assert_eq!(instance.status(), InstanceStatus::Running);
+        let (events, mut observed) = tokio::sync::mpsc::unbounded_channel();
+        rt.bind_instance_lifecycle_sender(events);
         rt.stop_instance(&instance).await.unwrap();
-        assert_eq!(instance.status(), InstanceStatus::Stopped);
+        assert_eq!(
+            observed.try_recv().unwrap().state,
+            InstanceLifecycleState::Stopping
+        );
+        assert_eq!(
+            observed.try_recv().unwrap().state,
+            InstanceLifecycleState::Stopped
+        );
     }
 
     #[tokio::test]

@@ -1229,7 +1229,7 @@ async fn test_destroy_instance_clears_active_execution_registry() {
         .unwrap();
 
     let instance = manager.create_instance_for_task(&task).await.unwrap();
-    instance.set_status(InstanceStatus::Running);
+    instance.mark_serving();
     let started_at_ms = chrono::Utc::now().timestamp_millis();
     let _workers = ExecutionWorkers::start(manager.clone()).unwrap();
     let mut log_next_seq = 1;
@@ -1334,7 +1334,7 @@ async fn test_destroy_instance_marks_instance_stopping_before_runtime_stop() {
         ) -> super::ExecutionResult<()> {
             let code = match instance.status() {
                 InstanceStatus::Stopping => 1,
-                InstanceStatus::Running => 2,
+                InstanceStatus::Serving => 2,
                 InstanceStatus::Stopped => 3,
                 _ => 0,
             };
@@ -1452,7 +1452,7 @@ async fn test_destroy_instance_marks_instance_stopping_before_runtime_stop() {
         .unwrap();
 
     let instance = manager.create_instance_for_task(&task).await.unwrap();
-    instance.set_status(InstanceStatus::Running);
+    instance.mark_serving();
 
     manager
         .drain_and_destroy_instance(instance.id(), Some("status transition".to_string()))
@@ -2120,7 +2120,7 @@ async fn runtime_fatal_exit_event_removes_registered_instance() {
         .unwrap();
     let instance = manager.create_instance_for_task(&task).await.unwrap();
 
-    instance.set_status(InstanceStatus::Running);
+    instance.mark_serving();
     let id = "fatal-inflight";
     let _workers = ExecutionWorkers::start(manager.clone()).unwrap();
     let ack = manager

@@ -102,15 +102,18 @@ async fn unregister_reports_pending_while_instances_are_active() {
     let now = chrono::Utc::now().timestamp_millis();
     InstanceRegistryServiceTrait::report_instance(
         &service,
-        Request::new(Instance {
-            instance_id: Uuid::new_v4().to_string(),
-            task_id: task_id.clone(),
-            node_uuid: "node".into(),
-            status: InstanceStatus::Running as i32,
-            created_at_ms: now,
-            updated_at_ms: now,
-            last_seen_ms: now,
-            ..Default::default()
+        Request::new(crate::proto::sms::InstanceObservation {
+            sequence: 1,
+            snapshot: Some(Instance {
+                instance_id: Uuid::new_v4().to_string(),
+                task_id: task_id.clone(),
+                node_uuid: "node".into(),
+                status: InstanceStatus::Running as i32,
+                created_at_ms: now,
+                updated_at_ms: now,
+                last_seen_ms: now,
+                ..Default::default()
+            }),
         }),
     )
     .await
@@ -764,17 +767,20 @@ async fn complete_task_deletion_waits_for_active_instances_to_disappear() {
 
     InstanceRegistryServiceTrait::report_instance(
         &sms_service,
-        Request::new(Instance {
-            instance_id: Uuid::new_v4().to_string(),
-            task_id: task_id.clone(),
-            node_uuid: "node-a".to_string(),
-            status: InstanceStatus::Running as i32,
-            created_at_ms: now_ms,
-            updated_at_ms: now_ms,
-            last_seen_ms: now_ms,
-            current_execution_id: String::new(),
-            bootstrapped: false,
-            metadata: std::collections::HashMap::new(),
+        Request::new(crate::proto::sms::InstanceObservation {
+            sequence: 1,
+            snapshot: Some(Instance {
+                instance_id: Uuid::new_v4().to_string(),
+                task_id: task_id.clone(),
+                node_uuid: "node-a".to_string(),
+                status: InstanceStatus::Running as i32,
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+                last_seen_ms: now_ms,
+                current_execution_id: String::new(),
+                bootstrapped: false,
+                metadata: std::collections::HashMap::new(),
+            }),
         }),
     )
     .await
@@ -824,12 +830,12 @@ async fn complete_task_deletion_waits_for_active_instances_to_disappear() {
     .instance_id
     .clone();
 
-    InstanceRegistryServiceTrait::delete_instance(
+    InstanceRegistryServiceTrait::retire_instance(
         &sms_service,
-        Request::new(crate::proto::sms::DeleteInstanceRequest {
+        Request::new(crate::proto::sms::RetireInstanceRequest {
             instance_id,
             task_id: task_id.clone(),
-            deleted_at_ms: now_ms + 1,
+            node_uuid: "node-a".into(),
         }),
     )
     .await
@@ -890,17 +896,20 @@ async fn delete_task_retries_eager_completion_for_existing_deleting_task() {
 
     InstanceRegistryServiceTrait::report_instance(
         &sms_service,
-        Request::new(Instance {
-            instance_id: Uuid::new_v4().to_string(),
-            task_id: task_id.clone(),
-            node_uuid: "node-retry".to_string(),
-            status: InstanceStatus::Running as i32,
-            created_at_ms: now_ms,
-            updated_at_ms: now_ms,
-            last_seen_ms: now_ms,
-            current_execution_id: String::new(),
-            bootstrapped: false,
-            metadata: std::collections::HashMap::new(),
+        Request::new(crate::proto::sms::InstanceObservation {
+            sequence: 1,
+            snapshot: Some(Instance {
+                instance_id: Uuid::new_v4().to_string(),
+                task_id: task_id.clone(),
+                node_uuid: "node-retry".to_string(),
+                status: InstanceStatus::Running as i32,
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+                last_seen_ms: now_ms,
+                current_execution_id: String::new(),
+                bootstrapped: false,
+                metadata: std::collections::HashMap::new(),
+            }),
         }),
     )
     .await
@@ -938,12 +947,12 @@ async fn delete_task_retries_eager_completion_for_existing_deleting_task() {
     .unwrap()
     .instance_id
     .clone();
-    InstanceRegistryServiceTrait::delete_instance(
+    InstanceRegistryServiceTrait::retire_instance(
         &sms_service,
-        Request::new(crate::proto::sms::DeleteInstanceRequest {
+        Request::new(crate::proto::sms::RetireInstanceRequest {
             instance_id,
             task_id: task_id.clone(),
-            deleted_at_ms: now_ms + 1,
+            node_uuid: "node-retry".into(),
         }),
     )
     .await
@@ -1019,15 +1028,18 @@ async fn test_deleting_task_preserves_status_on_runtime_updates() {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let report = InstanceRegistryServiceTrait::report_instance(
         &sms_service,
-        Request::new(Instance {
-            instance_id: instance_id.clone(),
-            task_id: task_id.clone(),
-            node_uuid: node_uuid.clone(),
-            status: InstanceStatus::Running as i32,
-            created_at_ms: now_ms,
-            updated_at_ms: now_ms,
-            last_seen_ms: now_ms,
-            ..Default::default()
+        Request::new(crate::proto::sms::InstanceObservation {
+            sequence: 1,
+            snapshot: Some(Instance {
+                instance_id: instance_id.clone(),
+                task_id: task_id.clone(),
+                node_uuid: node_uuid.clone(),
+                status: InstanceStatus::Running as i32,
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+                last_seen_ms: now_ms,
+                ..Default::default()
+            }),
         }),
     )
     .await
@@ -1096,18 +1108,20 @@ async fn test_deleting_task_preserves_status_on_runtime_updates() {
     .await
     .unwrap();
     assert!(!pending.get_ref().success);
-    let removed = InstanceRegistryServiceTrait::delete_instance(
+    let removed = InstanceRegistryServiceTrait::retire_instance(
         &sms_service,
-        Request::new(crate::proto::sms::DeleteInstanceRequest {
+        Request::new(crate::proto::sms::RetireInstanceRequest {
             instance_id,
             task_id: task_id.clone(),
-            deleted_at_ms: now_ms + 1,
+            node_uuid,
         }),
     )
     .await
     .unwrap();
-    assert!(removed.get_ref().accepted);
-    assert_eq!(removed.get_ref().stored_updated_at_ms, now_ms + 1);
+    assert_eq!(
+        removed.get_ref().outcome(),
+        crate::proto::sms::RetirementOutcome::Applied
+    );
 
     let complete_resp = TaskServiceTrait::complete_task_deletion(
         &sms_service,
@@ -1234,7 +1248,7 @@ async fn complete_task_deletion_reconciles_running_executions_and_allows_archive
 }
 
 #[tokio::test]
-async fn complete_task_deletion_clears_synthetic_instance_rows_after_reconciliation() {
+async fn task_deletion_keeps_execution_archive_without_observed_instance() {
     let sms_service = create_test_sms_service().await;
     let register_resp = TaskServiceTrait::register_task(
         &sms_service,
@@ -1285,8 +1299,7 @@ async fn complete_task_deletion_clears_synthetic_instance_rows_after_reconciliat
     )
     .await
     .unwrap();
-    // The RPC must publish every query view without a projector or a second write.
-    // RPC 必须直接提交全部查询视图，不依赖投影器或第二次写入。
+    // Execution history alone cannot establish membership. / 仅凭执行历史不能建立成员关系。
     let projected = ExecutionIndexServiceTrait::get_instance(
         &sms_service,
         Request::new(crate::proto::sms::GetInstanceRequest {
@@ -1296,17 +1309,8 @@ async fn complete_task_deletion_clears_synthetic_instance_rows_after_reconciliat
     .await
     .unwrap()
     .into_inner();
-    assert!(projected.found);
-    assert_eq!(
-        projected
-            .instance
-            .as_ref()
-            .unwrap()
-            .metadata
-            .get("synthetic_execution_projection")
-            .map(String::as_str),
-        Some("true")
-    );
+    assert!(!projected.found);
+    assert_eq!(projected.instance, None);
 
     TaskServiceTrait::delete_task(
         &sms_service,
@@ -1364,17 +1368,20 @@ async fn test_report_instance_rejects_missing_task_and_does_not_store_orphan() {
 
     let report = InstanceRegistryServiceTrait::report_instance(
         &sms_service,
-        Request::new(Instance {
-            instance_id: instance_id.clone(),
-            task_id: task_id.clone(),
-            node_uuid: "node-orphan".to_string(),
-            status: InstanceStatus::Running as i32,
-            created_at_ms: now_ms,
-            updated_at_ms: now_ms,
-            last_seen_ms: now_ms,
-            current_execution_id: String::new(),
-            bootstrapped: false,
-            metadata: std::collections::HashMap::new(),
+        Request::new(crate::proto::sms::InstanceObservation {
+            sequence: 1,
+            snapshot: Some(Instance {
+                instance_id: instance_id.clone(),
+                task_id: task_id.clone(),
+                node_uuid: "node-orphan".to_string(),
+                status: InstanceStatus::Running as i32,
+                created_at_ms: now_ms,
+                updated_at_ms: now_ms,
+                last_seen_ms: now_ms,
+                current_execution_id: String::new(),
+                bootstrapped: false,
+                metadata: std::collections::HashMap::new(),
+            }),
         }),
     )
     .await

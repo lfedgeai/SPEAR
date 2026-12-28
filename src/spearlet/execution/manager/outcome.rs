@@ -131,9 +131,6 @@ impl TaskExecutionManager {
             final_state,
             started_at_ms,
             completed_at_ms,
-            "",
-            observed_instance_status_to_sms(&instance.status(), false) as i32,
-            instance.is_bootstrapped(),
             final_meta,
         );
         crate::spearlet::execution::ExecutionResponse {
@@ -197,9 +194,6 @@ impl TaskExecutionManager {
             final_state,
             started.started_at_ms,
             completed_at_ms,
-            "",
-            observed_instance_status_to_sms(&instance.status(), false) as i32,
-            instance.is_bootstrapped(),
             metadata,
         );
     }

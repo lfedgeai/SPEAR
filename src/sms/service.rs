@@ -16,7 +16,6 @@ use crate::sms::global_settings::GlobalSettingsState;
 use crate::sms::instance_execution_index::InstanceExecutionIndex;
 use crate::sms::mailbox::service::MailboxServiceImpl;
 use crate::sms::object_consumers::ObjectConsumerRepository;
-use crate::sms::orphan_instance_cleanup::tombstone_orphan_instance;
 use crate::sms::placement::outcome::normalize_outcome_class;
 use crate::sms::placement::policy::select_top_candidates;
 use crate::sms::placement::state::PlacementState;
@@ -60,8 +59,6 @@ use crate::proto::sms::{
     DeleteCredentialResponse,
     DeleteExecutionRequest,
     DeleteExecutionResponse,
-    DeleteInstanceRequest,
-    DeleteInstanceResponse,
     DeleteMcpServerRequest,
     DeleteMcpServerResponse,
     DeleteNodeRequest,
@@ -94,7 +91,6 @@ use crate::proto::sms::{
     GetNodeWithResourceResponse,
     HeartbeatRequest,
     HeartbeatResponse,
-    Instance,
     ListCredentialMaterialsRequest,
     ListCredentialMaterialsResponse,
     ListCredentialsRequest,
@@ -135,6 +131,8 @@ use crate::proto::sms::{
     ReportInvocationOutcomeResponse,
     ReportNodeBackendsRequest,
     ReportNodeBackendsResponse,
+    RetireInstanceRequest,
+    RetireInstanceResponse,
     SendMailboxMessageRequest,
     SendMailboxMessageResponse,
     UpdateGlobalExecutionArchiveSettingsRequest,
@@ -1300,40 +1298,15 @@ impl NodeServiceTrait for SmsServiceImpl {
 impl InstanceRegistryServiceTrait for SmsServiceImpl {
     async fn report_instance(
         &self,
-        request: Request<Instance>,
+        request: Request<crate::proto::sms::InstanceObservation>,
     ) -> Result<Response<ReportInstanceResponse>, Status> {
-        let mut inst = request.into_inner();
-        if inst.updated_at_ms == 0 {
-            inst.updated_at_ms = chrono::Utc::now().timestamp_millis();
-        }
-        if inst.last_seen_ms == 0 {
-            inst.last_seen_ms = inst.updated_at_ms;
-        }
-        if !self
-            .task_queries()
-            .exists(&inst.task_id)
-            .await
-            .map_err(|e| Status::internal(e.to_string()))?
-        {
-            let deleted_at_ms = inst.updated_at_ms.max(inst.last_seen_ms);
-            let accepted =
-                tombstone_orphan_instance(&self.instance_execution_index, &inst, deleted_at_ms)
-                    .await
-                    .map_err(|e| Status::internal(e.to_string()))?;
-            warn!(
-                instance_id = %inst.instance_id,
-                task_id = %inst.task_id,
-                accepted,
-                "rejecting instance report for missing task"
-            );
-            return Ok(Response::new(ReportInstanceResponse {
-                accepted: false,
-                stored_updated_at_ms: deleted_at_ms,
-            }));
-        }
+        let observation = request.into_inner();
+        let inst = observation
+            .snapshot
+            .ok_or_else(|| Status::invalid_argument("snapshot is required"))?;
         let (accepted, stored_updated_at_ms) = self
-            .instance_execution_index
-            .upsert_instance_record(inst)
+            .tasks
+            .observe_member(&self.instance_execution_index, observation.sequence, inst)
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
         Ok(Response::new(ReportInstanceResponse {
@@ -1342,35 +1315,34 @@ impl InstanceRegistryServiceTrait for SmsServiceImpl {
         }))
     }
 
-    async fn delete_instance(
+    async fn retire_instance(
         &self,
-        request: Request<DeleteInstanceRequest>,
-    ) -> Result<Response<DeleteInstanceResponse>, Status> {
-        let mut req = request.into_inner();
-        if req.deleted_at_ms == 0 {
-            req.deleted_at_ms = chrono::Utc::now().timestamp_millis();
-        }
-        let (accepted, stored_updated_at_ms) = self
+        request: Request<RetireInstanceRequest>,
+    ) -> Result<Response<RetireInstanceResponse>, Status> {
+        use crate::proto::sms::RetirementOutcome;
+        let req = request.into_inner();
+        let outcome = self
             .instance_execution_index
-            .tombstone_instance_record(&req.instance_id, &req.task_id, req.deleted_at_ms)
+            .retire(
+                &req.instance_id,
+                &req.task_id,
+                &req.node_uuid,
+                super::instance_execution_index::RetirementReason::RuntimeStopped,
+                chrono::Utc::now().timestamp_millis(),
+            )
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
-        if accepted {
-            if let Err(error) = self
-                .mailbox_service
+        if matches!(
+            outcome,
+            RetirementOutcome::Applied | RetirementOutcome::AlreadyRetired
+        ) {
+            self.mailbox_service
                 .mark_mailbox_orphaned(&format!("agent/{}", req.instance_id))
                 .await
-            {
-                warn!(
-                    error = %error,
-                    instance_id = %req.instance_id,
-                    "failed to mark agent mailbox orphaned after instance delete"
-                );
-            }
+                .map_err(|error| Status::unavailable(error.to_string()))?;
         }
-        Ok(Response::new(DeleteInstanceResponse {
-            accepted,
-            stored_updated_at_ms,
+        Ok(Response::new(RetireInstanceResponse {
+            outcome: outcome as i32,
         }))
     }
 }
@@ -1413,8 +1385,17 @@ impl ExecutionIndexServiceTrait for SmsServiceImpl {
         &self,
         request: Request<crate::proto::sms::GetInstanceOverviewRequest>,
     ) -> Result<Response<crate::proto::sms::InstanceOverview>, Status> {
+        let tasks = self
+            .task_queries()
+            .snapshots()
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?
+            .into_iter()
+            .map(|t| t.task_id)
+            .collect();
         let overview = crate::sms::instance_overview::read(
             &self.instance_execution_index,
+            &tasks,
             chrono::Utc::now().timestamp_millis(),
             &request.into_inner(),
         )
@@ -1515,6 +1496,18 @@ impl ExecutionIndexServiceTrait for SmsServiceImpl {
             .get_instance(&req.instance_id)
             .await
             .map_err(|e| Status::internal(e.to_string()))?;
+        let inst = match inst {
+            Some(i)
+                if self
+                    .task_queries()
+                    .exists(&i.task_id)
+                    .await
+                    .map_err(|e| Status::internal(e.to_string()))? =>
+            {
+                Some(i)
+            }
+            _ => None,
+        };
         let active = inst.as_ref().is_some_and(|instance| {
             crate::sms::instance_execution_index::is_instance_active_and_fresh(
                 instance.status,

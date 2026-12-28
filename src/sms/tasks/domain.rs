@@ -47,6 +47,27 @@ pub(crate) struct TaskDomainContext {
 }
 
 impl TaskDomainContext {
+    // Keep task admission and observation commit on the same side of deletion.
+    // 任务准入检查与观测提交共用注册表读锁，不能跨过删除边界。
+    pub(crate) async fn observe_member(
+        &self,
+        index: &InstanceExecutionIndex,
+        sequence: u64,
+        snapshot: crate::proto::sms::Instance,
+    ) -> Result<(bool, i64), SmsError> {
+        let _guard = self.registry.read().await;
+        let Some(task) = self.task_repository.get_task(&snapshot.task_id).await? else {
+            return Ok((false, 0));
+        };
+        index
+            .observe(
+                sequence,
+                chrono::Utc::now().timestamp_millis(),
+                task.status != crate::proto::sms::TaskStatus::Deleting as i32,
+                snapshot,
+            )
+            .await
+    }
     /// Expose use cases, not the shared locks or repositories.
     /// 对外暴露用例，不暴露共享锁或仓储。
     pub(crate) fn queries(&self) -> TaskQueries {

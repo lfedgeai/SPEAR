@@ -47,9 +47,9 @@ async fn cleanup_orphan_instances_tombstones_missing_task_rows() {
     let idx = Arc::new(InstanceExecutionIndex::default());
 
     let live = make_instance("inst-live", "task-live", 100);
-    idx.upsert_instance_record(live.clone()).await.unwrap();
+    idx.observe_instance(live.clone()).await.unwrap();
     let orphan = make_instance("inst-orphan", "task-missing", 120);
-    idx.upsert_instance_record(orphan.clone()).await.unwrap();
+    idx.observe_instance(orphan.clone()).await.unwrap();
 
     let cleaned = cleanup_orphan_instances(task_repository, idx.clone())
         .await
@@ -88,10 +88,7 @@ async fn cleanup_allocation_ignores_unrelated_metadata() {
         }
         let index = Arc::new(InstanceExecutionIndex::default());
         let instance = make_instance("instance", "live", 100);
-        index
-            .upsert_instance_record(instance.clone())
-            .await
-            .unwrap();
+        index.observe_instance(instance.clone()).await.unwrap();
         let demand = repository.list_tasks().await.unwrap().len();
         let sizing = kv.count().await.unwrap();
         cleanup_orphan_instances(repository.clone(), index.clone())

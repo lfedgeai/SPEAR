@@ -324,7 +324,7 @@ impl InstanceScheduler {
         let available_instances: Vec<_> = instances
             .iter()
             .filter(|instance| {
-                instance.status() == InstanceStatus::Running
+                instance.status() == InstanceStatus::Serving
                     && instance.is_healthy()
                     && instance.is_ready()
                     && !instance.is_at_capacity()
@@ -562,7 +562,7 @@ mod tests {
 
         // 设置实例状态为Running且健康，以满足调度器的过滤条件
         // Set instance status to Running and healthy to meet scheduler filtering conditions
-        instance.set_status(InstanceStatus::Running);
+        instance.mark_serving();
         instance.set_health_status(crate::spearlet::execution::instance::HealthStatus::Healthy);
 
         instance

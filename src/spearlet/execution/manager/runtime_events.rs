@@ -54,24 +54,22 @@ impl TaskExecutionManager {
             InstanceLifecycleState::Starting | InstanceLifecycleState::Ready if registered => {
                 return
             }
-            InstanceLifecycleState::Starting => {
-                instance.set_status(InstanceStatus::Starting);
-            }
+            InstanceLifecycleState::Starting => {}
             InstanceLifecycleState::Ready => {
-                instance.set_status(InstanceStatus::Ready);
+                instance.mark_serving();
             }
             InstanceLifecycleState::Stopping => {
-                instance.set_status(InstanceStatus::Stopping);
+                instance.begin_stop();
             }
             InstanceLifecycleState::Stopped => {
-                instance.set_status(InstanceStatus::Stopped);
+                instance.confirm_stopped();
             }
             InstanceLifecycleState::FatalExit => {
                 let reason = event
                     .reason
                     .clone()
                     .unwrap_or_else(|| "runtime fatal exit".to_string());
-                instance.set_status(InstanceStatus::Error(reason.clone()));
+                instance.begin_stop();
                 if !registered {
                     *retirement = Some(StopCause::Failure(reason.clone()));
                 }

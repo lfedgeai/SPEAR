@@ -7,10 +7,8 @@ use super::{WasmInstanceHandle, WasmRuntime};
 use crate::spearlet::execution::instance::TaskInstance;
 use crate::spearlet::execution::runtime::ExecutionContext;
 #[cfg(feature = "wasmedge")]
-use crate::spearlet::execution::runtime::InstanceLifecycleState;
+use crate::spearlet::execution::ExecutionError;
 use crate::spearlet::execution::ExecutionResult;
-#[cfg(feature = "wasmedge")]
-use crate::spearlet::execution::{ExecutionError, InstanceStatus};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -135,7 +133,6 @@ pub(super) async fn ensure_instance_started(
 /// Stop backend-specific per-instance machinery before the shared stopped epilogue.
 /// 在统一 stopped 收尾前先停止 backend 专属的实例机制。
 pub(super) async fn stop_instance(
-    runtime: &WasmRuntime,
     instance: &Arc<TaskInstance>,
     wasm_handle: &Arc<WasmInstanceHandle>,
 ) -> ExecutionResult<()> {
@@ -150,15 +147,6 @@ pub(super) async fn stop_instance(
                 state.is_running = false;
                 state.current_function = None;
             }
-            instance.set_status(InstanceStatus::Stopped);
-            WasmRuntime::emit_instance_lifecycle_event(
-                runtime.lifecycle_sender().as_ref(),
-                instance,
-                InstanceLifecycleState::Stopped,
-                None,
-                Some("stop"),
-                HashMap::new(),
-            );
             return Ok(());
         }
         drop(rx_guard);
@@ -194,7 +182,6 @@ pub(super) async fn stop_instance(
     }
     #[cfg(feature = "wasmi")]
     {
-        let _ = runtime;
         let _ = instance;
         // The worker releases this lock only after its invocation host has drained.
         // worker 仅在调用 host 完成清理后释放此锁。

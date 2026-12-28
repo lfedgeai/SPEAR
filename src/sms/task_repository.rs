@@ -131,6 +131,16 @@ impl TaskRepository {
             .collect())
     }
 
+    /// A cleanup marker reserves the ID until all dependent state is released.
+    /// 清理标记保留任务 ID，直至所有依赖状态释放。
+    pub(crate) async fn cleanup_pending(&self, task_id: &str) -> Result<bool, SmsError> {
+        Ok(self
+            .kv
+            .get(&format!("task:deletion_cleanup:{task_id}"))
+            .await?
+            .is_some())
+    }
+
     /// Retire retry intent only after all cleanup succeeds.
     /// 所有清理成功后才移除重试意图。
     pub(crate) async fn finish_deletion_cleanup(&self, task_id: &str) -> Result<(), SmsError> {

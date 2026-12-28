@@ -1,10 +1,28 @@
-//! Execution history and instance effects are committed with the record.
-//! 执行历史及实例影响与执行记录一起提交。
+//! Execution reports update history, never node observations.
+//! 执行报告只更新执行历史，不修改节点观测。
 use super::commit::put;
 use super::*;
 
 impl InstanceExecutionIndex {
     pub async fn upsert_execution_record(&self, exe: Execution) -> Result<(bool, i64), SmsError> {
+        self.write_execution(exe, None).await
+    }
+
+    // A stale scan must never overwrite a concurrently received completion.
+    // 过期扫描不得覆盖并发到达的真实执行结果。
+    pub(crate) async fn reconcile_execution(
+        &self,
+        observed: &Execution,
+        terminal: Execution,
+    ) -> Result<bool, SmsError> {
+        Ok(self.write_execution(terminal, Some(observed)).await?.0)
+    }
+
+    async fn write_execution(
+        &self,
+        exe: Execution,
+        expected: Option<&Execution>,
+    ) -> Result<(bool, i64), SmsError> {
         if exe.execution_id.is_empty()
             || exe.task_id.is_empty()
             || exe.node_uuid.is_empty()
@@ -16,10 +34,19 @@ impl InstanceExecutionIndex {
         }
         let guard = self.ready().await?;
         let previous = self.load_execution(&exe.execution_id).await?;
-        if let Some(old) = previous
-            .as_ref()
-            .filter(|old| old.updated_at_ms > exe.updated_at_ms)
-        {
+        if expected.is_some() && previous.as_ref() != expected {
+            return Ok((false, previous.map_or(0, |old| old.updated_at_ms)));
+        }
+        if let Some(old) = previous.as_ref().filter(|old| {
+            let confirms_inferred_result = expected.is_none()
+                && is_execution_terminal(exe.status)
+                && old
+                    .metadata
+                    .get("stale_running_reconciled")
+                    .is_some_and(|v| v == "true");
+            (old.updated_at_ms > exe.updated_at_ms && !confirms_inferred_result)
+                || (is_execution_terminal(old.status) && !is_execution_terminal(exe.status))
+        }) {
             return Ok((false, old.updated_at_ms));
         }
         let mut batch = Vec::new();
@@ -27,10 +54,6 @@ impl InstanceExecutionIndex {
             remove_history(&old, &mut batch);
             if old.instance_id != exe.instance_id {
                 self.stage_recent(&old, false, &mut batch).await?;
-            }
-            if old.instance_id != exe.instance_id || old.task_id != exe.task_id {
-                self.stage_execution_instance(&old, true, &mut batch)
-                    .await?;
             }
         }
         let record = stored_execution_record_from_proto(&exe);
@@ -46,8 +69,6 @@ impl InstanceExecutionIndex {
             ));
         }
         self.stage_recent(&exe, true, &mut batch).await?;
-        self.stage_execution_instance(&exe, is_execution_terminal(exe.status), &mut batch)
-            .await?;
         self.publish(batch, guard).await?;
         Ok((true, exe.updated_at_ms))
     }
@@ -60,8 +81,6 @@ impl InstanceExecutionIndex {
         let mut batch = vec![KvMutation::Delete(format!("{EXECUTION_KEY_PREFIX}{id}"))];
         remove_history(&exe, &mut batch);
         self.stage_recent(&exe, false, &mut batch).await?;
-        self.stage_execution_instance(&exe, true, &mut batch)
-            .await?;
         self.publish(batch, guard).await?;
         Ok(Some(exe))
     }
@@ -103,43 +122,6 @@ impl InstanceExecutionIndex {
             format!("{IDX_INSTANCE_RECENT_EXECUTIONS_PREFIX}{}", exe.instance_id),
             &view,
         )
-    }
-
-    async fn stage_execution_instance(
-        &self,
-        exe: &Execution,
-        terminal: bool,
-        batch: &mut Vec<KvMutation>,
-    ) -> Result<(), SmsError> {
-        let existing = self.load_instance(&exe.instance_id).await?;
-        if terminal {
-            let Some(mut inst) = existing
-                .filter(|i| i.task_id == exe.task_id && i.current_execution_id == exe.execution_id)
-            else {
-                return Ok(());
-            };
-            let clock = inst
-                .updated_at_ms
-                .max(exe.updated_at_ms)
-                .max(exe.completed_at_ms);
-            if is_synthetic_execution_instance(&inst) {
-                self.stage_tombstone(&inst.instance_id, &inst.task_id, clock, batch)
-                    .await?;
-            } else {
-                inst.updated_at_ms = clock;
-                inst.current_execution_id.clear();
-                self.stage_instance(&inst, batch).await?;
-            }
-        } else if existing
-            .as_ref()
-            .is_none_or(is_synthetic_execution_instance)
-        {
-            // Execution reports cannot overwrite the metadata or heartbeat of a real instance.
-            // 执行上报不能覆盖真实实例的元数据或心跳。
-            let inst = synthetic_instance_from_execution(exe, exe.updated_at_ms);
-            self.stage_instance(&inst, batch).await?;
-        }
-        Ok(())
     }
 }
 

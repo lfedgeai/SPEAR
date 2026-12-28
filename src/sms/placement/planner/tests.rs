@@ -33,7 +33,7 @@ async fn active_count_capacity_tracks_distinct_nodes_not_instance_count() {
             .len();
         let sizing = records.len();
         for record in records {
-            index.upsert_instance_record(record).await.unwrap();
+            index.observe_instance(record).await.unwrap();
         }
         let planner = PlacementPlanner::new(
             Arc::new(RwLock::new(NodeService::new())),

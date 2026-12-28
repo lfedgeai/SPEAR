@@ -12,7 +12,7 @@
 
 1. A request loads the current durable snapshot under Project membership and Task registry locks, records `Deleting`, zero desired replicas, reason/time and optional force metadata.
 2. Remove desired assignments and attempt eager completion. Force does not bypass active-instance protection.
-3. Completion checks deletion intent **before** reconciling running executions. A normal Task returns `NotDeleting` without touching executions. After reconciliation, fresh active instances keep completion pending.
+3. Completion checks deletion intent and every registered member under the registry lock. A fresh member, including a starting or stopping one, keeps deletion pending without changing execution history.
 4. Persist `task:deletion_cleanup:{id}`, remove endpoint/snapshot, and call KV `sync` before releasing Object consumer protection.
 5. Remove the registry and release consumers. After durable snapshot removal this is forward-only: never restore the Task following a consumer-release failure.
 6. Remove operational state, orphan the Task mailbox and remove assignments. Retire the cleanup marker only after all cleanup succeeds.
@@ -41,7 +41,7 @@ Each started operation uses an owned Tokio worker. Caller cancellation does not 
 
 ## Verification
 
-[Standalone lifecycle tests](../src/sms/tasks/lifecycle/tests.rs) exercise real collaborators with storage-boundary faults: deletion-intent validation, idempotency, late observations, result merging, partial deletion, failed sync, consumer release retry and cancellation with held locks. [Existing RPC tests](../src/sms/task_status_test.rs) cover active instances, execution reconciliation, synthetic instance removal, restart and periodic compensation. Resource tests distinguish identifier content length from reserved String capacity; they are not a whole-process memory bound.
+[Lifecycle tests](../src/sms/tasks/lifecycle/tests.rs) cover partial deletion, restart, cleanup retries and cancellation. [RPC tests](../src/sms/task_status_test.rs) check that execution history survives deletion independently of membership. See [retirement](instance-retirement-design-en.md) for the distinction between confirmed stop and unconfirmed removal.
 
 Targeted validation passed 292 Rust tests and 130 inherited frontend tests. The formal report owns 392 distinct inherited/new cases, including 10 new and 4 modified cases. The first runtime pass exposed three allocation-fixture failures after worker introduction; isolating constructor loops and warming the actual RPC fixed the premises without relaxing exact allocation or response assertions. No line coverage was measured.
 

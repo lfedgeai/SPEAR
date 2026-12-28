@@ -120,6 +120,15 @@ impl RegistrationWrites {
         self.mutation_tracker
             .spawn(async move {
                 let _membership = membership;
+                if task_repository
+                    .cleanup_pending(&task.task_id)
+                    .await
+                    .map_err(RegistrationError::Snapshot)?
+                {
+                    return Err(RegistrationError::Rejected(SmsError::Conflict(
+                        "task deletion cleanup is pending".into(),
+                    )));
+                }
                 registry
                     .register_task(task.clone())
                     .await

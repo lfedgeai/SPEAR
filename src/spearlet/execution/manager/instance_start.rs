@@ -56,12 +56,8 @@ impl TaskExecutionManager {
     }
 
     /// A native handle exists but never became a usable replica. / 已有原生句柄，但未成为可用副本。
-    async fn discard_unregistered(
-        runtime: &dyn Runtime,
-        instance: &Arc<TaskInstance>,
-        error: &ExecutionError,
-    ) {
-        instance.set_status(InstanceStatus::Error(error.to_string()));
+    async fn discard_unregistered(runtime: &dyn Runtime, instance: &Arc<TaskInstance>) {
+        instance.begin_stop();
         if let Err(stop_error) = runtime.stop_instance(instance).await {
             warn!(
                 instance_id = %instance.id(),
@@ -92,7 +88,7 @@ impl TaskExecutionManager {
         if retirement.is_some()
             || matches!(
                 instance.status(),
-                InstanceStatus::Stopped | InstanceStatus::Stopping | InstanceStatus::Error(_)
+                InstanceStatus::Stopped | InstanceStatus::Stopping
             )
         {
             return Err(ExecutionError::InstanceDestroyed {
@@ -100,7 +96,7 @@ impl TaskExecutionManager {
             });
         }
         task.add_instance(instance.clone())?;
-        instance.set_status(InstanceStatus::Running);
+        instance.mark_serving();
         instance.set_health_status(HealthStatus::Healthy);
         self.instances
             .insert(instance.id().to_string(), instance.clone());
@@ -177,7 +173,7 @@ impl TaskExecutionManager {
             Err(error) => Err(error),
         };
         if let Err(error) = result {
-            Self::discard_unregistered(runtime, &instance, &error).await;
+            Self::discard_unregistered(runtime, &instance).await;
             return Err(error);
         }
 

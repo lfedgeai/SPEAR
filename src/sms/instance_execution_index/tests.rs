@@ -2,11 +2,93 @@
 
 use super::{
     is_instance_active_and_fresh, InstanceExecutionIndex, StoredExecutionSummary,
-    IDX_INSTANCE_RECENT_EXECUTIONS_PREFIX, SYNTHETIC_EXECUTION_INSTANCE_METADATA_KEY,
+    IDX_INSTANCE_RECENT_EXECUTIONS_PREFIX,
 };
 use crate::proto::sms::{Execution, ExecutionStatus, Instance, InstanceStatus};
 use crate::storage::kv::{serialization, KvStore};
 use std::sync::Arc;
+
+#[tokio::test]
+async fn replays_and_conflicts_do_not_refresh_received_time() {
+    let index = InstanceExecutionIndex::default();
+    let mut report = Instance {
+        instance_id: "i".into(),
+        task_id: "t".into(),
+        node_uuid: "n".into(),
+        status: InstanceStatus::Idle as i32,
+        updated_at_ms: 50_000,
+        ..Default::default()
+    };
+    assert!(!index.observe(4, 10, false, report.clone()).await.unwrap().0);
+    assert!(index.observe(4, 10, true, report.clone()).await.unwrap().0);
+    assert!(index.observe(4, 99, false, report.clone()).await.unwrap().0);
+    report.status = InstanceStatus::Terminating as i32;
+    assert!(
+        !index
+            .observe(4, 100, false, report.clone())
+            .await
+            .unwrap()
+            .0
+    );
+    assert_eq!(
+        index.get_instance("i").await.unwrap().unwrap().last_seen_ms,
+        10
+    );
+    report.updated_at_ms = 100;
+    assert!(
+        index
+            .observe(5, 101, false, report.clone())
+            .await
+            .unwrap()
+            .0
+    );
+    report.status = InstanceStatus::Running as i32;
+    assert!(!index.observe(6, 102, true, report).await.unwrap().0);
+    assert_eq!(
+        index.get_instance("i").await.unwrap().unwrap().last_seen_ms,
+        101
+    );
+}
+
+#[tokio::test]
+async fn retirement_can_arrive_before_first_observation() {
+    use super::RetirementReason::RuntimeStopped;
+    use crate::proto::sms::RetirementOutcome::*;
+    let index = InstanceExecutionIndex::default();
+    assert_eq!(
+        index
+            .retire("i", "t", "n", RuntimeStopped, 10)
+            .await
+            .unwrap(),
+        Applied
+    );
+    assert_eq!(
+        index
+            .retire("i", "t", "other", RuntimeStopped, 11)
+            .await
+            .unwrap(),
+        OwnerConflict
+    );
+    assert_eq!(
+        index
+            .retire("i", "t", "n", RuntimeStopped, 12)
+            .await
+            .unwrap(),
+        AlreadyRetired
+    );
+    let report = Instance {
+        instance_id: "i".into(),
+        task_id: "t".into(),
+        node_uuid: "n".into(),
+        status: InstanceStatus::Idle as i32,
+        ..Default::default()
+    };
+    assert_eq!(
+        index.observe(u64::MAX, 99, true, report).await.unwrap(),
+        (false, 10)
+    );
+    assert!(index.list_all_instances().await.unwrap().is_empty());
+}
 
 #[tokio::test]
 async fn get_instance_returns_latest_stored_instance() {
@@ -24,7 +106,7 @@ async fn get_instance_returns_latest_stored_instance() {
         bootstrapped: false,
     };
 
-    idx.upsert_instance_record(inst.clone()).await.unwrap();
+    idx.observe_instance(inst.clone()).await.unwrap();
 
     let stored = idx.get_instance("inst-1").await.unwrap().unwrap();
     assert_eq!(stored.instance_id, inst.instance_id);
@@ -35,7 +117,7 @@ async fn get_instance_returns_latest_stored_instance() {
 }
 
 #[tokio::test]
-async fn terminal_commit_removes_synthetic_rows_before_queries() {
+async fn execution_history_does_not_require_an_instance_report() {
     let idx = InstanceExecutionIndex::default();
     let running = Execution {
         execution_id: "exe-synthetic-1".to_string(),
@@ -57,7 +139,11 @@ async fn terminal_commit_removes_synthetic_rows_before_queries() {
         .get_instance(&running.instance_id)
         .await
         .unwrap()
-        .is_some());
+        .is_none());
+    assert_eq!(
+        idx.get_execution(&running.execution_id).await.unwrap(),
+        Some(running.clone())
+    );
 
     let terminal = Execution {
         status: ExecutionStatus::Failed as i32,
@@ -121,7 +207,7 @@ async fn delete_instance_removes_active_instance_and_blocks_stale_upsert() {
         bootstrapped: false,
     };
 
-    idx.upsert_instance_record(running.clone()).await.unwrap();
+    idx.observe_instance(running.clone()).await.unwrap();
 
     let (instances, _) = idx
         .list_task_instances("task-delete-1", 100, 10, "")
@@ -135,9 +221,33 @@ async fn delete_instance_removes_active_instance_and_blocks_stale_upsert() {
         ..running.clone()
     };
 
-    idx.tombstone_instance_record(&delete_payload.instance_id, &delete_payload.task_id, 200)
-        .await
-        .unwrap();
+    use super::RetirementReason::*;
+    use crate::proto::sms::RetirementOutcome::*;
+    for (reason, now, expected) in [
+        (OwnerDeletedUnconfirmed, 200, Applied),
+        (RuntimeStopped, 201, Applied),
+        (RuntimeStopped, 202, AlreadyRetired),
+    ] {
+        assert_eq!(
+            idx.retire(
+                &delete_payload.instance_id,
+                &delete_payload.task_id,
+                &running.node_uuid,
+                reason,
+                now
+            )
+            .await
+            .unwrap(),
+            expected
+        );
+    }
+    for clock in [150, 200, 300] {
+        let late = Instance {
+            updated_at_ms: clock,
+            ..running.clone()
+        };
+        assert_eq!(idx.observe_instance(late).await.unwrap(), (false, 200));
+    }
 
     assert!(idx.get_instance("inst-delete-1").await.unwrap().is_none());
     let (instances, _) = idx
@@ -152,9 +262,7 @@ async fn delete_instance_removes_active_instance_and_blocks_stale_upsert() {
         ..running
     };
 
-    idx.upsert_instance_record(stale_running.clone())
-        .await
-        .unwrap();
+    idx.observe_instance(stale_running.clone()).await.unwrap();
 
     assert!(idx.get_instance("inst-delete-1").await.unwrap().is_none());
     let (instances, _) = idx
@@ -208,7 +316,7 @@ async fn list_executions_uses_started_at_index_for_pagination() {
 }
 
 #[tokio::test]
-async fn terminal_execution_removes_synthetic_instance_projection() {
+async fn late_running_report_cannot_reopen_terminal_execution() {
     let idx = InstanceExecutionIndex::default();
     let running = Execution {
         execution_id: "exe-synth".to_string(),
@@ -227,14 +335,7 @@ async fn terminal_execution_removes_synthetic_instance_projection() {
 
     idx.upsert_execution_record(running.clone()).await.unwrap();
 
-    let stored = idx.get_instance("inst-synth").await.unwrap().unwrap();
-    assert_eq!(
-        stored
-            .metadata
-            .get(SYNTHETIC_EXECUTION_INSTANCE_METADATA_KEY)
-            .map(String::as_str),
-        Some("true")
-    );
+    assert!(idx.get_instance("inst-synth").await.unwrap().is_none());
 
     let failed = Execution {
         status: ExecutionStatus::Failed as i32,
@@ -244,6 +345,16 @@ async fn terminal_execution_removes_synthetic_instance_projection() {
     };
 
     idx.upsert_execution_record(failed.clone()).await.unwrap();
+    assert_eq!(
+        idx.upsert_execution_record(Execution {
+            updated_at_ms: 140,
+            ..running
+        })
+        .await
+        .unwrap(),
+        (false, 130)
+    );
+    assert_eq!(idx.get_execution("exe-synth").await.unwrap(), Some(failed));
 
     assert!(idx.get_instance("inst-synth").await.unwrap().is_none());
     let (instances, _) = idx
@@ -254,7 +365,7 @@ async fn terminal_execution_removes_synthetic_instance_projection() {
 }
 
 #[tokio::test]
-async fn terminal_execution_clears_current_execution_for_reported_instance() {
+async fn terminal_execution_preserves_entire_node_observation() {
     let idx = InstanceExecutionIndex::default();
     let reported = Instance {
         instance_id: "inst-reported".to_string(),
@@ -268,7 +379,7 @@ async fn terminal_execution_clears_current_execution_for_reported_instance() {
         metadata: std::collections::HashMap::new(),
         bootstrapped: false,
     };
-    idx.upsert_instance_record(reported.clone()).await.unwrap();
+    idx.observe_instance(reported.clone()).await.unwrap();
 
     let completed = Execution {
         execution_id: "exe-reported".to_string(),
@@ -290,13 +401,16 @@ async fn terminal_execution_clears_current_execution_for_reported_instance() {
         .unwrap();
 
     let stored = idx.get_instance("inst-reported").await.unwrap().unwrap();
-    assert!(stored.current_execution_id.is_empty());
+    assert_eq!(stored, reported);
     let (instances, _) = idx
         .list_task_instances("task-reported", 120, 10, "")
         .await
         .unwrap();
     assert_eq!(instances.len(), 1);
-    assert!(instances[0].current_execution_id.is_empty());
+    assert_eq!(
+        instances[0].current_execution_id,
+        reported.current_execution_id
+    );
 }
 
 #[tokio::test]
@@ -317,7 +431,7 @@ async fn list_task_instances_keeps_full_active_projection_beyond_previous_cap() 
             metadata: std::collections::HashMap::new(),
             bootstrapped: false,
         };
-        idx.upsert_instance_record(inst.clone()).await.unwrap();
+        idx.observe_instance(inst.clone()).await.unwrap();
     }
 
     let mut page_token = String::new();

@@ -1,6 +1,5 @@
 //! Admission and retirement of registered runtime instances.
 //! 已注册运行时实例的执行接纳与摘除。
-use super::local_instance_status_to_sms;
 use super::{
     ExecutionCompletionEvent, ExecutionError, ExecutionResult, InstanceStatus,
     RuntimeExecutionStatus, StopCause, TaskExecutionManager, TaskInstance,
@@ -21,7 +20,7 @@ impl TaskExecutionManager {
             });
         }
         let status = instance.status();
-        if status != InstanceStatus::Running {
+        if status != InstanceStatus::Serving {
             return Err(ExecutionError::RuntimeError {
                 message: format!(
                     "Instance {} is not runnable for execution start (status: {:?})",
@@ -64,7 +63,7 @@ impl TaskExecutionManager {
             StopCause::Destroy(reason) => (RuntimeExecutionStatus::Cancelled, reason.clone()),
             StopCause::Failure(reason) => (RuntimeExecutionStatus::Failed, Some(reason.clone())),
         };
-        instance.set_status(InstanceStatus::Stopping);
+        instance.begin_stop();
         super::super::host_api::termination::register_instance_destruction_request(
             id,
             -libc::ECANCELED,
@@ -92,7 +91,7 @@ impl TaskExecutionManager {
                 ),
             })?;
         runtime.stop_instance(instance).await?;
-        instance.set_status(InstanceStatus::Stopped);
+        instance.confirm_stopped();
         // Native stop succeeded. Finish even if the runtime never sends its callback.
         // 原生停止已成功，即使运行时不再回调，也要让执行收尾。
         for execution_id in active {
@@ -107,17 +106,10 @@ impl TaskExecutionManager {
                 runtime_metadata: Default::default(),
             });
         }
+        self.sms_reporter.remember_stop(instance.task_id(), id);
         self.unregister_stopped_instance(instance).await?;
         drop(retirement);
-        // The SMS cleanup is best effort and does not own the local admission lock.
-        // SMS 清理是尽力而为的操作，不占用本地接纳锁。
-        if let Err(error) = self
-            .sms_reporter
-            .delete_instance_via_sms(instance.task_id(), id)
-            .await
-        {
-            tracing::warn!(instance_id=%id,task_id=%instance.task_id(),%error,"failed to delete instance record from SMS");
-        }
+        self.sms_reporter.confirm_stop(instance.task_id(), id).await;
         tracing::info!(instance_id=%id,"Stopped instance");
         Ok(())
     }
@@ -126,17 +118,6 @@ impl TaskExecutionManager {
         &self,
         instance: &Arc<TaskInstance>,
     ) -> ExecutionResult<()> {
-        let ts_ms = chrono::Utc::now().timestamp_millis();
-        let current_execution_id = instance.current_execution_id().unwrap_or_default();
-        self.sms_reporter.report_instance(
-            instance.task_id().to_string(),
-            instance.id().to_string(),
-            current_execution_id,
-            ts_ms,
-            local_instance_status_to_sms(&instance.status()) as i32,
-            instance.is_bootstrapped(),
-        );
-
         crate::spearlet::execution::host_api::termination::clear_instance_destruction_request(
             instance.id(),
         );
@@ -174,6 +155,7 @@ impl TaskExecutionManager {
     }
 
     pub(super) async fn process_health_checks_once(&self) {
+        self.sms_reporter.retry_stops().await;
         for instance in self.list_instances() {
             let retry = instance.retirement.lock().await.clone();
             if let Some(cause) = retry {
@@ -188,6 +170,7 @@ impl TaskExecutionManager {
             {
                 match runtime.health_check(&instance).await {
                     Ok(true) => {
+                        instance.set_health_status(super::HealthStatus::Healthy);
                         instance.update_metrics(|m| {
                             m.health_check_successes = m.health_check_successes.saturating_add(1);
                             m.health_check_failures = 0;
@@ -199,7 +182,7 @@ impl TaskExecutionManager {
                         if retirement.is_some() {
                             continue;
                         }
-                        instance.set_status(InstanceStatus::Unhealthy);
+                        instance.set_health_status(super::HealthStatus::Unhealthy);
                         instance.update_metrics(|m| {
                             m.health_check_failures = m.health_check_failures.saturating_add(1);
                             m.last_health_check_time = Some(SystemTime::now());

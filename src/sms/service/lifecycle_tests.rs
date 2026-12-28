@@ -1,7 +1,7 @@
 //! RPC completion and the lifecycle effects visible to callers.
 //! 验证 RPC 返回及调用方可见的生命周期变化。
 use super::*;
-use crate::proto::sms::{DeleteInstanceRequest, InstanceStatus, SendMailboxMessageRequest};
+use crate::proto::sms::{Instance, InstanceStatus, RetireInstanceRequest, SendMailboxMessageRequest};
 
 /// Acknowledged node transitions must already be reflected in task placement.
 /// 节点状态变化得到确认时，任务分配应已体现这次变化。
@@ -115,7 +115,7 @@ async fn instance_deletion_orphans_mailbox_only_after_accepted_commit() {
     };
     service
         .instance_execution_index
-        .upsert_instance_record(instance.clone())
+        .observe_instance(instance.clone())
         .await
         .unwrap();
     let message = || SendMailboxMessageRequest {
@@ -126,16 +126,18 @@ async fn instance_deletion_orphans_mailbox_only_after_accepted_commit() {
         ..Default::default()
     };
     let stale = service
-        .delete_instance(Request::new(DeleteInstanceRequest {
+        .retire_instance(Request::new(RetireInstanceRequest {
             instance_id: instance.instance_id.clone(),
             task_id: instance.task_id.clone(),
-            deleted_at_ms: 99,
+            node_uuid: "other".into(),
         }))
         .await
         .unwrap()
         .into_inner();
-    assert!(!stale.accepted);
-    assert_eq!(stale.stored_updated_at_ms, 100);
+    assert_eq!(
+        stale.outcome(),
+        crate::proto::sms::RetirementOutcome::OwnerConflict
+    );
     let sent = service
         .mailbox_service
         .send_message(message())
@@ -143,33 +145,42 @@ async fn instance_deletion_orphans_mailbox_only_after_accepted_commit() {
         .unwrap();
     assert_eq!(sent.seq, 1);
     let deleted = service
-        .delete_instance(Request::new(DeleteInstanceRequest {
+        .retire_instance(Request::new(RetireInstanceRequest {
             instance_id: instance.instance_id.clone(),
             task_id: instance.task_id.clone(),
-            deleted_at_ms: 101,
+            node_uuid: instance.node_uuid.clone(),
         }))
         .await
         .unwrap()
         .into_inner();
-    assert!(deleted.accepted);
+    assert_eq!(
+        deleted.outcome(),
+        crate::proto::sms::RetirementOutcome::Applied
+    );
     assert!(service
         .instance_execution_index
         .get_instance(&instance.instance_id)
         .await
         .unwrap()
         .is_none());
-    // Reappearance must not hide a missing orphan marker from the deletion RPC.
-    // 重新出现的实例不能掩盖删除 RPC 漏写 orphan 标记的问题。
+    // Verify the marker independently of a rejected attempt to revive its owner.
+    // 独立验证邮箱标记，不依赖已经被拒绝的实例复活。
     let mut renewed = instance;
     renewed.updated_at_ms = 102;
-    service
+    let (accepted, _) = service
         .instance_execution_index
-        .upsert_instance_record(renewed)
+        .observe_instance(renewed)
         .await
         .unwrap();
+    assert!(!accepted);
+    assert!(!service
+        .mailbox_service
+        .mark_mailbox_orphaned("agent/mailbox-owner")
+        .await
+        .unwrap());
     assert!(matches!(
         service.mailbox_service.send_message(message()).await,
-        Err(crate::sms::services::error::SmsError::Conflict(_))
+        Err(crate::sms::services::error::SmsError::NotFound(_))
     ));
     let stored = service
         .mailbox_service

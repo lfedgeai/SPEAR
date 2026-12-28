@@ -12,7 +12,7 @@
 
 1. 删除请求持有 Project 成员锁和 Task registry 锁，读取当前持久快照，记录 `Deleting`、零期望副本、原因/时间及可选 force 元数据。
 2. 移除期望分配并尝试主动收尾。force 不绕过活跃实例保护。
-3. 完成操作在收口 running execution **之前**检查删除意图。正常 Task 返回 `NotDeleting`，不触碰 execution；执行收口后，仍新鲜的活跃实例使删除保持 pending。
+3. 完成操作持注册表锁检查删除意图及全部已登记成员。只要还有新鲜成员（含启动中、退出中），就保持待删除，不修改执行历史。
 4. 写入 `task:deletion_cleanup:{id}`，删除 endpoint/快照，调用 KV `sync`，随后才允许释放 Object consumer 保护。
 5. 删除 registry 并释放 consumer。快照持久删除后只向前清理：consumer 释放失败不会恢复 Task。
 6. 删除运行态、将 Task Mailbox 标记为孤立并移除分配。所有清理成功后才删除清理标记。
@@ -41,7 +41,7 @@ consumer 释放可能部分提交或结果不确定。快照缺失的持久化�
 
 ## 验证
 
-[独立生命周期测试](../src/sms/tasks/lifecycle/tests.rs) 使用真实协作者，在存储边界注入故障，覆盖删除意图检查、幂等、迟到观测、结果合并、部分删除、sync 失败、consumer 释放重试，以及取消后仍持锁。[既有 RPC 测试](../src/sms/task_status_test.rs) 覆盖活跃实例、执行收口、synthetic instance 清理、重启和周期补偿。资源测试区分标识符实际长度与 String 预留容量，不代表进程整体内存上限。
+[生命周期测试](../src/sms/tasks/lifecycle/tests.rs)覆盖部分删除、重启、清理重试与取消。[RPC 测试](../src/sms/task_status_test.rs)验证执行历史独立于成员关系，在删除后仍保留。已确认停机与未确认摘除的区别见[实例退出说明](instance-retirement-design-zh.md)。
 
 定向验证通过 292 条 Rust 测试和 130 条继承前端测试。正式报告登记 392 条不同的继承/新增用例，其中本轮新增 10 条、修改 4 条。首次运行发现新 worker 使三条资源测试的计量前提失效；隔离构造器后台循环并预热实际 RPC 后通过，没有放宽精确分配量或响应断言。未测量行覆盖率。
 

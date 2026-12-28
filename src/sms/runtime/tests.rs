@@ -173,7 +173,7 @@ async fn locked_index_releases_metadata_after_failed_open() {
 #[cfg(feature = "rocksdb")]
 #[tokio::test]
 async fn index_config_reopens_records_and_preserves_unrelated_data() {
-    use crate::proto::sms::{Execution, ExecutionStatus};
+    use crate::proto::sms::{Execution, ExecutionStatus, Instance, InstanceStatus};
     let disk = tempfile::tempdir().unwrap();
     let mut config = SmsConfig::default();
     config.database.db_type = "memory".into();
@@ -197,6 +197,16 @@ async fn index_config_reopens_records_and_preserves_unrelated_data() {
         kv.put(&key, &b"keep\n".to_vec()).await.unwrap();
         let index = InstanceExecutionIndex::new(kv, 10, 1000);
         index.upsert_execution_record(record.clone()).await.unwrap();
+        // Only a node observation establishes membership, not an execution's instance ID.
+        // 只有节点观测能建立成员关系，执行引用的实例 ID 不会自动成为成员。
+        let observed = Instance {
+            instance_id: "observed".into(),
+            task_id: record.task_id.clone(),
+            node_uuid: record.node_uuid.clone(),
+            status: InstanceStatus::Idle as i32,
+            ..Default::default()
+        };
+        assert!(index.observe(1, 100, true, observed).await.unwrap().0);
     }
     let kv = open_kv(&selected).await.expect("fixture reopen");
     assert_eq!(kv.get(&key).await.unwrap(), Some(b"keep\n".to_vec()));
@@ -213,13 +223,7 @@ async fn index_config_reopens_records_and_preserves_unrelated_data() {
             .0,
         vec![record]
     );
-    assert_eq!(
-        index
-            .list_task_instances("task", 100, 10, "")
-            .await
-            .unwrap()
-            .0
-            .len(),
-        1
-    );
+    let (members, _) = index.list_task_instances("task", 100, 10, "").await.unwrap();
+    assert_eq!(members.len(), 1);
+    assert_eq!(members[0].instance_id, "observed");
 }

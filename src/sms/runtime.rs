@@ -148,6 +148,15 @@ pub(crate) async fn build_runtime_stores(
         .await
         .context("open SMS metadata KV")?;
     let index_kv = open_kv(&index_kv_cfg).await.context("open SMS index KV")?;
+    // Refuse old instance formats without touching execution history in this same store.
+    // 拒绝旧实例格式，不修改同库执行历史。
+    for prefix in ["instance:", "instance_tombstone:"] {
+        let range = crate::storage::kv::RangeOptions::new()
+            .start_key(prefix.to_string())
+            .end_key(format!("{prefix}\u{10ffff}"))
+            .limit(1);
+        anyhow::ensure!(index_kv.range(&range).await?.is_empty(), "legacy instance records require offline conversion; preserve execution history and user volumes");
+    }
     let stale_after_ms = (config.heartbeat_timeout as i64).saturating_mul(2_000);
     let instance_execution_index =
         Arc::new(InstanceExecutionIndex::new(index_kv, 1000, stale_after_ms));

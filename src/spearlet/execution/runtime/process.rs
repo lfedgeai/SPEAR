@@ -16,7 +16,7 @@ use crate::spearlet::execution::{
         MonitoringConfig, MonitoringService, SpearMessage,
     },
     instance::{InstanceConfig, InstanceResourceLimits, TaskInstance},
-    ExecutionError, ExecutionResult, InstanceStatus,
+    ExecutionError, ExecutionResult,
 };
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -610,7 +610,6 @@ impl Runtime for ProcessRuntime {
         };
 
         instance.set_runtime_handle(Arc::new(process_handle));
-        instance.set_status(InstanceStatus::Ready);
 
         Ok(instance)
     }
@@ -621,7 +620,6 @@ impl Runtime for ProcessRuntime {
             instance.id()
         );
         // Process is already started when created / 进程在创建时已经启动
-        instance.set_status(InstanceStatus::Running);
 
         // Get the secret that was generated during instance creation / 获取在实例创建时生成的secret
         let secret = instance
@@ -668,17 +666,27 @@ impl Runtime for ProcessRuntime {
                 message: "No process handle found".to_string(),
             })?;
 
-        instance.set_status(InstanceStatus::Stopping);
-
-        // Kill the process / 终止进程
-        self.kill_process_tree(handle.pid).await?;
-
-        // Wait for process to exit / 等待进程退出
-        if let Some(mut child) = handle.child.lock().await.take() {
-            let _ = timeout(Duration::from_secs(5), child.wait()).await;
+        // Keep the child for retry until wait confirms exit. / 等待确认退出前保留子进程句柄用于重试。
+        let mut slot = handle.child.lock().await;
+        if let Some(child) = slot.as_mut() {
+            if child
+                .try_wait()
+                .map_err(|e| ExecutionError::RuntimeError {
+                    message: e.to_string(),
+                })?
+                .is_none()
+            {
+                self.kill_process_tree(handle.pid).await?;
+                timeout(Duration::from_secs(5), child.wait())
+                    .await
+                    .map_err(|_| ExecutionError::ExecutionTimeout { timeout_ms: 5000 })?
+                    .map_err(|e| ExecutionError::RuntimeError {
+                        message: e.to_string(),
+                    })?;
+            }
+            slot.take();
         }
 
-        instance.set_status(InstanceStatus::Stopped);
         Ok(())
     }
 

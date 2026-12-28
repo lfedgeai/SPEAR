@@ -21,10 +21,7 @@ use super::{
     },
     scheduler::{InstanceScheduler, SchedulingPolicy},
     sms_reporter::{SmsExecutionArchiveWriter, SmsReporter},
-    sms_status_adapter::{
-        local_instance_status_to_sms, local_task_status_to_sms, observed_instance_status_to_sms,
-        runtime_execution_status_to_sms,
-    },
+    sms_status_adapter::{local_task_status_to_sms, runtime_execution_status_to_sms},
     task::{Task, TaskId},
     task_materializer::{
         fetch_sms_task, materialize_local_artifact_from_sms_task,
@@ -233,14 +230,7 @@ impl TaskExecutionManager {
     }
 
     fn report_instance_lifecycle_state_to_sms(&self, instance: &TaskInstance) {
-        self.sms_reporter.report_instance(
-            instance.task_id().to_string(),
-            instance.id().to_string(),
-            instance.current_execution_id().unwrap_or_default(),
-            chrono::Utc::now().timestamp_millis(),
-            local_instance_status_to_sms(&instance.status()) as i32,
-            instance.is_bootstrapped(),
-        );
+        self.sms_reporter.report_instance(instance);
     }
 
     /// Create a new task execution manager / 创建新的任务执行管理器

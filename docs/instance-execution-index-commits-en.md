@@ -8,12 +8,10 @@ The implementation is split into [models](../src/sms/instance_execution_index.rs
 
 ## Commit Contract
 
-- Accepted instance reports atomically store the record, clear its tombstone, and update task membership, including removal from the previous task.
-- Instance deletion atomically removes the record and membership and writes its tombstone.
-- Accepted execution reports atomically store the record, replace global and task history keys, update bounded recent history and its eviction watermark, and apply instance effects.
-- Execution deletion removes all its history indexes and current-instance effects in the same KV batch. Archive content deletion remains a separate operation, not a cross-storage transaction.
-- Older timestamps are rejected before any index changes. Equal timestamps retain the existing acceptance rule.
-- Synthetic instance timestamps come from the execution report, not replay time. Execution reports never replace a real instance's heartbeat or metadata. Terminal reports clear the matching current execution on real instances and tombstone synthetic instances.
+- Each node observation binds one immutable owner. A higher sequence advances the snapshot and SMS receipt time; an identical replay does not refresh it.
+- Retirement replaces the snapshot with a permanent terminal record and removes task membership in one batch. A later stop confirmation can strengthen evidence without changing the original retirement time.
+- Execution writes update only the record, global and task history, and bounded recent history. Deletion removes the same indexes without changing membership. Archive content deletion remains separate.
+- See [retirement and deployment](instance-retirement-design-en.md) before opening an existing durable index.
 
 ## Failure and Queries
 
@@ -28,6 +26,8 @@ Only the current wrapped recent-history payload is supported. No legacy-vector r
 The replay projectors, event-decoding index entry points, and checkpoint API are removed. Successful reporting no longer depends on event delivery. Public event publishing and the shared subscription service are also removed; see [public event transport retirement](event-transport-retirement-en.md).
 
 ## Verification
+
+The [runtime reopen test](../src/sms/runtime/tests.rs) checks that the configured RocksDB retains execution history and unrelated keys, while only explicitly observed instances appear in task membership after restart.
 
 [Behavior tests](../src/sms/instance_execution_index/tests.rs) preserve pagination, retention, full active membership, and terminal-instance contracts. [Durability tests](../src/sms/instance_execution_index/durability_tests.rs) cover rejected and unknown commits, cancellation, concurrent clones, stale reports, real-instance metadata, execution moves/deletes, read-only queries, and RocksDB reopen.
 

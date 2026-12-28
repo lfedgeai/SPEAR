@@ -49,14 +49,6 @@ impl TaskExecutionManager {
         log_next_seq: &mut u64,
     ) -> ExecutionResult<()> {
         self.bind_running_instance(instance, execution_id).await?;
-        self.sms_reporter.report_instance(
-            instance.task_id.clone(),
-            instance.id().to_string(),
-            execution_id.to_string(),
-            started_at_ms,
-            observed_instance_status_to_sms(&instance.status(), true) as i32,
-            instance.is_bootstrapped(),
-        );
         self.sms_reporter.report_execution(
             invocation_id.to_string(),
             instance.task_id.clone(),
@@ -152,7 +144,7 @@ impl TaskExecutionManager {
         let _ = self.archive_writer.finalize(execution_id).await;
     }
 
-    /// Report the final execution and instance state after completion. / 在完成后上报最终执行态与实例态。
+    /// Publish execution results independently of node heartbeats. / 上报执行结果，不代发实例心跳。
     pub(super) fn report_final_execution_state(
         &self,
         invocation_id: &str,
@@ -163,9 +155,6 @@ impl TaskExecutionManager {
         final_state: FinalExecutionState,
         started_at_ms: i64,
         completed_at_ms: i64,
-        current_execution_id: &str,
-        instance_status: i32,
-        instance_bootstrapped: bool,
         metadata: std::collections::HashMap<String, String>,
     ) {
         self.sms_reporter.report_execution(
@@ -178,14 +167,6 @@ impl TaskExecutionManager {
             started_at_ms,
             completed_at_ms,
             metadata,
-        );
-        self.sms_reporter.report_instance(
-            task_id.to_string(),
-            instance_id.to_string(),
-            current_execution_id.to_string(),
-            completed_at_ms,
-            instance_status,
-            instance_bootstrapped,
         );
     }
 

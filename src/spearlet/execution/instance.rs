@@ -18,24 +18,14 @@ pub type InstanceId = String;
 /// Instance status enumeration / Instance 状态枚举
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InstanceStatus {
-    /// Instance is being created / 正在创建 Instance
-    Creating,
     /// Instance is starting up / Instance 正在启动
     Starting,
-    /// Instance is ready to accept requests / Instance 准备接受请求
-    Ready,
-    /// Instance is currently processing requests / Instance 正在处理请求
-    Running,
-    /// Instance is busy (at capacity) / Instance 繁忙（达到容量上限）
-    Busy,
-    /// Instance is unhealthy / Instance 不健康
-    Unhealthy,
+    /// Ready to serve; activity and health are independent. / 可服务，忙闲与健康独立记录。
+    Serving,
     /// Instance is being stopped / 正在停止 Instance
     Stopping,
     /// Instance has stopped / Instance 已停止
     Stopped,
-    /// Instance encountered an error / Instance 遇到错误
-    Error(String),
 }
 
 /// Instance health status / Instance 健康状态
@@ -214,7 +204,7 @@ pub struct TaskInstance {
     /// Instance configuration / Instance 配置
     pub config: InstanceConfig,
     /// Current status / 当前状态
-    pub status: Arc<parking_lot::RwLock<InstanceStatus>>,
+    phase: parking_lot::RwLock<InstanceStatus>,
     /// Health status / 健康状态
     pub health_status: Arc<parking_lot::RwLock<HealthStatus>>,
     /// Instance metrics / Instance 指标
@@ -249,7 +239,7 @@ impl TaskInstance {
             retirement: tokio::sync::Mutex::new(None),
             task_id,
             config,
-            status: Arc::new(parking_lot::RwLock::new(InstanceStatus::Creating)),
+            phase: parking_lot::RwLock::new(InstanceStatus::Starting),
             health_status: Arc::new(parking_lot::RwLock::new(HealthStatus::Unknown)),
             metrics: Arc::new(parking_lot::RwLock::new(InstanceMetrics::default())),
             runtime_handle: Arc::new(parking_lot::RwLock::new(None)),
@@ -307,12 +297,29 @@ impl TaskInstance {
 
     /// Get current status / 获取当前状态
     pub fn status(&self) -> InstanceStatus {
-        self.status.read().clone()
+        self.phase.read().clone()
     }
 
-    /// Update status / 更新状态
-    pub fn set_status(&self, status: InstanceStatus) {
-        *self.status.write() = status;
+    /// Late readiness cannot reopen admission. / 迟到的就绪通知不能重新开放准入。
+    pub(super) fn mark_serving(&self) {
+        let mut phase = self.phase.write();
+        if *phase == InstanceStatus::Starting {
+            *phase = InstanceStatus::Serving;
+            *self.updated_at.write() = SystemTime::now();
+        }
+    }
+
+    pub(super) fn begin_stop(&self) {
+        let mut phase = self.phase.write();
+        if *phase != InstanceStatus::Stopped {
+            *phase = InstanceStatus::Stopping;
+            *self.updated_at.write() = SystemTime::now();
+        }
+    }
+
+    /// Record native stop evidence, not a health failure. / 只记录原生停机事实，不从健康失败推断。
+    pub(super) fn confirm_stopped(&self) {
+        *self.phase.write() = InstanceStatus::Stopped;
         *self.updated_at.write() = SystemTime::now();
     }
 
@@ -385,13 +392,11 @@ impl TaskInstance {
 
     /// Check if instance is ready to accept requests / 检查实例是否准备接受请求
     pub fn is_ready(&self) -> bool {
-        matches!(
-            self.status(),
-            InstanceStatus::Ready | InstanceStatus::Running
-        ) && matches!(
-            self.health_status(),
-            HealthStatus::Healthy | HealthStatus::Unknown
-        )
+        matches!(self.status(), InstanceStatus::Serving)
+            && matches!(
+                self.health_status(),
+                HealthStatus::Healthy | HealthStatus::Unknown
+            )
     }
 
     /// Check if instance is at capacity / 检查实例是否达到容量上限
@@ -403,10 +408,6 @@ impl TaskInstance {
     /// Check if instance is healthy / 检查实例是否健康
     pub fn is_healthy(&self) -> bool {
         matches!(self.health_status(), HealthStatus::Healthy)
-            && !matches!(
-                self.status(),
-                InstanceStatus::Error(_) | InstanceStatus::Unhealthy
-            )
     }
 
     /// Get instance load (0.0 to 1.0) / 获取实例负载（0.0 到 1.0）
@@ -530,7 +531,15 @@ mod tests {
         let instance = TaskInstance::new("task-123".to_string(), config);
         assert!(instance.id.starts_with("inst-"));
         assert_eq!(instance.task_id, "task-123");
-        assert_eq!(instance.status(), InstanceStatus::Creating);
+        assert_eq!(instance.status(), InstanceStatus::Starting);
+        instance.mark_serving();
+        instance.begin_stop();
+        instance.mark_serving();
+        assert_eq!(instance.status(), InstanceStatus::Stopping);
+        instance.confirm_stopped();
+        instance.begin_stop();
+        instance.mark_serving();
+        assert_eq!(instance.status(), InstanceStatus::Stopped);
         assert_eq!(instance.health_status(), HealthStatus::Unknown);
     }
 

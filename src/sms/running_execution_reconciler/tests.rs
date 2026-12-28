@@ -1,7 +1,7 @@
 //! Domain integration contracts / 领域集成契约。
 
 use super::*;
-use crate::proto::sms::InstanceStatus;
+use crate::proto::sms::{InstanceStatus, TaskStatus};
 use crate::sms::task_repository::TaskRepository;
 use crate::sms::tasks::TaskRegistry as TaskRegistryImpl;
 use crate::storage::kv::MemoryKvStore;
@@ -63,12 +63,14 @@ async fn reconciles_running_execution_when_instance_is_missing() {
         .upsert_execution_record(build_running_execution("exe-1", "inst-1", now_ms))
         .await
         .expect("execution upsert should succeed");
-    // Reporting now creates the synthetic instance atomically; remove it explicitly.
-    // 上报现在会原子创建派生实例，因此显式移除以构造缺失场景。
-    index
-        .tombstone_instance_record("inst-1", "task-1", now_ms)
-        .await
-        .unwrap();
+    assert_eq!(
+        reconcile_stale_running_executions(&index, &task_registry, &task_repository, now_ms)
+            .await
+            .unwrap()
+            .reconciled,
+        0
+    );
+    let now_ms = now_ms + index.stale_after_ms();
 
     let result =
         reconcile_stale_running_executions(&index, &task_registry, &task_repository, now_ms)
@@ -99,7 +101,7 @@ async fn keeps_running_execution_when_instance_is_fresh_and_current() {
         task_registry_with_task(Some(TaskStatus::Active as i32)).await;
     let now_ms = 1_000_000;
     index
-        .upsert_instance_record(Instance {
+        .observe_instance(Instance {
             instance_id: "inst-1".to_string(),
             task_id: "task-1".to_string(),
             node_uuid: "node-1".to_string(),
@@ -156,8 +158,8 @@ async fn reconciliation_allocation_ignores_unrelated_task_snapshots() {
             .upsert_execution_record(execution.clone())
             .await
             .unwrap();
-        // The synthetic instance is still fresh within the existing stale window.
-        // 派生实例仍在既有新鲜度窗口内。
+        // A first observation can still arrive within the stale window.
+        // 在新鲜度窗口内，首次实例观测仍可能到达。
         let demand = list_running_executions(&index).await.unwrap().len();
         let sizing = snapshots.list_tasks().await.unwrap().len();
         reconcile_stale_running_executions(&index, &registry, &snapshots, now)
@@ -203,7 +205,7 @@ async fn reconciles_running_execution_when_instance_is_not_current_anymore() {
     let now_ms = 1_000_000;
     let later_ms = now_ms + 180_000;
     index
-        .upsert_instance_record(Instance {
+        .observe_instance(Instance {
             instance_id: "inst-1".to_string(),
             task_id: "task-1".to_string(),
             node_uuid: "node-1".to_string(),
@@ -250,7 +252,7 @@ async fn reconciles_running_execution_when_instance_is_inactive() {
         task_registry_with_task(Some(TaskStatus::Active as i32)).await;
     let now_ms = 1_000_000;
     index
-        .upsert_instance_record(Instance {
+        .observe_instance(Instance {
             instance_id: "inst-1".to_string(),
             task_id: "task-1".to_string(),
             node_uuid: "node-1".to_string(),
@@ -326,13 +328,13 @@ async fn reconciles_running_execution_when_task_is_missing() {
 }
 
 #[tokio::test]
-async fn reconciles_running_execution_when_task_is_deleting() {
+async fn keeps_current_running_execution_when_task_is_deleting() {
     let index = InstanceExecutionIndex::default();
     let (task_registry, task_repository) =
         task_registry_with_task(Some(TaskStatus::Deleting as i32)).await;
     let now_ms = 1_000_000;
     index
-        .upsert_instance_record(Instance {
+        .observe_instance(Instance {
             instance_id: "inst-1".to_string(),
             task_id: "task-1".to_string(),
             node_uuid: "node-1".to_string(),
@@ -361,14 +363,10 @@ async fn reconciles_running_execution_when_task_is_deleting() {
         .expect("get should succeed")
         .expect("execution should exist");
 
-    assert_eq!(result.reconciled, 1);
-    assert_eq!(execution.status, ExecutionStatus::Failed as i32);
+    assert_eq!(result.reconciled, 0);
     assert_eq!(
-        execution
-            .metadata
-            .get("stale_running_reason")
-            .map(String::as_str),
-        Some("task_deleting")
+        execution,
+        build_running_execution("exe-1", "inst-1", now_ms)
     );
 }
 
@@ -417,31 +415,19 @@ async fn deletion_reconciliation_preserves_terminal_record_in_both_orders() {
             .upsert_execution_record(running.clone())
             .await
             .unwrap();
-        assert_eq!(
-            index
-                .get_instance("inst-1")
-                .await
-                .unwrap()
-                .unwrap()
-                .metadata
-                .get("synthetic_execution_projection")
-                .map(String::as_str),
-            Some("true")
-        );
-
-        let reason = if periodic_first {
-            "task_deleting"
-        } else {
-            "task_deleted"
-        };
-        let mut expected = running;
+        assert!(index.get_instance("inst-1").await.unwrap().is_none());
+        let completed_at = now_ms + i64::from(periodic_first);
+        let mut expected = running.clone();
         expected.status = ExecutionStatus::Failed as i32;
-        expected.completed_at_ms = now_ms;
-        expected.updated_at_ms = now_ms;
+        expected.completed_at_ms = completed_at;
+        expected.updated_at_ms = completed_at;
         expected.metadata = std::collections::HashMap::from([
             ("stale_running_reconciled".into(), "true".into()),
-            ("stale_running_reason".into(), reason.into()),
-            ("stale_running_reconciled_at_ms".into(), "1000000".into()),
+            ("stale_running_reason".into(), "task_deleted".into()),
+            (
+                "stale_running_reconciled_at_ms".into(),
+                completed_at.to_string(),
+            ),
         ]);
 
         for (step, periodic) in [periodic_first, !periodic_first].into_iter().enumerate() {
@@ -463,14 +449,18 @@ async fn deletion_reconciliation_preserves_terminal_record_in_both_orders() {
                 .await
             }
             .unwrap();
-            let expected_count = usize::from(step == 0);
+            let expected_count = usize::from(step == 0 || !periodic);
             assert_eq!(result.scanned_running, expected_count);
-            assert_eq!(result.reconciled, expected_count);
+            assert_eq!(result.reconciled, usize::from(!periodic));
             // Compare the full record: the second pass must not rewrite timestamps or metadata.
             // 比较完整记录：第二次扫描不得改写时间戳或元数据。
             assert_eq!(
                 index.get_execution("exe-1").await.unwrap(),
-                Some(expected.clone())
+                Some(if periodic && step == 0 {
+                    running.clone()
+                } else {
+                    expected.clone()
+                })
             );
             assert!(index.get_instance("inst-1").await.unwrap().is_none());
         }

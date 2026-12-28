@@ -1,9 +1,8 @@
 //! Rendezvous between runtime notification and the invocation returning Running.
 //! 将运行时完成通知与调用返回 Running 两个时点配对。
 use super::{
-    enrich_final_metadata, observed_instance_status_to_sms, stringify_runtime_metadata,
-    ExecutionCompletionEvent, ExecutionPublicStatus, FinalExecutionState, InflightAsyncExecution,
-    TaskExecutionManager,
+    enrich_final_metadata, stringify_runtime_metadata, ExecutionCompletionEvent,
+    ExecutionPublicStatus, FinalExecutionState, InflightAsyncExecution, TaskExecutionManager,
 };
 use dashmap::{mapref::entry::Entry, DashMap};
 use std::{collections::HashMap, time::SystemTime};
@@ -137,22 +136,12 @@ impl TaskExecutionManager {
             ev.duration_ms,
             ev.error_message.as_deref(),
         );
-        let (instance_status, instance_bootstrapped) = self
-            .instances
-            .get(inflight_execution.instance.id())
-            .map(|instance| {
-                if ExecutionPublicStatus::from_public_str(final_state.public_status).is_successful()
-                    && inflight_execution.function_name
-                        == crate::spearlet::execution::DEFAULT_ENTRY_FUNCTION_NAME
-                {
-                    instance.set_bootstrapped(true);
-                }
-                (
-                    observed_instance_status_to_sms(&instance.status(), false) as i32,
-                    instance.is_bootstrapped(),
-                )
-            })
-            .unwrap_or((crate::proto::sms::InstanceStatus::Unknown as i32, false));
+        if ExecutionPublicStatus::from_public_str(final_state.public_status).is_successful()
+            && inflight_execution.function_name
+                == crate::spearlet::execution::DEFAULT_ENTRY_FUNCTION_NAME
+        {
+            inflight_execution.instance.set_bootstrapped(true);
+        }
         self.report_final_execution_state(
             &inflight_execution.invocation_id,
             &inflight_execution.task_id,
@@ -162,9 +151,6 @@ impl TaskExecutionManager {
             final_state,
             inflight_execution.started_at_ms,
             ev.completed_at_ms,
-            "",
-            instance_status,
-            instance_bootstrapped,
             metadata.clone(),
         );
         metadata

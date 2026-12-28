@@ -185,7 +185,7 @@ impl TaskPoolState {
         self.instances
             .iter()
             .find(|instance| {
-                instance.status() == InstanceStatus::Running
+                instance.status() == InstanceStatus::Serving
                     && instance.is_healthy()
                     && instance.is_ready()
                     && !instance.is_at_capacity()
@@ -222,9 +222,11 @@ impl TaskPoolState {
         let (active, idle, failed) = self.instances.iter().fold((0, 0, 0), |(a, i, f), inst| {
             let metrics = inst.get_metrics();
             match inst.status() {
-                InstanceStatus::Running if metrics.active_requests > 0 => (a + 1, i, f),
-                InstanceStatus::Running => (a, i + 1, f),
-                InstanceStatus::Error(_) | InstanceStatus::Unhealthy => (a, i, f + 1),
+                _ if inst.health_status() == super::instance::HealthStatus::Unhealthy => {
+                    (a, i, f + 1)
+                }
+                InstanceStatus::Serving if metrics.active_requests > 0 => (a + 1, i, f),
+                InstanceStatus::Serving => (a, i + 1, f),
                 _ => (a, i, f),
             }
         });
@@ -437,6 +439,7 @@ impl InstancePool {
 
         // Start the instance / 启动实例
         runtime.start_instance(&instance).await?;
+        instance.mark_serving();
 
         // Add to pool / 添加到池
         self.add_instance_to_pool(task, instance.clone()).await?;
@@ -544,11 +547,13 @@ impl InstancePool {
 
                 for instance in instances_to_stop {
                     if let Some(runtime) = self.runtimes.get(&instance.config.runtime_type) {
+                        instance.begin_stop();
                         if let Err(e) = runtime.stop_instance(&instance).await {
                             warn!("Failed to stop instance during scale down: {}", e);
                             continue;
                         }
 
+                        instance.confirm_stopped();
                         self.remove_instance_from_pool(task_id, &instance.id().to_string())
                             .await?;
                         let instance_id = instance.id().to_string();
@@ -620,12 +625,15 @@ impl InstancePool {
 
         for instance in all_instances {
             if let Some(runtime) = self.runtimes.get(&instance.config.runtime_type) {
+                instance.begin_stop();
                 if let Err(e) = runtime.stop_instance(&instance).await {
                     warn!(
                         "Failed to stop instance {} during shutdown: {}",
                         instance.id(),
                         e
                     );
+                } else {
+                    instance.confirm_stopped();
                 }
             }
         }
@@ -724,7 +732,7 @@ impl InstancePool {
                 if let Some(runtime) = self.runtimes.get(&instance.config.runtime_type) {
                     if let Err(e) = runtime.health_check(&instance).await {
                         warn!("Health check failed for instance {}: {}", instance.id(), e);
-                        instance.set_status(InstanceStatus::Error(e.to_string()));
+                        instance.set_health_status(super::instance::HealthStatus::Unhealthy);
                     }
                 }
             }
@@ -803,11 +811,13 @@ impl InstancePool {
 
             for (task_id, instance) in instances_to_cleanup {
                 if let Some(runtime) = self.runtimes.get(&instance.config.runtime_type) {
+                    instance.begin_stop();
                     if let Err(e) = runtime.stop_instance(&instance).await {
                         warn!("Failed to cleanup idle instance {}: {}", instance.id(), e);
                         continue;
                     }
 
+                    instance.confirm_stopped();
                     let instance_id = instance.id().to_string();
                     if let Err(e) = self.remove_instance_from_pool(&task_id, &instance_id).await {
                         warn!("Failed to remove instance from pool: {}", e);

@@ -11,8 +11,8 @@ impl InstanceExecutionIndex {
         let _guard = self.ready().await?;
         let mut out = Vec::new();
         for pair in self.kv.scan_prefix(INSTANCE_KEY_PREFIX).await? {
-            let rec: StoredInstanceRecord = serialization::deserialize(&pair.value)?;
-            out.push(proto_instance_from_stored(rec));
+            let rec: InstanceRecord = serialization::deserialize(&pair.value)?;
+            out.extend(rec.present());
         }
         out.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms));
         Ok(out)

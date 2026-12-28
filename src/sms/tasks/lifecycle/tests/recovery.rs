@@ -68,13 +68,72 @@ async fn durable_absence_and_cleanup_intent_survive_rocksdb_reopen() {
 }
 
 #[tokio::test]
+async fn fresh_starting_member_blocks_deletion_but_stale_peers_retire_unconfirmed() {
+    use crate::proto::sms::{Instance, InstanceStatus, RetirementOutcome};
+    use crate::sms::instance_execution_index::RetirementReason::*;
+    let (app, _root) = fixture(Arc::new(MemoryKvStore::new())).await;
+    seed(&app, TaskStatus::Deleting).await;
+    let now = chrono::Utc::now().timestamp_millis();
+    for (node, seen, status) in [
+        ("old", 1, InstanceStatus::Terminating),
+        ("fresh", now, InstanceStatus::Unknown),
+    ] {
+        app.index
+            .observe(
+                1,
+                seen,
+                true,
+                Instance {
+                    instance_id: node.into(),
+                    node_uuid: node.into(),
+                    task_id: "task".into(),
+                    status: status as i32,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    assert!(matches!(
+        app.complete_deletion("task".into()).await.unwrap(),
+        DeletionCompletion::Pending(1)
+    ));
+    app.index
+        .retire("fresh", "task", "fresh", RuntimeStopped, now)
+        .await
+        .unwrap();
+    assert!(app
+        .complete_deletion("task".into())
+        .await
+        .unwrap()
+        .is_complete());
+    assert!(app.index.list_all_instances().await.unwrap().is_empty());
+    // A late proof upgrades unconfirmed retirement without restoring membership.
+    // 迟到的停机证明可补全未确认摘除，但不会恢复成员。
+    assert_eq!(
+        app.index
+            .retire("old", "task", "old", RuntimeStopped, now + 1)
+            .await
+            .unwrap(),
+        RetirementOutcome::Applied
+    );
+    assert_eq!(
+        app.index
+            .retire("old", "task", "old", RuntimeStopped, now + 2)
+            .await
+            .unwrap(),
+        RetirementOutcome::AlreadyRetired
+    );
+}
+
+#[tokio::test]
 async fn force_request_does_not_bypass_active_instance_protection() {
     use crate::proto::sms::{Instance, InstanceStatus};
     let (app, _root) = fixture(Arc::new(MemoryKvStore::new())).await;
     seed(&app, TaskStatus::Registered).await;
     let now = chrono::Utc::now().timestamp_millis();
     app.index
-        .upsert_instance_record(Instance {
+        .observe_instance(Instance {
             instance_id: "instance".into(),
             task_id: "task".into(),
             node_uuid: "node".into(),

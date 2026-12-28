@@ -23,14 +23,12 @@ mod test_kv;
 #[cfg(test)]
 mod tests;
 
-const INSTANCE_KEY_PREFIX: &str = "instance:";
-const INSTANCE_TOMBSTONE_KEY_PREFIX: &str = "instance_tombstone:";
+const INSTANCE_KEY_PREFIX: &str = "instance_member:";
 const EXECUTION_KEY_PREFIX: &str = "execution:";
 const IDX_EXECUTIONS_BY_STARTED_PREFIX: &str = "idx:executions:started_at:";
 const IDX_TASK_EXECUTIONS_BY_STARTED_PREFIX: &str = "idx:task_executions:";
 const IDX_TASK_ACTIVE_INSTANCES_PREFIX: &str = "idx:task_active_instances:";
 const IDX_INSTANCE_RECENT_EXECUTIONS_PREFIX: &str = "idx:instance_recent_executions:";
-const SYNTHETIC_EXECUTION_INSTANCE_METADATA_KEY: &str = "synthetic_execution_projection";
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 struct StoredLogRef {
@@ -52,6 +50,44 @@ struct StoredInstanceRecord {
     current_execution_id: String,
     metadata: HashMap<String, String>,
     bootstrapped: bool,
+}
+
+// The primary key remains after retirement; its owner can never be reassigned.
+// 成员摘除后保留主键，归属不得转移。
+#[derive(serde::Serialize, serde::Deserialize)]
+enum InstanceRecord {
+    Present {
+        snapshot: StoredInstanceRecord,
+        sequence: u64,
+        received: i64,
+    },
+    Retired {
+        task_id: String,
+        node_uuid: String,
+        retired_at: i64,
+        reason: RetirementReason,
+    },
+}
+
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq, Clone, Copy)]
+pub(crate) enum RetirementReason {
+    RuntimeStopped,
+    OwnerDeletedUnconfirmed,
+}
+
+impl InstanceRecord {
+    fn present(self) -> Option<Instance> {
+        match self {
+            Self::Present {
+                snapshot, received, ..
+            } => {
+                let mut instance = proto_instance_from_stored(snapshot);
+                instance.last_seen_ms = received;
+                Some(instance)
+            }
+            Self::Retired { .. } => None,
+        }
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
@@ -263,36 +299,6 @@ pub(crate) fn is_instance_active_and_fresh(
 
 fn parse_offset(token: &str) -> usize {
     token.parse::<usize>().unwrap_or(0)
-}
-
-fn synthetic_instance_from_execution(exe: &Execution, now_ms: i64) -> Instance {
-    let mut metadata = std::collections::HashMap::new();
-    metadata.insert(
-        SYNTHETIC_EXECUTION_INSTANCE_METADATA_KEY.to_string(),
-        "true".to_string(),
-    );
-    Instance {
-        instance_id: exe.instance_id.clone(),
-        task_id: exe.task_id.clone(),
-        node_uuid: exe.node_uuid.clone(),
-        status: InstanceStatus::Running as i32,
-        created_at_ms: 0,
-        updated_at_ms: now_ms,
-        last_seen_ms: now_ms,
-        current_execution_id: exe.execution_id.clone(),
-        metadata,
-        bootstrapped: false,
-    }
-}
-
-/// Recognize execution-backed projections consistently across read models.
-/// 在各读取模型中一致识别执行派生的实例投影。
-pub(crate) fn is_synthetic_execution_instance(inst: &Instance) -> bool {
-    inst.metadata
-        .get(SYNTHETIC_EXECUTION_INSTANCE_METADATA_KEY)
-        .map(|value| value == "true")
-        .unwrap_or(false)
-        || inst.created_at_ms == 0
 }
 
 pub fn make_default_log_ref(execution_id: &str) -> LogRef {

@@ -49,15 +49,10 @@ pub(super) fn local_task_status_to_sms(
 /// 将本地 instance 生命周期映射到 SMS instance 状态模型。
 pub(super) fn local_instance_status_to_sms(status: &LocalInstanceStatus) -> SmsInstanceStatus {
     match status {
-        LocalInstanceStatus::Creating | LocalInstanceStatus::Starting => SmsInstanceStatus::Unknown,
-        LocalInstanceStatus::Ready => SmsInstanceStatus::Idle,
-        LocalInstanceStatus::Running | LocalInstanceStatus::Busy => SmsInstanceStatus::Running,
-        LocalInstanceStatus::Unhealthy | LocalInstanceStatus::Stopping => {
-            SmsInstanceStatus::Terminating
-        }
-        LocalInstanceStatus::Stopped | LocalInstanceStatus::Error(_) => {
-            SmsInstanceStatus::Terminated
-        }
+        LocalInstanceStatus::Starting => SmsInstanceStatus::Unknown,
+        LocalInstanceStatus::Serving => SmsInstanceStatus::Idle,
+        LocalInstanceStatus::Stopping => SmsInstanceStatus::Terminating,
+        LocalInstanceStatus::Stopped => SmsInstanceStatus::Terminated,
     }
 }
 
@@ -67,7 +62,7 @@ pub(super) fn observed_instance_status_to_sms(
     status: &LocalInstanceStatus,
     has_current_execution: bool,
 ) -> SmsInstanceStatus {
-    if has_current_execution {
+    if has_current_execution && matches!(status, LocalInstanceStatus::Serving) {
         SmsInstanceStatus::Running
     } else {
         local_instance_status_to_sms(status)
@@ -89,7 +84,7 @@ mod tests {
     #[test]
     fn ready_instance_maps_to_idle_sms_status() {
         assert_eq!(
-            local_instance_status_to_sms(&LocalInstanceStatus::Ready),
+            local_instance_status_to_sms(&LocalInstanceStatus::Serving),
             SmsInstanceStatus::Idle
         );
     }

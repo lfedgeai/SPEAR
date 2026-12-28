@@ -75,6 +75,15 @@ async fn dashboard_http_reads_persisted_instances_and_preserves_partial_failure(
     )
     .await
     .unwrap();
+    service
+        .tasks
+        .test_task_repository()
+        .upsert_task(&crate::proto::sms::Task {
+            task_id: "test-task".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     for (id, status, last_seen_ms) in [
         (
             "fresh",
@@ -87,7 +96,7 @@ async fn dashboard_http_reads_persisted_instances_and_preserves_partial_failure(
     ] {
         service
             .instance_execution_index
-            .upsert_instance_record(Instance {
+            .observe_instance(Instance {
                 instance_id: id.into(),
                 task_id: "test-task".into(),
                 node_uuid: "test-node".into(),
@@ -116,7 +125,7 @@ async fn dashboard_http_reads_persisted_instances_and_preserves_partial_failure(
     }, "error":null})
     );
     assert_eq!(body["projects"], json!({"data":2,"error":null}));
-    assert_eq!(body["tasks"], json!({"data":0,"error":null}));
+    assert_eq!(body["tasks"], json!({"data":1,"error":null}));
     assert_eq!(body["objects"], json!({"data":0,"error":null}));
     assert_eq!(
         body["nodes"],

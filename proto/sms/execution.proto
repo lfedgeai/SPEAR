@@ -73,20 +73,34 @@ message ExecutionSummary {
   string function_name = 6;
 }
 
+message InstanceObservation {
+  Instance snapshot = 1;
+  // Increases for each observation; gaps are allowed. / 每次观测递增，允许跳号。
+  uint64 sequence = 2;
+}
+
 message ReportInstanceResponse {
   bool accepted = 1;
   int64 stored_updated_at_ms = 2;
 }
 
-message DeleteInstanceRequest {
+// A confirmed native stop is tied to one immutable owner.
+// 原生停机确认绑定唯一且不可转移的所有者。
+message RetireInstanceRequest {
   string instance_id = 1;
   string task_id = 2;
-  int64 deleted_at_ms = 3;
+  string node_uuid = 3;
 }
 
-message DeleteInstanceResponse {
-  bool accepted = 1;
-  int64 stored_updated_at_ms = 2;
+enum RetirementOutcome {
+  RETIREMENT_OUTCOME_UNKNOWN = 0;
+  RETIREMENT_OUTCOME_APPLIED = 1;
+  RETIREMENT_OUTCOME_ALREADY_RETIRED = 2;
+  RETIREMENT_OUTCOME_OWNER_CONFLICT = 3;
+}
+
+message RetireInstanceResponse {
+  RetirementOutcome outcome = 1;
 }
 
 message DeleteExecutionRequest {
@@ -184,8 +198,8 @@ message InstanceOverview {
 }
 
 service InstanceRegistryService {
-  rpc ReportInstance(Instance) returns (ReportInstanceResponse);
-  rpc DeleteInstance(DeleteInstanceRequest) returns (DeleteInstanceResponse);
+  rpc ReportInstance(InstanceObservation) returns (ReportInstanceResponse);
+  rpc RetireInstance(RetireInstanceRequest) returns (RetireInstanceResponse);
 }
 
 service ExecutionRegistryService {

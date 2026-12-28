@@ -51,7 +51,10 @@ async fn reports_commit_all_views_without_event_transport() {
     };
     assert!(
         service
-            .report_instance(Request::new(inst))
+            .report_instance(Request::new(crate::proto::sms::InstanceObservation {
+                sequence: 1,
+                snapshot: Some(inst)
+            }))
             .await
             .unwrap()
             .into_inner()

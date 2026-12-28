@@ -122,7 +122,7 @@ async fn batch_http_preserves_partial_results_and_idempotent_retry() {
         .unwrap();
     service
         .instance_execution_index
-        .upsert_instance_record(crate::proto::sms::Instance {
+        .observe_instance(crate::proto::sms::Instance {
             instance_id: "instance".into(),
             task_id: "task".into(),
             node_uuid: "node".into(),

@@ -36,7 +36,7 @@ impl TaskExecutionManager {
 
             for instance in instances {
                 match instance.status() {
-                    InstanceStatus::Ready | InstanceStatus::Running | InstanceStatus::Busy => {}
+                    InstanceStatus::Serving => {}
                     _ => continue,
                 }
 
@@ -62,27 +62,11 @@ impl TaskExecutionManager {
         ));
 
         while next_tick(&mut interval, &stop).await {
-            let ts_ms = chrono::Utc::now().timestamp_millis();
             let instances: Vec<Arc<TaskInstance>> =
                 self.instances.iter().map(|e| e.value().clone()).collect();
 
             for instance in instances {
-                match instance.status() {
-                    InstanceStatus::Ready | InstanceStatus::Running | InstanceStatus::Busy => {}
-                    _ => continue,
-                }
-                let current_execution_id = instance.current_execution_id().unwrap_or_default();
-                self.sms_reporter.report_instance(
-                    instance.task_id.clone(),
-                    instance.id().to_string(),
-                    current_execution_id,
-                    ts_ms,
-                    observed_instance_status_to_sms(
-                        &instance.status(),
-                        instance.current_execution_id().is_some(),
-                    ) as i32,
-                    instance.is_bootstrapped(),
-                );
+                self.report_instance_lifecycle_state_to_sms(&instance);
             }
         }
     }

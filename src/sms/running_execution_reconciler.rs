@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tokio::sync::RwLock;
 
-use crate::proto::sms::{Execution, ExecutionStatus, Instance, TaskStatus};
+use crate::proto::sms::{Execution, ExecutionStatus, Instance};
 use crate::sms::instance_execution_index::{is_instance_active_and_fresh, InstanceExecutionIndex};
 use crate::sms::services::error::SmsError;
 use crate::sms::task_repository::TaskRepository;
@@ -19,7 +19,6 @@ pub(crate) struct RunningExecutionReconcileResult {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StaleRunningReason {
     MissingTask,
-    TaskDeleting,
     MissingInstance,
     InstanceInactive,
     InstanceNotCurrent,
@@ -29,7 +28,6 @@ impl StaleRunningReason {
     fn as_str(self) -> &'static str {
         match self {
             Self::MissingTask => "missing_task",
-            Self::TaskDeleting => "task_deleting",
             Self::MissingInstance => "missing_instance",
             Self::InstanceInactive => "instance_inactive",
             Self::InstanceNotCurrent => "instance_not_current",
@@ -58,8 +56,10 @@ pub(crate) async fn reconcile_stale_running_executions(
         else {
             continue;
         };
-        reconcile_execution(index, &execution, reason, now_ms).await?;
-        result.reconciled += 1;
+        result.reconciled += usize::from(
+            reconcile_execution_with_custom_reason(index, &execution, reason.as_str(), now_ms)
+                .await?,
+        );
     }
 
     Ok(result)
@@ -80,8 +80,9 @@ pub(crate) async fn reconcile_running_executions_for_task(
     };
 
     for execution in running {
-        reconcile_execution_with_custom_reason(index, &execution, reason, now_ms).await?;
-        result.reconciled += 1;
+        result.reconciled += usize::from(
+            reconcile_execution_with_custom_reason(index, &execution, reason, now_ms).await?,
+        );
     }
 
     Ok(result)
@@ -131,48 +132,37 @@ async fn stale_reason_for_execution(
     execution: &Execution,
     now_ms: i64,
 ) -> Result<Option<StaleRunningReason>, SmsError> {
-    let task_state = load_task_state(task_registry, task_repository, &execution.task_id).await?;
-    match task_state {
-        TaskPresence::Missing => return Ok(Some(StaleRunningReason::MissingTask)),
-        TaskPresence::Deleting => return Ok(Some(StaleRunningReason::TaskDeleting)),
-        TaskPresence::Present => {}
+    if !task_exists(task_registry, task_repository, &execution.task_id).await? {
+        return Ok(Some(StaleRunningReason::MissingTask));
     }
 
     let instance = index.get_instance(&execution.instance_id).await?;
     Ok(match instance {
+        // Execution and observation travel separately. Allow the observation to arrive.
+        // 执行和实例观测独立传输，允许观测稍后到达。
+        None if now_ms.saturating_sub(execution.updated_at_ms.max(execution.started_at_ms))
+            <= index.stale_after_ms() =>
+        {
+            None
+        }
         None => Some(StaleRunningReason::MissingInstance),
         Some(instance) => stale_reason_with_instance(index, execution, &instance, now_ms),
     })
 }
 
-async fn load_task_state(
+async fn task_exists(
     task_registry: &Arc<RwLock<TaskRegistryImpl>>,
     task_repository: &Arc<TaskRepository>,
     task_id: &str,
-) -> Result<TaskPresence, SmsError> {
-    if let Some(task) = task_repository.get_task(task_id).await? {
-        return Ok(match task.status {
-            status if status == TaskStatus::Deleting as i32 => TaskPresence::Deleting,
-            _ => TaskPresence::Present,
-        });
+) -> Result<bool, SmsError> {
+    if task_repository.task_exists(task_id).await? {
+        return Ok(true);
     }
     let task_registry = {
         let svc = task_registry.read().await;
         svc.clone()
     };
-    let task = task_registry.get_task(task_id).await?;
-    Ok(match task {
-        None => TaskPresence::Missing,
-        Some(task) if task.status == TaskStatus::Deleting as i32 => TaskPresence::Deleting,
-        Some(_) => TaskPresence::Present,
-    })
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TaskPresence {
-    Missing,
-    Deleting,
-    Present,
+    Ok(task_registry.get_task(task_id).await?.is_some())
 }
 
 fn stale_reason_with_instance(
@@ -226,26 +216,16 @@ fn build_reconciled_execution_with_reason(
     reconciled
 }
 
-async fn reconcile_execution(
-    index: &InstanceExecutionIndex,
-    execution: &Execution,
-    reason: StaleRunningReason,
-    now_ms: i64,
-) -> Result<(), SmsError> {
-    reconcile_execution_with_custom_reason(index, execution, reason.as_str(), now_ms).await
-}
-
 async fn reconcile_execution_with_custom_reason(
     index: &InstanceExecutionIndex,
     execution: &Execution,
     reason: &str,
     now_ms: i64,
-) -> Result<(), SmsError> {
+) -> Result<bool, SmsError> {
     let reconciled = build_reconciled_execution_with_reason(execution, reason, now_ms);
     // One typed commit updates the record and every dependent view.
     // 一次类型化提交更新记录及所有依赖视图。
-    index.upsert_execution_record(reconciled).await?;
-    Ok(())
+    index.reconcile_execution(execution, reconciled).await
 }
 
 #[cfg(test)]

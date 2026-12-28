@@ -506,7 +506,7 @@ mod tests {
             60_000,
         ));
         instance_execution_index
-            .upsert_instance_record(Instance {
+            .observe_instance(Instance {
                 instance_id: "target".to_string(),
                 task_id: "task-1".to_string(),
                 node_uuid: "node-1".to_string(),

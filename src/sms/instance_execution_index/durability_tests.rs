@@ -19,12 +19,26 @@ fn execution(id: &str, clock: i64) -> Execution {
     }
 }
 
+// Membership comes from an independent node observation. / 成员关系来自独立的节点观测。
+fn observed(execution: &Execution) -> Instance {
+    Instance {
+        instance_id: execution.instance_id.clone(),
+        task_id: execution.task_id.clone(),
+        node_uuid: execution.node_uuid.clone(),
+        status: InstanceStatus::Running as i32,
+        created_at_ms: execution.started_at_ms,
+        updated_at_ms: execution.updated_at_ms,
+        last_seen_ms: execution.updated_at_ms,
+        ..Default::default()
+    }
+}
+
 #[tokio::test]
 async fn task_page_capacity_tracks_page_demand_not_membership_size() {
     for (variant, count) in [("control", 16), ("stress", 512)] {
         let idx = InstanceExecutionIndex::default();
         for n in 0..count {
-            idx.upsert_instance_record(Instance {
+            idx.observe_instance(Instance {
                 instance_id: n.to_string(),
                 task_id: "task".into(),
                 node_uuid: "node".into(),
@@ -67,6 +81,35 @@ async fn snapshot(kv: &dyn KvStore) -> Vec<(String, Vec<u8>)> {
         .collect();
     values.sort();
     values
+}
+
+#[cfg(feature = "rocksdb")]
+#[tokio::test(flavor = "current_thread")]
+async fn execution_commit_allocations_are_independent_of_task_membership() {
+    let mut bytes = Vec::new();
+    for (variant, members) in [("control", 1), ("stress", 64)] {
+        let idx = InstanceExecutionIndex::default();
+        for n in 0..members {
+            idx.observe_instance(observed(&execution(&n.to_string(), 100)))
+                .await
+                .unwrap();
+        }
+        let exe = execution("new", 100);
+        let demand = usize::from(!exe.execution_id.is_empty());
+        let sizing = idx.task_members(&exe.task_id).await.unwrap().len();
+        let (result, observed) =
+            crate::storage::kv::allocation_tests::measure(idx.upsert_execution_record(exe)).await;
+        assert!(result.unwrap().0);
+        println!(
+            "UT_ALLOCATION {}",
+            serde_json::json!({"id":"allocation-2","variant":variant,"status":"completed","test":"execution_commit_allocations_are_independent_of_task_membership","demand":demand,"sizing":sizing,"metric":"bytes","observed":observed})
+        );
+        bytes.push(observed);
+    }
+    // The execution batch must not load the owner's member vector.
+    // 执行批次不得读取所属任务的成员列表。
+    assert!(bytes[0] > 0);
+    assert_eq!(bytes[0], bytes[1]);
 }
 
 #[cfg(feature = "rocksdb")]
@@ -120,7 +163,13 @@ async fn rejected_updates_and_deletes_leave_every_key_unchanged() {
     assert!(idx.upsert_execution_record(updated).await.is_err());
     assert!(idx.delete_execution_record("one").await.is_err());
     assert!(idx
-        .tombstone_instance_record(&exe.instance_id, "task", 200)
+        .retire(
+            &exe.instance_id,
+            "task",
+            "node",
+            RetirementReason::RuntimeStopped,
+            200
+        )
         .await
         .is_err());
     assert_eq!(snapshot(kv.as_ref()).await, before);
@@ -188,10 +237,9 @@ async fn cloned_writers_preserve_all_memberships_and_histories() {
     for n in 0..32 {
         let writer = idx.clone();
         workers.push(tokio::spawn(async move {
-            writer
-                .upsert_execution_record(execution(&n.to_string(), 100))
-                .await
-                .unwrap()
+            let exe = execution(&n.to_string(), 100);
+            writer.observe_instance(observed(&exe)).await.unwrap();
+            writer.upsert_execution_record(exe).await.unwrap()
         }));
     }
     for worker in workers {
@@ -250,7 +298,7 @@ async fn execution_reports_preserve_real_instance_metadata_and_heartbeat() {
         metadata: HashMap::from([("owner".into(), "runtime".into())]),
         ..Default::default()
     };
-    idx.upsert_instance_record(inst.clone()).await.unwrap();
+    idx.observe_instance(inst.clone()).await.unwrap();
     idx.upsert_execution_record(execution("one", 200))
         .await
         .unwrap();
@@ -274,11 +322,17 @@ async fn moving_and_deleting_execution_cleans_all_indexes_without_read_side_writ
         .unwrap()
         .executions
         .is_empty());
+    assert!(idx
+        .list_task_instances("task", 200, 10, "")
+        .await
+        .unwrap()
+        .0
+        .is_empty());
     assert_eq!(
-        idx.list_task_instances("task", 200, 10, "")
+        idx.list_instance_executions("new-instance", 10, "")
             .await
             .unwrap()
-            .0
+            .executions
             .len(),
         1
     );
@@ -321,6 +375,9 @@ async fn rocksdb_reopen_keeps_records_and_all_query_indexes() {
     {
         let kv = Arc::new(crate::storage::kv::RocksDbKvStore::new(dir.path()).unwrap());
         let idx = InstanceExecutionIndex::new(kv, 2, 1000);
+        idx.observe_instance(observed(&execution("one", 100)))
+            .await
+            .unwrap();
         idx.upsert_execution_record(execution("one", 100))
             .await
             .unwrap();
@@ -392,7 +449,7 @@ async fn task_reassignment_replaces_history_and_removes_old_instance_ownership()
 }
 
 #[tokio::test]
-async fn instance_reassignment_removes_previous_task_membership_atomically() {
+async fn instance_reassignment_cannot_change_membership() {
     let kv = Arc::new(FaultKv::default());
     let idx = InstanceExecutionIndex::new(kv.clone(), 2, 1000);
     let mut inst = Instance {
@@ -405,23 +462,26 @@ async fn instance_reassignment_removes_previous_task_membership_atomically() {
         status: InstanceStatus::Running as i32,
         ..Default::default()
     };
-    idx.upsert_instance_record(inst.clone()).await.unwrap();
+    idx.observe_instance(inst.clone()).await.unwrap();
     let before = snapshot(kv.as_ref()).await;
     inst.task_id = "after".into();
     inst.updated_at_ms = 200;
     kv.reject.store(true, Ordering::Release);
-    assert!(idx.upsert_instance_record(inst.clone()).await.is_err());
+    assert_eq!(
+        idx.observe_instance(inst.clone()).await.unwrap(),
+        (false, 100)
+    );
     assert_eq!(snapshot(kv.as_ref()).await, before);
     kv.reject.store(false, Ordering::Release);
-    idx.upsert_instance_record(inst).await.unwrap();
+    assert_eq!(idx.observe_instance(inst).await.unwrap(), (false, 100));
     assert!(idx
-        .list_task_instances("before", 200, 10, "")
+        .list_task_instances("after", 200, 10, "")
         .await
         .unwrap()
         .0
         .is_empty());
     assert_eq!(
-        idx.list_task_instances("after", 200, 10, "")
+        idx.list_task_instances("before", 200, 10, "")
             .await
             .unwrap()
             .0

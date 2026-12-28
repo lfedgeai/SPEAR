@@ -73,9 +73,9 @@ impl InstanceExecutionIndex {
 
     pub(super) async fn load_instance(&self, id: &str) -> Result<Option<Instance>, SmsError> {
         Ok(self
-            .load::<StoredInstanceRecord>(&format!("{INSTANCE_KEY_PREFIX}{id}"))
+            .load::<InstanceRecord>(&format!("{INSTANCE_KEY_PREFIX}{id}"))
             .await?
-            .map(proto_instance_from_stored))
+            .and_then(InstanceRecord::present))
     }
 
     pub(super) async fn load_execution(&self, id: &str) -> Result<Option<Execution>, SmsError> {
@@ -93,19 +93,6 @@ impl InstanceExecutionIndex {
             .load(&format!("{IDX_INSTANCE_RECENT_EXECUTIONS_PREFIX}{id}"))
             .await?
             .unwrap_or_default())
-    }
-
-    pub(super) async fn instance_tombstone_ms(&self, id: &str) -> Result<Option<i64>, SmsError> {
-        self.kv
-            .get(&format!("{INSTANCE_TOMBSTONE_KEY_PREFIX}{id}"))
-            .await?
-            .map(|bytes| {
-                let text =
-                    String::from_utf8(bytes).map_err(|e| SmsError::Serialization(e.to_string()))?;
-                text.parse()
-                    .map_err(|e: std::num::ParseIntError| SmsError::Serialization(e.to_string()))
-            })
-            .transpose()
     }
 }
 

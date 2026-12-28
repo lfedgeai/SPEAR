@@ -31,10 +31,20 @@ impl TaskLifecycle {
             return Ok(DeletionCompletion::NotDeleting);
         }
         let now = chrono::Utc::now().timestamp_millis();
-        reconcile_running_executions_for_task(&self.index, task_id, "task_deleted", now).await?;
-        let (instances, _) = self.index.list_task_instances(task_id, now, 1, "").await?;
-        if !instances.is_empty() {
-            return Ok(DeletionCompletion::Pending(instances.len()));
+        if previous.is_some() {
+            let fresh = self
+                .index
+                .task_members(task_id)
+                .await?
+                .iter()
+                .filter(|i| {
+                    i.last_seen_ms > 0
+                        && now.saturating_sub(i.last_seen_ms) <= self.index.stale_after_ms()
+                })
+                .count();
+            if fresh != 0 {
+                return Ok(DeletionCompletion::Pending(fresh));
+            }
         }
         if let Err(error) = self
             .tasks
@@ -80,6 +90,25 @@ impl TaskLifecycle {
     }
 
     async fn cleanup(&self, task_id: &str, now: i64) -> Result<(), SmsError> {
+        for member in self.index.task_members(task_id).await? {
+            // Complete mailbox cleanup before forgetting membership so a retry has its ID.
+            // 先处理邮箱再摘除成员，保证失败重试时仍能找到实例 ID。
+            self.mailbox
+                .mark_mailbox_orphaned(&format!("agent/{}", member.instance_id))
+                .await?;
+            self.index
+                .retire(
+                    &member.instance_id,
+                    task_id,
+                    &member.node_uuid,
+                    crate::sms::instance_execution_index::RetirementReason::OwnerDeletedUnconfirmed,
+                    now,
+                )
+                .await?;
+        }
+        // Only durable task absence justifies closing leftover executions.
+        // 仅在任务已持久删除后收尾遗留执行。
+        reconcile_running_executions_for_task(&self.index, task_id, "task_deleted", now).await?;
         self.placement.remove(task_id, now).await;
         self.tasks
             .operational_state_repository

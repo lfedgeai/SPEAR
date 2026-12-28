@@ -6,28 +6,16 @@ use crate::proto::sms::{
 };
 use crate::sms::instance_execution_index::is_instance_active_and_fresh;
 
-/// Resolve completed execution projections without changing persisted records.
-/// 解析已结束执行的派生投影，不修改持久化记录。
+/// Count node observations without inferring membership from executions.
+/// 按节点观测计数，不从执行记录推断实例成员。
 pub(crate) async fn read(
     index: &crate::sms::instance_execution_index::InstanceExecutionIndex,
+    task_ids: &std::collections::HashSet<String>,
     now_ms: i64,
     request: &GetInstanceOverviewRequest,
 ) -> Result<InstanceOverview, crate::sms::services::error::SmsError> {
     let mut instances = index.list_all_instances().await?;
-    for instance in &mut instances {
-        if crate::sms::instance_execution_index::is_synthetic_execution_instance(instance)
-            && !instance.current_execution_id.trim().is_empty()
-        {
-            if let Some(execution) = index.get_execution(&instance.current_execution_id).await? {
-                if execution.instance_id == instance.instance_id
-                    && execution.task_id == instance.task_id
-                    && crate::sms::is_execution_terminal(execution.status)
-                {
-                    instance.status = InstanceStatus::Terminated as i32;
-                }
-            }
-        }
-    }
+    instances.retain(|i| task_ids.contains(&i.task_id));
     // Stable ID order for drill-down only. / 仅在分页查看明细时按稳定的 ID 排序。
     if request.stale_terminating.is_some() {
         instances.sort_unstable_by(|a, b| a.instance_id.cmp(&b.instance_id));

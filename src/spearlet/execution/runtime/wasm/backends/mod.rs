@@ -7,10 +7,8 @@ use super::{WasmInstanceHandle, WasmRuntime};
 use crate::spearlet::execution::instance::TaskInstance;
 use crate::spearlet::execution::runtime::ExecutionContext;
 #[cfg(feature = "wasmedge")]
-use crate::spearlet::execution::runtime::InstanceLifecycleState;
+use crate::spearlet::execution::ExecutionError;
 use crate::spearlet::execution::ExecutionResult;
-#[cfg(feature = "wasmedge")]
-use crate::spearlet::execution::{ExecutionError, InstanceStatus};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -150,15 +148,6 @@ pub(super) async fn stop_instance(
                 state.is_running = false;
                 state.current_function = None;
             }
-            instance.set_status(InstanceStatus::Stopped);
-            WasmRuntime::emit_instance_lifecycle_event(
-                runtime.lifecycle_sender().as_ref(),
-                instance,
-                InstanceLifecycleState::Stopped,
-                None,
-                Some("stop"),
-                HashMap::new(),
-            );
             return Ok(());
         }
         drop(rx_guard);

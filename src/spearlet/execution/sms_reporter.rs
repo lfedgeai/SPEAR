@@ -15,9 +15,9 @@ use crate::proto::sms::{
     execution_registry_service_client::ExecutionRegistryServiceClient,
     global_settings_service_client::GlobalSettingsServiceClient,
     instance_registry_service_client::InstanceRegistryServiceClient,
-    task_service_client::TaskServiceClient, CompleteTaskDeletionRequest, DeleteInstanceRequest,
-    Execution, ExecutionLogLine, FinalizeExecutionLogsRequest,
-    GetGlobalExecutionArchiveSettingsRequest, Instance, PutExecutionArtifactRequest, TaskStatus,
+    task_service_client::TaskServiceClient, CompleteTaskDeletionRequest, Execution,
+    ExecutionLogLine, FinalizeExecutionLogsRequest, GetGlobalExecutionArchiveSettingsRequest,
+    Instance, PutExecutionArtifactRequest, RetireInstanceRequest, TaskStatus,
     UpdateTaskResultRequest, UpdateTaskStatusRequest,
 };
 use crate::spearlet::config::SpearletConfig;
@@ -35,6 +35,8 @@ use super::{
 pub(super) struct SmsReporter {
     config: Arc<SpearletConfig>,
     channel: Option<Channel>,
+    pending_stops: Arc<dashmap::DashMap<String, String>>,
+    sequence: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Execution archive writer backed by the existing SMS log ingest service.
@@ -68,7 +70,12 @@ impl SmsReporter {
     /// Create a reporter from spearlet config and channel.
     /// 根据 spearlet 配置与 channel 创建上报器。
     pub(super) fn new(config: Arc<SpearletConfig>, channel: Option<Channel>) -> Self {
-        Self { config, channel }
+        Self {
+            config,
+            channel,
+            pending_stops: Default::default(),
+            sequence: Default::default(),
+        }
     }
 
     fn channel(&self) -> Option<Channel> {
@@ -204,58 +211,105 @@ impl SmsReporter {
 
     /// Report instance state to SMS asynchronously.
     /// 异步向 SMS 上报实例状态。
-    pub(super) fn report_instance(
-        &self,
-        task_id: String,
-        instance_id: String,
-        current_execution_id: String,
-        ts_ms: i64,
-        status: i32,
-        bootstrapped: bool,
-    ) {
+    pub(super) fn report_instance(&self, source: &super::TaskInstance) {
+        let sequence = self
+            .sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1;
+        let current = source.current_execution_id();
+        let status = super::sms_status_adapter::observed_instance_status_to_sms(
+            &source.status(),
+            current.is_some(),
+        );
+        if status == crate::proto::sms::InstanceStatus::Terminated {
+            return;
+        }
         let instance = self.build_instance_report(
-            task_id,
-            instance_id,
-            current_execution_id,
-            ts_ms,
-            status,
-            bootstrapped,
+            source.task_id().into(),
+            source.id().into(),
+            current.unwrap_or_default(),
+            chrono::Utc::now().timestamp_millis(),
+            status as i32,
+            source.is_bootstrapped(),
         );
         self.spawn_background_call(move |channel, per_attempt| async move {
             let mut client = InstanceRegistryServiceClient::new(channel);
-            let _ = timeout(per_attempt, client.report_instance(instance)).await;
+            let _ = timeout(
+                per_attempt,
+                client.report_instance(crate::proto::sms::InstanceObservation {
+                    snapshot: Some(instance),
+                    sequence,
+                }),
+            )
+            .await;
         });
     }
 
-    /// Delete an instance record from SMS synchronously.
-    /// 同步从 SMS 删除实例记录。
-    pub(super) async fn delete_instance_via_sms(
+    // Retry lost acknowledgements from the health loop, without holding runtime locks.
+    // 由健康循环重试丢失的确认，不持有运行时锁。
+    pub(super) fn remember_stop(&self, task: &str, id: &str) {
+        self.pending_stops.insert(id.into(), task.into());
+    }
+
+    pub(super) async fn retry_stops(&self) {
+        let pending: Vec<_> = self
+            .pending_stops
+            .iter()
+            .map(|e| (e.key().clone(), e.value().clone()))
+            .collect();
+        for (id, task) in pending {
+            self.confirm_stop(&task, &id).await;
+        }
+    }
+
+    pub(super) async fn confirm_stop(&self, task: &str, id: &str) {
+        use crate::proto::sms::RetirementOutcome::*;
+        match self.send_stop(task, id).await {
+            Ok(Applied | AlreadyRetired) => {
+                self.pending_stops.remove(id);
+            }
+            Ok(OwnerConflict) => {
+                tracing::error!(
+                    instance_id = id,
+                    task_id = task,
+                    "retirement rejected: owner conflict; not retrying"
+                );
+                self.pending_stops.remove(id);
+            }
+            Ok(Unknown) => tracing::warn!(instance_id = id, "unrecognized retirement outcome"),
+            Err(error) => {
+                tracing::warn!(instance_id=id, %error, "retirement acknowledgement pending")
+            }
+        }
+    }
+
+    async fn send_stop(
         &self,
         task_id: &str,
         instance_id: &str,
-    ) -> ExecutionResult<()> {
+    ) -> ExecutionResult<crate::proto::sms::RetirementOutcome> {
         let Some(channel) = self.channel() else {
-            return Ok(());
+            return Ok(crate::proto::sms::RetirementOutcome::Applied);
         };
-        let req = DeleteInstanceRequest {
+        let req = RetireInstanceRequest {
             instance_id: instance_id.to_string(),
             task_id: task_id.to_string(),
-            deleted_at_ms: chrono::Utc::now().timestamp_millis(),
+            node_uuid: self.node_uuid(),
         };
         let per_attempt = self.timeout_window();
         let mut client = InstanceRegistryServiceClient::new(channel);
-        timeout(per_attempt, client.delete_instance(req))
+        let response = timeout(per_attempt, client.retire_instance(req))
             .await
             .map_err(|_| ExecutionError::RuntimeError {
-                message: format!("DeleteInstance timed out for instance {}", instance_id),
+                message: format!("RetireInstance timed out for instance {}", instance_id),
             })?
             .map_err(|e| ExecutionError::RuntimeError {
                 message: format!(
-                    "DeleteInstance RPC failed for instance {}: {}",
+                    "RetireInstance RPC failed for instance {}: {}",
                     instance_id, e
                 ),
             })?;
-        Ok(())
+        Ok(response.into_inner().outcome())
     }
 
     /// Report execution state to SMS asynchronously.
@@ -572,6 +626,70 @@ mod tests {
 
     fn archive_writer() -> SmsExecutionArchiveWriter {
         SmsExecutionArchiveWriter::new(Arc::new(SpearletConfig::default()), None)
+    }
+
+    // Lose the first ACK after committing the stop; retries must preserve the exact owner.
+    // 模拟停机已提交但首次确认丢失；重试必须携带相同的所有者。
+    #[tokio::test]
+    async fn lost_retirement_ack_retries_the_same_owner_once() {
+        use crate::proto::sms::{
+            instance_registry_service_server::{
+                InstanceRegistryService, InstanceRegistryServiceServer,
+            },
+            InstanceObservation, ReportInstanceResponse, RetireInstanceResponse, RetirementOutcome,
+        };
+        #[derive(Clone, Default)]
+        struct Registry(Arc<parking_lot::Mutex<Vec<RetireInstanceRequest>>>);
+        #[tonic::async_trait]
+        impl InstanceRegistryService for Registry {
+            async fn report_instance(
+                &self,
+                _: Request<InstanceObservation>,
+            ) -> Result<Response<ReportInstanceResponse>, Status> {
+                Err(Status::unimplemented("not used"))
+            }
+            async fn retire_instance(
+                &self,
+                request: Request<RetireInstanceRequest>,
+            ) -> Result<Response<RetireInstanceResponse>, Status> {
+                let mut calls = self.0.lock();
+                calls.push(request.into_inner());
+                if calls.len() == 1 {
+                    return Err(Status::unavailable("ack lost"));
+                }
+                Ok(Response::new(RetireInstanceResponse {
+                    outcome: RetirementOutcome::AlreadyRetired as i32,
+                }))
+            }
+        }
+        let registry = Registry::default();
+        let service = InstanceRegistryServiceServer::new(registry.clone());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(
+            Server::builder()
+                .add_service(service)
+                .serve_with_incoming(TcpListenerStream::new(listener)),
+        );
+        let channel = Channel::from_shared(format!("http://{addr}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let reporter = SmsReporter::new(Arc::new(SpearletConfig::default()), Some(channel));
+        reporter.remember_stop("task", "instance");
+        reporter.confirm_stop("task", "instance").await;
+        assert!(reporter.pending_stops.contains_key("instance"));
+        reporter.retry_stops().await;
+        reporter.retry_stops().await;
+        let expected = RetireInstanceRequest {
+            task_id: "task".into(),
+            instance_id: "instance".into(),
+            node_uuid: reporter.node_uuid(),
+        };
+        assert_eq!(*registry.0.lock(), vec![expected.clone(), expected]);
+        assert!(reporter.pending_stops.is_empty());
+        server.abort();
     }
 
     #[test]

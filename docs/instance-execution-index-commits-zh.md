@@ -27,6 +27,8 @@
 
 ## 验证
 
+[运行时重开测试](../src/sms/runtime/tests.rs)验证配置指定的 RocksDB 保留执行历史和无关键，同时确认重启后任务成员仅包含节点显式上报的实例。
+
 [行为测试](../src/sms/instance_execution_index/tests.rs)保留分页、保留水位、完整活跃成员集合及终态实例契约。[持久性测试](../src/sms/instance_execution_index/durability_tests.rs)覆盖明确拒绝、未知结果、取消、克隆并发、过时上报、真实实例元数据、执行迁移与删除、只读查询以及 RocksDB 重开。
 
 资源测试检查返回页容量，并复用仅用于测试的当前线程 Rust 分配计量器，比较不同最近历史上限下单条执行提交的分配。不测量进程 RSS，也不证明完整成员扫描具有有界内存。

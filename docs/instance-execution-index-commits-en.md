@@ -27,6 +27,8 @@ The replay projectors, event-decoding index entry points, and checkpoint API are
 
 ## Verification
 
+The [runtime reopen test](../src/sms/runtime/tests.rs) checks that the configured RocksDB retains execution history and unrelated keys, while only explicitly observed instances appear in task membership after restart.
+
 [Behavior tests](../src/sms/instance_execution_index/tests.rs) preserve pagination, retention, full active membership, and terminal-instance contracts. [Durability tests](../src/sms/instance_execution_index/durability_tests.rs) cover rejected and unknown commits, cancellation, concurrent clones, stale reports, real-instance metadata, execution moves/deletes, read-only queries, and RocksDB reopen.
 
 Resource tests check returned page capacity and use the existing test-only, current-thread Rust allocator meter to compare one execution commit at different recent-history limits. They do not measure process RSS or establish bounded memory for a full membership scan.

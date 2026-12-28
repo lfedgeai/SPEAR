@@ -1,7 +1,7 @@
 //! RPC completion and the lifecycle effects visible to callers.
 //! 验证 RPC 返回及调用方可见的生命周期变化。
 use super::*;
-use crate::proto::sms::{InstanceStatus, RetireInstanceRequest, SendMailboxMessageRequest};
+use crate::proto::sms::{Instance, InstanceStatus, RetireInstanceRequest, SendMailboxMessageRequest};
 
 /// Acknowledged node transitions must already be reflected in task placement.
 /// 节点状态变化得到确认时，任务分配应已体现这次变化。

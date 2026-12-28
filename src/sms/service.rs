@@ -91,7 +91,6 @@ use crate::proto::sms::{
     GetNodeWithResourceResponse,
     HeartbeatRequest,
     HeartbeatResponse,
-    Instance,
     ListCredentialMaterialsRequest,
     ListCredentialMaterialsResponse,
     ListCredentialsRequest,

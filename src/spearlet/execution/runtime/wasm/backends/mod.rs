@@ -133,7 +133,6 @@ pub(super) async fn ensure_instance_started(
 /// Stop backend-specific per-instance machinery before the shared stopped epilogue.
 /// 在统一 stopped 收尾前先停止 backend 专属的实例机制。
 pub(super) async fn stop_instance(
-    runtime: &WasmRuntime,
     instance: &Arc<TaskInstance>,
     wasm_handle: &Arc<WasmInstanceHandle>,
 ) -> ExecutionResult<()> {
@@ -183,7 +182,6 @@ pub(super) async fn stop_instance(
     }
     #[cfg(feature = "wasmi")]
     {
-        let _ = runtime;
         let _ = instance;
         // The worker releases this lock only after its invocation host has drained.
         // worker 仅在调用 host 完成清理后释放此锁。

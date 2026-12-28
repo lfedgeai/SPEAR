@@ -824,7 +824,7 @@ impl Runtime for WasmRuntime {
             .ok_or_else(|| ExecutionError::RuntimeError {
                 message: "No WASM instance handle found".to_string(),
             })?;
-        backends::stop_instance(self, instance, &wasm_handle).await?;
+        backends::stop_instance(instance, &wasm_handle).await?;
         Self::emit_instance_lifecycle_event(
             self.lifecycle_sender().as_ref(),
             instance,

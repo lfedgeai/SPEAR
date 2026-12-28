@@ -10,6 +10,18 @@
 .cw-bubbleMeta { color: var(--cw-mutedFg); font-size: 0.75rem; font-weight: 600; margin: 2px 0 10px; }
 .cw-bubbleUser .cw-bubbleMeta { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .cw-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Restore document typography only inside assistant messages.
+   仅在助手回复中恢复文档排版，不影响用户输入或系统日志。 */
+.cw-markdown > * + * { margin-top: 0.7em; }
+.cw-markdown :is(h1, h2, h3, h4, h5, h6) { font-weight: 650; line-height: 1.4; }
+.cw-markdown h1 { font-size: 1.35em; }
+.cw-markdown h2 { font-size: 1.2em; }
+.cw-markdown :is(ul, ol) { padding-inline-start: 1.6em; }
+.cw-markdown ul { list-style: disc; }
+.cw-markdown ol { list-style: decimal; }
+.cw-markdown blockquote { border-inline-start: 3px solid var(--cw-border); padding-inline-start: 1em; color: var(--cw-mutedFg); }
+.cw-markdown :not(pre) > code { padding: 0.12em 0.35em; border-radius: 4px; background: var(--cw-codeBg); font-size: 0.9em; }
+.cw-markdown a { color: var(--cw-primaryBg); text-decoration: underline; }
 .cw-codeWrap { margin: 12px 0; border: 1px solid var(--cw-border); border-radius: 9px; overflow: hidden; }
 .cw-codeHeader { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--cw-surface2); font-size: 0.75rem; color: var(--cw-mutedFg); }
 .cw-code { margin: 0; padding: 14px 16px; overflow: auto; background: var(--cw-sidebar); white-space: pre; font: 0.8125rem/1.8 ui-monospace, SFMono-Regular, Menlo, monospace; }

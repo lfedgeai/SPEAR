@@ -51,7 +51,6 @@ describe('AI_BACKEND_TEMPLATES', () => {
       api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       defaults_override: {
         base_url: 'https://api.deepseek.com/v1',
-        model: 'deepseek-chat',
         features: ['supports_tools'],
       },
     })
@@ -71,9 +70,15 @@ describe('AI_BACKEND_TEMPLATES', () => {
       api_profile: AI_BACKEND_API_PROFILES.CHAT_HTTP,
       defaults_override: {
         base_url: '',
-        model: '',
       },
     })
+    for (const [template, expected] of [
+      [deepSeekTemplate, 'deepseek-chat'],
+      [genericCompatibleTemplate, ''],
+    ] as const) {
+      if (template?.input_mode !== 'guided') throw new Error('Expected a guided template')
+      expect(buildInitialGuidedTemplateFormState(template).model).toBe(expected)
+    }
   })
 
   it('offers only implemented profiles with compatible default capabilities', () => {

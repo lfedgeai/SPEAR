@@ -95,8 +95,16 @@ describe('TemplateBackendCreateDialog', () => {
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'OpenAI Guided' },
     })
-    fireEvent.change(screen.getByPlaceholderText('e.g. gpt-4.1'), {
-      target: { value: 'gpt-4o-mini' },
+    const model = screen.getByRole('combobox', { name: 'Model' }) as HTMLInputElement
+    expect(model.value).toBe('gpt-6.2-sol')
+    expect(Array.from(model.list!.options, option => option.value)).toEqual([
+      'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6-luna',
+      'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6-sol',
+      'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5',
+      'gpt-5.4', 'gpt-5.4-mini', 'gpt-5.2',
+    ])
+    fireEvent.change(model, {
+      target: { value: 'team/Chat:blue' },
     })
 
     await waitFor(() => expect(screen.getByRole('option', { name: 'openai-prod' })).toBeTruthy())
@@ -111,7 +119,7 @@ describe('TemplateBackendCreateDialog', () => {
         expect.objectContaining({
           provider_name: AI_BACKEND_PROVIDERS.OPENAI,
           api_profile: 'chat_http',
-          model: 'gpt-4o-mini',
+          model: 'team/Chat:blue',
           remote: {
             config: expect.objectContaining({
               base_url: 'https://api.openai.com/v1',
@@ -170,11 +178,17 @@ describe('TemplateBackendCreateDialog', () => {
     const { onSubmit } = renderDialog('tokenrhythm-api')
 
     expect(screen.getByDisplayValue('https://tokenrhythm.studio/v1')).toBeTruthy()
+    const model = screen.getByRole('combobox', { name: 'Model' }) as HTMLInputElement
+    expect(model.value).toBe('neohorse-1.6-flash')
+    const candidates = Array.from(model.list!.options, option => option.value)
+    expect(candidates[0]).toBe(model.value)
+    expect(candidates).toContain('deepseek-v4.1-flash-1214')
+    expect(candidates).not.toContain('NeoHorse-Jev-4B')
 
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'TokenRhythm Production' },
     })
-    fireEvent.change(screen.getByPlaceholderText('e.g. gpt-4.1'), {
+    fireEvent.change(model, {
       target: { value: 'tokenrhythm-chat' },
     })
 
@@ -265,7 +279,7 @@ describe('TemplateBackendCreateDialog', () => {
   it('applies implemented realtime ASR defaults without local-runtime fields', async () => {
     renderDialog('openai-realtime-asr')
 
-    expect(screen.getByDisplayValue('gpt-4o-mini-transcribe')).toBeTruthy()
+    expect(screen.getByDisplayValue('gpt-transcribe')).toBeTruthy()
     expect(screen.getByDisplayValue('https://api.openai.com/v1')).toBeTruthy()
     expect(screen.queryByText(/^Target node/)).toBeNull()
     expect(screen.queryByPlaceholderText('e.g. https://host/path/model.gguf')).toBeNull()
@@ -286,6 +300,10 @@ describe('TemplateBackendCreateDialog', () => {
     // 文件 ASR 模板必须序列化已实现的协议与能力。
     const { onSubmit } = renderDialog(id)
     expect(screen.getByDisplayValue(model)).toBeTruthy()
+    if (id === 'openai-file-asr') {
+      const input = screen.getByRole('combobox', { name: 'Model' }) as HTMLInputElement
+      expect(Array.from(input.list!.options, option => option.value)).toEqual(['gpt-transcribe'])
+    }
     fireEvent.change(screen.getByPlaceholderText('e.g. OpenAI Production'), {
       target: { value: 'File Transcription' },
     })

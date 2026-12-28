@@ -157,7 +157,7 @@ function resolveFieldDefaultValue(
   const definition = GUIDED_FIELD_DEFINITIONS[fieldKey]
   switch (definition.default_value_kind) {
     case 'backend_model_default':
-      return template.defaults_override?.model ?? defaults.model
+      return defaults.model
     case 'backend_base_url_default':
       return template.defaults_override?.base_url ?? defaults.base_url
     case 'empty':

@@ -15,6 +15,7 @@ import { listNodes } from '@/api/nodes'
 import { Button } from '@spear/web-ui/button'
 import { Dialog, DialogContent, DialogHeader } from '@/components/ui/dialog'
 import { Input } from '@spear/web-ui/input'
+import { BackendModelInput } from './BackendModelInput'
 import CredentialRefPicker from '@/features/credentials/CredentialRefPicker'
 import type { PlacementPolicyInput } from './AiBackendEditorForm'
 import {
@@ -153,11 +154,20 @@ function TemplateBackendCreateDialogBody(props: {
           {tr(`fields.${field.key}.label`)}
           {field.required ? ' *' : ''}
         </div>
-        <Input
-          value={effectiveForm[field.key]}
-          onChange={(event) => handleValueChange(field.key, event.target.value)}
-          placeholder={tr(`fields.${field.key}.placeholder`)}
-        />
+        {field.key === 'model' ? (
+          <BackendModelInput
+            provider={effectiveForm.provider_name || props.template.provider_name}
+            profile={props.template.api_profile}
+            value={effectiveForm.model}
+            onChange={(value) => handleValueChange('model', value)}
+          />
+        ) : (
+          <Input
+            value={effectiveForm[field.key]}
+            onChange={(event) => handleValueChange(field.key, event.target.value)}
+            placeholder={tr(`fields.${field.key}.placeholder`)}
+          />
+        )}
         {field.description ? (
           <div className="text-xs text-[hsl(var(--muted-foreground))]">{tr(`fields.${field.key}.description`)}</div>
         ) : null}

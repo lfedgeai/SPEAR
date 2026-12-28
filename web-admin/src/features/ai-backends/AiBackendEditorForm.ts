@@ -1,3 +1,4 @@
+import { modelPresetFor } from './modelPresets'
 // Resolve local UI messages at invocation time, not module initialization.
 // 本地界面文案在调用时解析，不在模块初始化时固化。
 import { i18n } from '../../i18n'
@@ -119,7 +120,7 @@ export function defaultsForProfile(
   if (base) {
     return {
       base_url: '',
-      model: '',
+      model: modelPresetFor(providerName, apiProfile)?.defaultModel ?? '',
       ...base,
       ...providerDefaults,
     }
@@ -169,7 +170,7 @@ export function emptyForm(hosting: AiBackendHosting = 'remote'): AiBackendEditor
   return {
     display_name: '',
     provider_name: provider,
-    model: '',
+    model: defaults.model,
     hosting,
     api_profile: apiProfile,
     credential_ref: '',

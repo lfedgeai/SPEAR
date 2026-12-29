@@ -1,0 +1,67 @@
+name: Native release images
+on:
+  workflow_call:
+    inputs:
+      publish:
+        required: true
+        type: boolean
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [sms, spearlet]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    name: ${{ matrix.service }} (linux/${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Select image repository
+        id: repo
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/spear-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        if: inputs.publish
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build native image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/${{ matrix.service }}/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            CARGO_BUILD_JOBS=2
+            USE_CARGO_MIRROR=0
+          # Only tags write shared caches or digests / 只有正式标签能写共享缓存或推送摘要。
+          cache-from: type=registry,ref=${{ steps.repo.outputs.image }}:buildcache-${{ matrix.arch }}
+          cache-to: ${{ inputs.publish && format('type=registry,ref={0}:buildcache-{1},mode=max', steps.repo.outputs.image, matrix.arch) || '' }}
+          outputs: ${{ inputs.publish && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', steps.repo.outputs.image) || 'type=docker' }}
+          tags: ${{ !inputs.publish && 'spear-native:test' || '' }}
+      - name: Verify native executable
+        if: '!inputs.publish'
+        run: docker run --rm spear-native:test ${{ matrix.service }} --help
+      - name: Record immutable image digest
+        if: inputs.publish
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "$DIGEST" > "${{ matrix.service }}-${{ matrix.arch }}.digest"
+      - uses: actions/upload-artifact@v4
+        if: inputs.publish
+        with:
+          name: image-${{ matrix.service }}-${{ matrix.arch }}
+          path: ${{ matrix.service }}-${{ matrix.arch }}.digest
+          if-no-files-found: error

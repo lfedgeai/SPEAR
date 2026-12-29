@@ -14,6 +14,10 @@ The SMS and Spearlet images are tagged `v0.3.0` for Linux amd64 and arm64. The G
 
 To reproduce the ARM64 binary build, build the web assets first (`make web-admin-build web-console-build`), then run `DOCKER_DEFAULT_PLATFORM=linux/amd64 cross build --release --locked --target aarch64-unknown-linux-gnu --bin sms --bin spearlet`. The pinned [cross image](../Cross.toml) installs host libclang 18 for bindgen; release users do not need to install clang.
 
+## Image build verification
+
+The updated [release workflow](../.github/workflows/release.yaml) builds SMS and Spearlet in parallel on native amd64 and arm64 runners. Release preparation PRs build and invoke each image without publishing. A release tag writes per-image, per-architecture registry caches and publishes images by digest; only after the binary and image builds succeed and versions are checked does it assemble the version and `latest` tags. Retrying an older tag uses that tag's workflow, not the updated one.
+
 ## Upgrading from 0.2.3
 
 The Helm defaults change from sled to RocksDB for SMS metadata and from local files to persistent RustFS for Objects. ProjectFS uses a separate S3 bucket (`sms-project-fs`, distinct from `sms-objects`). Changing Helm values does not convert databases or move existing content.

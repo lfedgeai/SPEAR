@@ -74,6 +74,19 @@ In practice:
 - The `sms` and `spearlet` images inside the Compose stack now compile with the same `WASM_BACKEND`, so the shared crate never ends up with mismatched backend features during Docker builds
 - If you want `wasmi` to build the fuller image with `node + llama-server`, override it explicitly, for example `make compose-up-wasmi SPEARLET_BUILD_TARGET=runtime_with_node_and_llama`
 
+## Scale local workers
+
+```bash
+make compose-up SPEARLET_REPLICAS=3
+make compose-up SPEARLET_REPLICAS=2
+curl -fsS http://127.0.0.1:18080/api/v1/nodes
+bash scripts/compose-replicas-smoke.sh 2  # After registration; requires jq
+```
+
+All `compose-up` variants accept the desired count (default `1`; `0` runs without workers). Repeat the same target with a new count. With one worker the original node name, published ports and named `spearlet-data` volume are retained. Other counts automatically load [the replica overlay](../deploy/docker/compose.replicas.yaml), which requires Docker Compose 2.24.4 or later.
+
+In multi-worker mode each worker registers its container hostname and IP and publishes no host ports. Check individual nodes through SMS; the host-side SPEARlet health URL below is single-worker only. Worker files live in the container's writable layer and are lost when that container is removed or recreated. A recreated worker can have a new identity; an old node may still appear online until its heartbeat expires. Returning to one worker reattaches the original named volume. SMS and RustFS keep their existing data.
+
 ## Default URLs
 
 - Console: <http://127.0.0.1:18080/console>

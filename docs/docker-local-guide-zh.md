@@ -74,6 +74,19 @@ make compose-up-https-wasmi
 - `compose` 栈里的 `sms` 与 `spearlet` 现在都会跟随同一个 `WASM_BACKEND` 编译，避免同一仓库 crate 在 Docker 构建时出现 backend feature 不一致
 - 如果你希望 `wasmi` 也构建带 `node + llama-server` 的更完整镜像，可以显式覆盖，例如 `make compose-up-wasmi SPEARLET_BUILD_TARGET=runtime_with_node_and_llama`
 
+## 调整本地节点数
+
+```bash
+make compose-up SPEARLET_REPLICAS=3
+make compose-up SPEARLET_REPLICAS=2
+curl -fsS http://127.0.0.1:18080/api/v1/nodes
+bash scripts/compose-replicas-smoke.sh 2  # 注册后运行，需要 jq
+```
+
+所有 `compose-up` 变体都接受期望节点数（默认 `1`，`0` 表示不启动工作节点）。再次执行同一目标并传入新数量即可扩缩容。单节点保留原有节点名、宿主机端口和 `spearlet-data` 命名卷；其他数量会自动加载[多副本配置](../deploy/docker/compose.replicas.yaml)，需要 Docker Compose 2.24.4 或更高版本。
+
+多节点模式下，每个节点使用自己的容器 hostname 和 IP 注册，不发布宿主机端口。请通过 SMS 查看各节点，下文的 SPEARlet 宿主机健康检查地址仅适用于单节点。工作节点文件保存在容器可写层，删除或重建该容器时会丢失。重建后的节点身份可能改变，旧节点在心跳过期前仍可能显示在线。恢复单节点时会重新挂载原命名卷。SMS 和 RustFS 保留原数据。
+
 ## 默认访问地址
 
 - Console: <http://127.0.0.1:18080/console>

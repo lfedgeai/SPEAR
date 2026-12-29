@@ -1,0 +1,15 @@
+services:
+  spearlet:
+    # Resolve the identity inside each container / 在各容器内确定节点身份。
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - 'export SPEARLET_NODE_NAME="$$HOSTNAME"; exec /entrypoint.sh "$$@"'
+      - spearlet
+    environment:
+      # Let registration detect the container IP / 由注册逻辑探测当前容器 IP。
+      SPEARLET_ADVERTISE_IP: ""
+    ports: !reset []
+    # Use private container storage; never inherit the single-node volume.
+    # 使用容器私有可写层，不继承单节点的数据卷。
+    volumes: !reset []

@@ -12,6 +12,8 @@ kubectl -n spear get pods,pvc
 
 SMS 与 Spearlet 镜像标签均为 `v0.3.0`，支持 Linux amd64 和 arm64。GitHub Release 也提供两种架构的 GNU Linux 二进制及 `SHA256SUMS` 校验清单。二进制使用 Cargo 默认的 Wasmi 后端；发布镜像使用 Dockerfile 默认的 WasmEdge 后端。
 
+如需复现 ARM64 二进制构建，先用 `make web-admin-build web-console-build` 构建前端资源，再执行 `DOCKER_DEFAULT_PLATFORM=linux/amd64 cross build --release --locked --target aarch64-unknown-linux-gnu --bin sms --bin spearlet`。固定版本的 [cross 镜像](../Cross.toml) 为 bindgen 安装宿主架构的 libclang 18；使用发布产物无需安装 clang。
+
 ## 从 0.2.3 升级
 
 Helm 默认配置中，SMS 元数据从 sled 切换到 RocksDB，Objects 从本地文件切换到持久化 RustFS。ProjectFS 使用独立 S3 bucket（`sms-project-fs`，与 `sms-objects` 分开）。修改 Helm values 不会转换数据库，也不会搬迁已有内容。

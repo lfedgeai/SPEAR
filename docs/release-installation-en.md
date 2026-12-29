@@ -12,6 +12,8 @@ kubectl -n spear get pods,pvc
 
 The SMS and Spearlet images are tagged `v0.3.0` for Linux amd64 and arm64. The GitHub Release also ships GNU Linux binaries for both architectures and a `SHA256SUMS` manifest. The binaries use the Cargo default Wasmi backend; the release images use the Dockerfiles' WasmEdge backend.
 
+To reproduce the ARM64 binary build, build the web assets first (`make web-admin-build web-console-build`), then run `DOCKER_DEFAULT_PLATFORM=linux/amd64 cross build --release --locked --target aarch64-unknown-linux-gnu --bin sms --bin spearlet`. The pinned [cross image](../Cross.toml) installs host libclang 18 for bindgen; release users do not need to install clang.
+
 ## Upgrading from 0.2.3
 
 The Helm defaults change from sled to RocksDB for SMS metadata and from local files to persistent RustFS for Objects. ProjectFS uses a separate S3 bucket (`sms-project-fs`, distinct from `sms-objects`). Changing Helm values does not convert databases or move existing content.

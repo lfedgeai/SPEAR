@@ -3,6 +3,7 @@ on:
   # Rehearse the same binary builds without publishing / 发布准备 PR 复用正式构建但不发布。
   pull_request:
     paths:
+      - 'Cross.toml'
       - 'deploy/helm/spear/Chart.yaml'
       - '.github/workflows/release.yaml'
   push:

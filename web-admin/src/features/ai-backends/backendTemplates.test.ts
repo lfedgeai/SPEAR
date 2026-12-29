@@ -73,7 +73,7 @@ describe('AI_BACKEND_TEMPLATES', () => {
       },
     })
     for (const [template, expected] of [
-      [deepSeekTemplate, 'deepseek-chat'],
+      [deepSeekTemplate, 'deepseek-flash'],
       [genericCompatibleTemplate, ''],
     ] as const) {
       if (template?.input_mode !== 'guided') throw new Error('Expected a guided template')

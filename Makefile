@@ -26,6 +26,7 @@ WASMI_BACKEND_FEATURES := $(strip wasmi rocksdb $(FEATURES))
 WASMEDGE_BACKEND_FEATURES := $(strip wasmedge rocksdb $(FEATURES))
 RUN_WEB_TESTS ?= 1
 DOCKER_COMPOSE ?= docker compose
+export SPEARLET_REPLICAS ?= 1
 
 ifeq ($(strip $(WASM_BACKEND)),wasmi)
 	CARGO_BACKEND_ARGS := --no-default-features --features "$(WASMI_BACKEND_FEATURES)"
@@ -41,6 +42,9 @@ WEB_ADMIN_DIR := web-admin
 WEB_CONSOLE_DIR := web-console
 COMPOSE_LOCAL_FILES := -f deploy/docker/compose.local.yaml
 COMPOSE_HTTPS_FILES := $(COMPOSE_LOCAL_FILES) -f deploy/docker/compose.https.yaml
+# Keep the existing single-node ports and volume / 单节点沿用原有端口和数据卷。
+COMPOSE_REPLICA_FILES := $(if $(filter 1,$(SPEARLET_REPLICAS)),,-f deploy/docker/compose.replicas.yaml)
+COMPOSE_UP := $(COMPOSE_REPLICA_FILES) up -d --build --scale spearlet="$$SPEARLET_REPLICAS"
 NPM ?= $(or $(shell command -v npm 2>/dev/null),$(shell PATH=/opt/homebrew/bin:$$PATH command -v npm 2>/dev/null))
 NPM_BIN_DIR := $(patsubst %/,%,$(dir $(NPM)))
 # Bound frontend parallelism by available CPUs / 按可用 CPU 数限制前端并发。
@@ -111,6 +115,7 @@ help:
 	@echo "  make build WASM_BACKEND=wasmi # Build with Wasmi backend / 使用Wasmi后端构建"
 	@echo "  make compose-up-wasmedge     # Start local Compose with WasmEdge backend / 使用WasmEdge后端启动本地Compose"
 	@echo "  make compose-up-wasmi         # Start local Compose with Wasmi backend / 使用Wasmi后端启动本地Compose"
+	@echo "  make compose-up SPEARLET_REPLICAS=3  # Start three nodes / 启动三个节点"
 	@echo "  make test                     # Run all tests / 运行所有测试"
 	@echo "  make test NOCAPTURE=0          # Hide test output / 隐藏测试输出"
 	@echo "  make coverage-quick           # Quick coverage analysis / 快速覆盖率分析"
@@ -604,11 +609,15 @@ image-spear-wasmedge:
 image-spear-wasmi:
 	@$(MAKE) image-spear WASM_BACKEND=wasmi SPEAR_IMAGE_TARGET="$(or $(SPEAR_IMAGE_TARGET),runtime)"
 
-compose-up:
+.PHONY: check-compose-replicas
+check-compose-replicas:
+	@case "$$SPEARLET_REPLICAS" in 0) ;; ''|0*|*[!0-9]*) echo "SPEARLET_REPLICAS: expected 0 or a positive integer / 请输入 0 或正整数" >&2; exit 2 ;; esac
+
+compose-up: check-compose-replicas
 	@echo -e "$(BLUE)🐳 Starting local Docker Compose stack... / 启动本地Docker Compose栈...$(NC)"
 	@echo -e "$(YELLOW)WASM backend: $(WASM_BACKEND) / WASM后端: $(WASM_BACKEND)$(NC)"
 	@echo -e "$(YELLOW)SPEARlet target: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET)) / SPEARlet目标: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))$(NC)"
-	@WASM_BACKEND="$(WASM_BACKEND)" SPEARLET_BUILD_TARGET="$(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))" $(DOCKER_COMPOSE) $(COMPOSE_LOCAL_FILES) up -d --build
+	@WASM_BACKEND="$(WASM_BACKEND)" SPEARLET_BUILD_TARGET="$(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))" $(DOCKER_COMPOSE) $(COMPOSE_LOCAL_FILES) $(COMPOSE_UP)
 	@echo -e "$(GREEN)✅ Local Docker Compose stack started / 本地Docker Compose栈已启动$(NC)"
 
 compose-up-wasmedge:
@@ -617,11 +626,11 @@ compose-up-wasmedge:
 compose-up-wasmi:
 	@$(MAKE) compose-up WASM_BACKEND=wasmi SPEARLET_BUILD_TARGET="$(SPEARLET_BUILD_TARGET)"
 
-compose-up-https:
+compose-up-https: check-compose-replicas
 	@echo -e "$(BLUE)🐳 Starting local HTTP+HTTPS Docker Compose stack... / 启动本地HTTP+HTTPS Docker Compose栈...$(NC)"
 	@echo -e "$(YELLOW)WASM backend: $(WASM_BACKEND) / WASM后端: $(WASM_BACKEND)$(NC)"
 	@echo -e "$(YELLOW)SPEARlet target: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET)) / SPEARlet目标: $(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))$(NC)"
-	@WASM_BACKEND="$(WASM_BACKEND)" SPEARLET_BUILD_TARGET="$(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))" $(DOCKER_COMPOSE) $(COMPOSE_HTTPS_FILES) up -d --build
+	@WASM_BACKEND="$(WASM_BACKEND)" SPEARLET_BUILD_TARGET="$(or $(SPEARLET_BUILD_TARGET),$(DOCKER_WASM_RUNTIME_TARGET))" $(DOCKER_COMPOSE) $(COMPOSE_HTTPS_FILES) $(COMPOSE_UP)
 	@echo -e "$(GREEN)✅ Local HTTP+HTTPS Docker Compose stack started / 本地HTTP+HTTPS Docker Compose栈已启动$(NC)"
 
 compose-up-https-wasmedge:

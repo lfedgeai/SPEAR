@@ -122,9 +122,8 @@ services:
       - sms:50051
       - --sms-http-addr
       - sms:8080
-      - --node-name
-      - ${SPEARLET_NODE_NAME:-spearlet-local}
     environment:
+      SPEARLET_NODE_NAME: ${SPEARLET_NODE_NAME:-spearlet-local}
       SPEARLET_LOG_LEVEL: ${SPEARLET_LOG_LEVEL:-debug}
       SPEARLET_LOG_FORMAT: ${SPEARLET_LOG_FORMAT:-json}
       SPEARLET_AI_INSECURE_SKIP_VERIFY: ${SPEARLET_AI_INSECURE_SKIP_VERIFY:-true}

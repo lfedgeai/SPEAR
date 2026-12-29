@@ -1,8 +1,14 @@
 name: Release Artifacts
 on:
+  # Rehearse the same binary builds without publishing / 发布准备 PR 复用正式构建但不发布。
+  pull_request:
+    paths:
+      - 'Cross.toml'
+      - 'deploy/helm/spear/Chart.yaml'
+      - '.github/workflows/release.yaml'
   push:
     tags:
-      - 'v*.*.*' # Only run on version tags. / 仅在版本标签推送时触发
+      - 'v[0-9]+.[0-9]+.[0-9]+' # Only stable versions update latest / 仅正式版本更新 latest。
 
 env:
   RELEASE_IMAGE_PLATFORMS: linux/amd64,linux/arm64 # Publish release images for both primary Linux CPU architectures. / 为两种主要 Linux CPU 架构发布 release 镜像。
@@ -52,7 +58,7 @@ jobs:
           ASSET_SUFFIX: ${{ matrix.asset_suffix }}
         run: |
           set -euo pipefail
-          SKIP_PROTOC=1 CROSS_CONTAINER_ENV_SKIP_PROTOC=1 DOCKER_DEFAULT_PLATFORM=linux/amd64 cross build \
+          DOCKER_DEFAULT_PLATFORM=linux/amd64 cross build \
             --release \
             --locked \
             --target "${TARGET_TRIPLE}" \
@@ -71,6 +77,7 @@ jobs:
           if-no-files-found: error
 
   publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     name: Publish release artifacts
     needs: build-release-binaries
     runs-on: ubuntu-latest
@@ -242,10 +249,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
-          release_name: Release ${{ github.ref_name }}
+          name: Release ${{ github.ref_name }}
+          generate_release_notes: true
           fail_on_unmatched_files: true
           body: |
             SPEAR release version ${{ github.ref_name }}.
+
+            Installation and storage upgrade notes:
+            [English](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/release-installation-en.md) |
+            [中文](${{ github.server_url }}/${{ github.repository }}/blob/${{ github.ref_name }}/docs/release-installation-zh.md)
 
             Assets:
             - sms-linux-amd64-gnu
@@ -311,6 +323,7 @@ jobs:
 
           for attempt in 1 2 3; do
             if gh release download "${GITHUB_REF_NAME}" \
+              --repo "${GITHUB_REPOSITORY}" \
               --dir dist/release-smoke/assets \
               --pattern "sms-linux-*" \
               --pattern "spearlet-linux-*" \

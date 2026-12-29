@@ -83,7 +83,7 @@ curl -I -fsS http://127.0.0.1:18082/
   - 多架构发布说明见：[docs/release-multiarch-phase7-zh.md](./docs/release-multiarch-phase7-zh.md)
 - `GHCR OCI 上的 Helm chart`
   - 适合使用正式默认值直接安装已发布 chart
-  - 详细说明见：[docs/release-installation-phase5-zh.md](./docs/release-installation-phase5-zh.md)
+  - [正式版安装与升级指南](./docs/release-installation-zh.md)
   - 发布后校验说明见：[docs/release-validation-phase6-zh.md](./docs/release-validation-phase6-zh.md)
 
 当前推荐边界：
@@ -226,7 +226,7 @@ curl -fsS http://127.0.0.1:18081/health
 - 文档索引：[docs/INDEX.md](./docs/INDEX.md)
 - Docker 本地快速指南：[docs/docker-local-guide-zh.md](./docs/docker-local-guide-zh.md)
 - Kind + Helm 本地快速指南：[docs/kind-local-helm-guide-zh.md](./docs/kind-local-helm-guide-zh.md)
-- 正式 Release 安装：[docs/release-installation-phase5-zh.md](./docs/release-installation-phase5-zh.md)
+- [正式 Release 安装与升级](./docs/release-installation-zh.md)
 - Web Admin 概览：[docs/web-admin-overview-zh.md](./docs/web-admin-overview-zh.md)
 - Web Admin 使用指南：[docs/web-admin-ui-guide-zh.md](./docs/web-admin-ui-guide-zh.md)
 - Console 概览：[docs/spear-console-overview-zh.md](./docs/spear-console-overview-zh.md)

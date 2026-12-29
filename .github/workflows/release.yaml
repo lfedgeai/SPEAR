@@ -1,11 +1,14 @@
 name: Release Artifacts
 on:
-  # Rehearse the same binary builds without publishing / 发布准备 PR 复用正式构建但不发布。
+  # Rehearse release builds without publishing / 发布准备 PR 预演构建，但不发布。
   pull_request:
     paths:
       - 'Cross.toml'
       - 'deploy/helm/spear/Chart.yaml'
       - '.github/workflows/release.yaml'
+      - '.github/workflows/release-images.yaml'
+      - 'deploy/docker/sms/**'
+      - 'deploy/docker/spearlet/**'
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+' # Only stable versions update latest / 仅正式版本更新 latest。
@@ -14,6 +17,23 @@ env:
   RELEASE_IMAGE_PLATFORMS: linux/amd64,linux/arm64 # Publish release images for both primary Linux CPU architectures. / 为两种主要 Linux CPU 架构发布 release 镜像。
 
 jobs:
+  rehearse-images:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-images.yaml
+    with:
+      publish: false
+
+  build-release-images:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/release-images.yaml
+    with:
+      publish: true
+
   build-release-binaries:
     name: Build release binaries (${{ matrix.asset_suffix }})
     runs-on: ubuntu-latest
@@ -79,7 +99,7 @@ jobs:
   publish-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     name: Publish release artifacts
-    needs: build-release-binaries
+    needs: [build-release-binaries, build-release-images]
     runs-on: ubuntu-latest
     permissions:
       contents: write # Allow creating releases and uploading assets. / 允许创建 release 并上传附件
@@ -93,9 +113,6 @@ jobs:
 
       - name: Setup Helm
         uses: azure/setup-helm@v4
-
-      - name: Setup QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -190,27 +207,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push sms image
-        uses: docker/build-push-action@v6
+      - name: Download native image digests
+        uses: actions/download-artifact@v4
         with:
-          context: .
-          file: deploy/docker/sms/Dockerfile
-          platforms: ${{ env.RELEASE_IMAGE_PLATFORMS }}
-          push: true
-          tags: |
-            ${{ steps.release_meta.outputs.sms_image }}:${{ github.ref_name }}
-            ${{ steps.release_meta.outputs.sms_image }}:latest
+          pattern: image-*
+          path: dist/image-digests
+          merge-multiple: true
 
-      - name: Build and push spearlet image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/docker/spearlet/Dockerfile
-          platforms: ${{ env.RELEASE_IMAGE_PLATFORMS }}
-          push: true
-          tags: |
-            ${{ steps.release_meta.outputs.spearlet_image }}:${{ github.ref_name }}
-            ${{ steps.release_meta.outputs.spearlet_image }}:latest
+      - name: Publish multi-architecture image tags
+        env:
+          OWNER: ${{ steps.release_meta.outputs.owner_lc }}
+        run: |
+          set -euo pipefail
+          for service in sms spearlet; do
+            image="ghcr.io/${OWNER}/spear-${service}"
+            docker buildx imagetools create -t "$image:$GITHUB_REF_NAME" -t "$image:latest" \
+              "$image@$(cat "dist/image-digests/$service-amd64.digest")" \
+              "$image@$(cat "dist/image-digests/$service-arm64.digest")"
+          done
 
       - name: Login to GHCR for Helm OCI
         run: |

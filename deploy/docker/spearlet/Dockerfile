@@ -101,7 +101,7 @@ COPY sdk/rust/crates/spear-ssf/ sdk/rust/crates/spear-ssf/
 RUN set -e; \
   cargo_feature_args=""; \
   case "${WASM_BACKEND}" in \
-    wasmedge) cargo_feature_args="" ;; \
+    wasmedge) cargo_feature_args="--no-default-features --features wasmedge,rocksdb" ;; \
     wasmi) cargo_feature_args="--no-default-features --features wasmi" ;; \
     *) echo "unsupported WASM_BACKEND: ${WASM_BACKEND}" >&2; exit 1 ;; \
   esac; \

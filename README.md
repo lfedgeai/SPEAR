@@ -83,7 +83,7 @@ Typical request path:
   - Multi-arch release details: [docs/release-multiarch-phase7-en.md](./docs/release-multiarch-phase7-en.md)
 - `Helm chart on GHCR OCI`
   - Best for installing a released chart with formal default values
-  - Detailed guide: [docs/release-installation-phase5-en.md](./docs/release-installation-phase5-en.md)
+  - [Release installation and upgrade guide](./docs/release-installation-en.md)
   - Release validation guide: [docs/release-validation-phase6-en.md](./docs/release-validation-phase6-en.md)
 
 Current recommended boundary:
@@ -228,7 +228,7 @@ These paths matter most for first-time exploration:
 - Docs index: [docs/INDEX.md](./docs/INDEX.md)
 - Local Docker quick guide: [docs/docker-local-guide-en.md](./docs/docker-local-guide-en.md)
 - Local Kind + Helm quick guide: [docs/kind-local-helm-guide-en.md](./docs/kind-local-helm-guide-en.md)
-- Formal release installation: [docs/release-installation-phase5-en.md](./docs/release-installation-phase5-en.md)
+- [Formal release installation and upgrade](./docs/release-installation-en.md)
 - Web Admin overview: [docs/web-admin-overview-en.md](./docs/web-admin-overview-en.md)
 - Web Admin guide: [docs/web-admin-ui-guide-en.md](./docs/web-admin-ui-guide-en.md)
 - Console overview: [docs/spear-console-overview-en.md](./docs/spear-console-overview-en.md)

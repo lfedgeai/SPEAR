@@ -105,6 +105,27 @@ All 38 executable ProjectFS/task_files production files appear in this inventory
 - Shared-cache `--no-report` later exposed accumulated raw profiles across lanes. The in-progress chain was stopped; earlier `rust-*-coverage/`, `rust-*-final-reports/`, `rust-project-fs-final/` and `rust-project-fs-exported/` exports remain historical evidence but are not independent baselines. Profile-only `rust-*-isolated/` runs separated hits but retained old binary coverage maps, including direct-only sources in default. Final collection therefore uses native workspace cleanup, retaining dependency caches but rebuilding workspace instrumentation. Five cfg(test)-registered helper/contract files are excluded from the final denominator, without skipping their tests.
 - The first UT publication rejected overly broad test-directory bindings. Precise test-only paths were rerun, then the same trigger published with no errors/notices. Historical B3-B6 reports were not rewritten.
 
+## PR 127 CodeQL Follow-up
+
+CodeQL alert 82 (`rust/unsafe-deserialization`) identified unbounded newline reads followed by JSON decoding in the [process control fixture](../src/sms/project_fs/test_support/process.rs). This module requires `test`, `sms-rustfs` and `rocksdb`; it is not a production RPC endpoint. The finding is addressed in the fixture, without dismissing the alert or excluding it from analysis.
+
+Both commands and replies now share a bounded reader: at most 64 KiB per frame, including its newline. Reception stops after at most one extra byte to reject oversized frames even if the peer neither sends a delimiter nor closes the connection. Length and frame completeness are checked before JSON decoding; unknown schema fields are rejected and serde_json's recursion limit remains enabled. Normal EOF is distinct from a truncated frame.
+
+[Protocol regressions](../src/sms/project_fs/process_protocol_tests.rs) cover exact-limit and oversized messages, a still-open oversized sender, truncation, malformed data, unknown fields, nesting and preservation of binary command/reply ordering. Existing real-process acceptance remains enabled. The B7 totals and coverage above retain their original measurement; this test-fixture-only correction does not change production APIs or rewrite closed UT reports.
+
+Local follow-up validation passed: eight protocol cases, four isolation checks and the existing real RustFS/multiprocess scenario. No CodeQL CLI is installed locally; alert resolution must be confirmed by the PR's new remote analysis, not inferred from unit-test success.
+
+```bash
+bash scripts/cargo.sh test --locked -p spear-next --no-default-features \
+  --features wasmi,rocksdb,sms-rustfs --lib sms::project_fs::process_protocol_tests
+bash scripts/cargo.sh test --locked -p spear-next --no-default-features \
+  --features wasmi,rocksdb,sms-rustfs --test project_fs_test_boundaries
+bash scripts/cargo.sh test --locked -p spear-next --no-default-features \
+  --features wasmi,rocksdb,sms-rustfs --lib \
+  sms::project_fs::process_tests::distributed_writes_across_processes \
+  -- --ignored --exact --nocapture
+```
+
 ## Unmeasured Scope
 
 WasmEdge, wasm guest instrumentation, daemon profile propagation, remote CI execution and the mounted-binary Docker lane were not measured in this B7 run. SDK native tests do not certify the guest-only filesystem wrapper's source coverage. Coverage thresholds and active CI collection remain undeployed. Historical percentages in the [coverage guide](code-coverage-en.md) and [review](code-review-2027-01-02-en.md) retain their original point in time. Permanent tombstone compaction and large-file chunking remain separate unimplemented designs.

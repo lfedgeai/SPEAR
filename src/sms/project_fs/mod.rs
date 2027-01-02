@@ -41,6 +41,8 @@ mod http_tests;
 #[path = "test_support/process_backend.rs"]
 mod process_backend;
 #[cfg(all(test, feature = "sms-rustfs", feature = "rocksdb"))]
+mod process_protocol_tests;
+#[cfg(all(test, feature = "sms-rustfs", feature = "rocksdb"))]
 #[path = "test_support/process.rs"]
 mod process_support;
 #[cfg(all(test, feature = "sms-rustfs", feature = "rocksdb"))]

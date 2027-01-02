@@ -105,6 +105,27 @@ ProjectFS/task_files 共 38 个包含可执行代码的生产文件均出现在�
 - 随后发现共享缓存的 `--no-report` 跨通道累积 raw profiles，已停止当时执行链。早期 `rust-*-coverage/`、`rust-*-final-reports/`、`rust-project-fs-final/` 和 `rust-project-fs-exported/` 导出保留为历史证据，不作为独立基线。Profile-only 的 `rust-*-isolated/` 执行隔离了命中，但保留旧二进制映射，使默认分母仍包含直传专属源码。因此最终采集使用工具原生 workspace 清理，保留依赖缓存但重建工作区插桩产物。最终分母排除五个由 cfg(test) 注册的 helper/契约文件，测试仍执行。
 - 首次单测发布因测试目录绑定过宽被拒绝。按精确测试专用路径重新执行后，同一 trigger 发布成功，无 errors/notices。不回写历史 B3-B6 报告。
 
+## PR 127 CodeQL 后续修正
+
+CodeQL 告警 82（`rust/unsafe-deserialization`）指出[进程控制夹具](../src/sms/project_fs/test_support/process.rs)在无界换行读取后直接解析 JSON。该模块要求 `test`、`sms-rustfs` 和 `rocksdb`，不是生产 RPC 入口。本次直接修复夹具，不 dismiss 告警，也不将其排除出扫描。
+
+命令和回复现在共用有界读取器：每帧最多 64 KiB，包含换行。最多多接收一个字节来识别超长帧，即使对端不发送分隔符且保持连接，也能及时拒绝。JSON 解析前先检查长度和帧完整性；拒绝未知 schema 字段，并保留 serde_json 的递归深度限制。正常 EOF 与截断帧分别处理。
+
+[协议回归](../src/sms/project_fs/process_protocol_tests.rs)覆盖恰好达到上限、超限、超限后仍保持连接、截断、畸形数据、未知字段、嵌套及二进制命令/回复顺序保持。既有真实进程验收继续启用。上方 B7 计数和覆盖率保持原测量时点；本次仅修正测试夹具，不改变生产 API，也不回写已关闭的 UT 报告。
+
+本地后续验证通过：八项协议用例、四项隔离检查及既有真实 RustFS/多进程场景。本地未安装 CodeQL CLI；告警是否解除必须由 PR 新一轮远端分析确认，不能由单测通过推断。
+
+```bash
+bash scripts/cargo.sh test --locked -p spear-next --no-default-features \
+  --features wasmi,rocksdb,sms-rustfs --lib sms::project_fs::process_protocol_tests
+bash scripts/cargo.sh test --locked -p spear-next --no-default-features \
+  --features wasmi,rocksdb,sms-rustfs --test project_fs_test_boundaries
+bash scripts/cargo.sh test --locked -p spear-next --no-default-features \
+  --features wasmi,rocksdb,sms-rustfs --lib \
+  sms::project_fs::process_tests::distributed_writes_across_processes \
+  -- --ignored --exact --nocapture
+```
+
 ## 未测范围
 
 本轮 B7 未测 WasmEdge、wasm guest 插桩、daemon profile 传递、远端 CI 执行及挂载二进制 Docker 通道。原生 SDK 测试不证明 guest-only 文件系统封装的源码覆盖率。百分比门禁和活动 CI 采集尚未部署。[覆盖率指南](code-coverage-zh.md)和[审查](code-review-2027-01-02-zh.md)的历史百分比保持原时点。永久墓碑压缩和大文件分块仍是独立的未实施设计。

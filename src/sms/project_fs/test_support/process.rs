@@ -9,11 +9,11 @@ use crate::{
         task_files::{ProjectFilesRuntime, TaskFilesClient},
     },
 };
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
-use std::{sync::Arc, time::Duration};
+use std::{io, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
     process::{Child, Command},
 };
@@ -22,8 +22,12 @@ pub(super) const CONTROL: &str = "SPEAR_FS_PROCESS_CONTROL";
 const TASK: &str = "SPEAR_FS_PROCESS_TASK";
 const OWNER: &str = "SPEAR_FS_PROCESS_OWNER";
 const SMS: &str = "SPEAR_FS_PROCESS_SMS";
+// Control frames contain small test commands/replies, not production file transfers.
+// 控制帧只承载小型测试命令/回复，不承载生产文件传输。
+pub(super) const MAX_CONTROL_FRAME_BYTES: usize = 64 * 1024;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) enum Operation {
     Open(String, i32, Option<u64>),
     Write(String, u64, Vec<u8>),
@@ -32,7 +36,8 @@ pub(super) enum Operation {
     Exit,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Reply {
     pub value: Option<Value>,
     pub code: Option<i32>,
@@ -43,6 +48,38 @@ impl Reply {
         assert_eq!(self.code, None, "{self:?}");
         self.value.unwrap()
     }
+}
+
+/// Bound reception before parsing; the limit includes the newline frame delimiter.
+/// 解析前限制接收大小；上限包含换行帧分隔符。
+pub(super) async fn read_message<T: DeserializeOwned>(
+    stream: &mut (impl AsyncBufRead + Unpin),
+) -> io::Result<Option<T>> {
+    let mut frame = Vec::new();
+    // One extra byte distinguishes an oversized frame without waiting for EOF/newline.
+    // 多读一个字节即可区分超长帧，不必等待 EOF 或换行。
+    stream
+        .take((MAX_CONTROL_FRAME_BYTES + 1) as u64)
+        .read_until(b'\n', &mut frame)
+        .await?;
+    if frame.is_empty() {
+        return Ok(None);
+    }
+    if frame.len() > MAX_CONTROL_FRAME_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Test control frame exceeds its size limit",
+        ));
+    }
+    if frame.last() != Some(&b'\n') {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            "Test control frame is incomplete",
+        ));
+    }
+    serde_json::from_slice(&frame)
+        .map(Some)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
 pub(super) struct TestWorkerProcess {
@@ -77,9 +114,10 @@ impl TestWorkerProcess {
             let mut bytes = serde_json::to_vec(&operation).unwrap();
             bytes.push(b'\n');
             self.stream.get_mut().write_all(&bytes).await.unwrap();
-            let mut line = String::new();
-            assert!(self.stream.read_line(&mut line).await.unwrap() > 0);
-            serde_json::from_str(&line).unwrap()
+            read_message(&mut self.stream)
+                .await
+                .expect("Invalid test control reply")
+                .expect("TestWorkerProcess closed before replying")
         })
         .await
         .expect("TestWorkerProcess operation timed out")
@@ -130,10 +168,10 @@ pub(super) async fn worker(address: &str) {
     )
     .unwrap();
     let mut stream = BufReader::new(TcpStream::connect(address).await.unwrap());
-    let mut line = String::new();
-    while stream.read_line(&mut line).await.unwrap() > 0 {
-        let operation: Operation = serde_json::from_str(&line).unwrap();
-        line.clear();
+    while let Some(operation) = read_message(&mut stream)
+        .await
+        .expect("Invalid test control command")
+    {
         let result = execute(&client, operation).await;
         let reply = match result {
             Ok(value) => Reply {

@@ -74,6 +74,34 @@ In practice:
 - The `sms` and `spearlet` images inside the Compose stack now compile with the same `WASM_BACKEND`, so the shared crate never ends up with mismatched backend features during Docker builds
 - If you want `wasmi` to build the fuller image with `node + llama-server`, override it explicitly, for example `make compose-up-wasmi SPEARLET_BUILD_TARGET=runtime_with_node_and_llama`
 
+### Unified Image Storage
+
+The [unified Dockerfile](../deploy/docker/spear/Dockerfile) contains both `sms` and `spearlet`. Both backend selections explicitly disable Cargo defaults and enable exactly the selected Wasm backend plus `rocksdb,sms-rustfs`; SMS therefore retains durable metadata and direct S3/RustFS upload support regardless of the crate's default features.
+
+The runtime runs as `10001:10001` in `/var/lib/spear`, with writable data, local-model and log directories. Mount a dedicated persistent volume at `/var/lib/spear` for each service instance; do not share an SMS RocksDB directory between SMS processes. Existing data is not relocated or deleted.
+
+```bash
+make image-spear WASM_BACKEND=wasmi SPEAR_IMAGE_TARGET=runtime
+bash scripts/cargo.sh test --locked --test docker_image_contracts
+```
+
+The contract tests execute each Dockerfile's actual shell selection for Wasmi, WasmEdge and an invalid backend. They verify exact Cargo arguments without downloading images. Passing them does not replace a Linux image build or live daemon acceptance.
+
+### Corporate Cargo CA
+
+When an approved enterprise gateway signs dependency-download TLS certificates, the host can trust its CA while the builder image does not. Supply the already trusted **public CA certificate**, not a private key or an unverified peer certificate, as an optional BuildKit secret:
+
+```bash
+docker build --platform linux/arm64 --target runtime \
+  --build-arg WASM_BACKEND=wasmi --build-arg USE_CARGO_MIRROR=0 \
+  --secret id=cargo_ca,src="$CARGO_CA_PEM" \
+  -f deploy/docker/spear/Dockerfile -t spear:local .
+```
+
+The Cargo step combines the image's normal CA bundle with this secret in a temporary filesystem and sets `CARGO_HTTP_CAINFO` only for that step. Verification stays enabled; no certificate is committed, copied into an image layer, or installed into the runtime. Omitting the secret preserves normal trust behavior. This option covers Cargo downloads, not unrelated Node/CMake downloads or runtime HTTPS trust.
+
+The builder defaults to two Cargo jobs to bound memory use on local Docker VMs; `--build-arg CARGO_BUILD_JOBS=N` can adjust concurrency for larger builders.
+
 ## Scale local workers
 
 ```bash

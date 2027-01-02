@@ -86,6 +86,7 @@ fn build_qwen_runtime(
         settings: HashMap::new(),
         global_environment: global_env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
 }

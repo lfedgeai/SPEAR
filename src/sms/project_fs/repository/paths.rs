@@ -125,24 +125,44 @@ impl ProjectFsRepository {
     pub(crate) async fn validate_move(&self, project: &str, node: &Node) -> Result<(), Status> {
         self.path_with(project, node, Some(node)).await?;
         if node.is_directory() {
-            // Moves are cold O(N * depth) operations, with one bounded page resident.
-            // 移动是 O(N * depth) 的冷操作，内存仅保留一页。
-            let prefix = node_key(project, "");
+            self.validate_descendants(project, node, node).await?;
+        }
+        Ok(())
+    }
+
+    /// The moved directory guard freezes its subtree, not unrelated Projects/nodes.
+    /// 被移动目录的守卫固定其子树，不扫描无关 Project 或节点。
+    fn validate_descendants<'a>(
+        &'a self,
+        project: &'a str,
+        parent: &'a Node,
+        replacement: &'a Node,
+    ) -> futures::future::BoxFuture<'a, Result<(), Status>> {
+        Box::pin(async move {
             let mut cursor = None;
             loop {
-                let page = self.page(&prefix, cursor.as_deref(), PAGE_SIZE).await?;
+                let page = self
+                    .children(
+                        project,
+                        &parent.id,
+                        cursor.as_deref().unwrap_or(""),
+                        PAGE_SIZE,
+                    )
+                    .await?;
                 if page.is_empty() {
                     break;
                 }
-                cursor = page.last().map(|p| p.key.clone());
-                for pair in page {
-                    let descendant = decode_node(&pair.key, project, &pair.value)?;
-                    if descendant.id != node.id {
-                        self.path_with(project, &descendant, Some(node)).await?;
+                cursor = page.last().map(|node| node.name.clone());
+                for descendant in page {
+                    self.path_with(project, &descendant, Some(replacement))
+                        .await?;
+                    if descendant.is_directory() {
+                        self.validate_descendants(project, &descendant, replacement)
+                            .await?;
                     }
                 }
             }
-        }
-        Ok(())
+            Ok(())
+        })
     }
 }

@@ -223,7 +223,10 @@ async fn index_config_reopens_records_and_preserves_unrelated_data() {
             .0,
         vec![record]
     );
-    let (members, _) = index.list_task_instances("task", 100, 10, "").await.unwrap();
+    let (members, _) = index
+        .list_task_instances("task", 100, 10, "")
+        .await
+        .unwrap();
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].instance_id, "observed");
 }

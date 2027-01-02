@@ -11,3 +11,5 @@ target
 .DS_Store
 *.pyc
 .trae
+.trae-html-share-packages/**
+.vscode

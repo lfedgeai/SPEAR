@@ -313,6 +313,7 @@ async fn e2e_llm_router_filter(
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some((*state.config).clone()),
+        project_files: Default::default(),
         resource_pool: crate::spearlet::execution::runtime::ResourcePoolConfig::default(),
     };
 

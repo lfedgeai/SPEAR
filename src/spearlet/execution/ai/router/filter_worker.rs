@@ -48,7 +48,10 @@ struct FilterWorker {
 
 impl FilterWorker {
     fn new(config: RouterGrpcFilterStreamConfig, pending_decisions: Arc<InflightRegistry>) -> Self {
-        Self { config, pending_decisions }
+        Self {
+            config,
+            pending_decisions,
+        }
     }
 
     async fn run(self, mut rx: mpsc::UnboundedReceiver<FilterJob>) {
@@ -114,7 +117,8 @@ impl FilterWorker {
                     );
                 }
                 Ok(Ok(resp)) => {
-                    self.pending_decisions.finish_with_response(resp.into_inner());
+                    self.pending_decisions
+                        .finish_with_response(resp.into_inner());
                 }
             }
         }

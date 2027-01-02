@@ -24,7 +24,14 @@ command -v python3 >/dev/null 2>&1 || {
 
 # Fail early if the local compose stack is not already up.
 # 如果本地 compose 栈尚未启动，则提前失败。
-running_services="$(docker compose -f "$COMPOSE_FILE" ps --services --status running)"
+compose=(docker compose -f "$COMPOSE_FILE")
+if [[ -n "${COMPOSE_OVERRIDE_FILE:-}" ]]; then
+  # The E2E caller supplies its unique project and isolated overlay.
+  # E2E 调用方提供自己的唯一项目和隔离覆盖层。
+  compose=(docker compose --env-file /dev/null -p "${COMPOSE_PROJECT_NAME:?}" \
+    -f "$COMPOSE_FILE" -f "$COMPOSE_OVERRIDE_FILE")
+fi
+running_services="$("${compose[@]}" ps --services --status running)"
 if [[ -z "$running_services" ]]; then
   echo "compose stack is not running; start it first with docker compose up -d --build / compose 栈未运行，请先执行 docker compose up -d --build" >&2
   exit 1

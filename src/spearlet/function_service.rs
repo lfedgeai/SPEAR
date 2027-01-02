@@ -52,6 +52,9 @@ impl FunctionServiceImpl {
     ) -> Result<Self, ExecutionError> {
         let mut rm = RuntimeManager::new();
         let global_environment = crate::spearlet::ai::collect_ai_global_environment(&config);
+        // All runtime kinds share one local write budget and handle authority.
+        // 全部运行时类型共享同一本地写配额与句柄权威。
+        let project_files = Arc::new(crate::spearlet::task_files::ProjectFilesRuntime::default());
         let default_configs: Vec<RuntimeConfig> = RuntimeFactory::available_runtimes()
             .into_iter()
             .map(|rt| RuntimeConfig {
@@ -59,6 +62,7 @@ impl FunctionServiceImpl {
                 settings: HashMap::new(),
                 global_environment: global_environment.clone(),
                 spearlet_config: Some((*config).clone()),
+                project_files: project_files.clone(),
                 resource_pool: ResourcePoolConfig::default(),
             })
             .collect();

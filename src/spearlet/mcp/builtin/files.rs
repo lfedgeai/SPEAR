@@ -2,19 +2,24 @@
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use super::provider::BuiltinToolContext;
 use crate::proto::sms::FsOpenMode;
-use crate::spearlet::{config::SpearletConfig, task_files::TaskFilesClient};
+use crate::spearlet::{
+    config::SpearletConfig,
+    task_files::{ProjectFilesRuntime, TaskFilesClient},
+};
 
 #[derive(Debug, Clone)]
 pub struct FilesBuiltinDomain {
     config: Option<SpearletConfig>,
+    runtime: Arc<ProjectFilesRuntime>,
 }
 
 impl FilesBuiltinDomain {
-    pub fn new(config: Option<SpearletConfig>) -> Self {
-        Self { config }
+    pub fn new(config: Option<SpearletConfig>, runtime: Arc<ProjectFilesRuntime>) -> Self {
+        Self { config, runtime }
     }
 
     pub fn tools(&self, ctx: &BuiltinToolContext) -> Vec<Value> {
@@ -35,7 +40,7 @@ impl FilesBuiltinDomain {
             tool("remove", "Delete a file or empty directory. / 删除文件或空目录。",
                 json!({"path":{"type":"string"}}), &["path"]),
             tool("open", "Open a pinned read or buffered write handle; only close saves writes. / 打开固定版本读句柄或缓冲写句柄；仅 close 保存写入。",
-                json!({"path":{"type":"string"},"mode":{"enum":["read","create","replace","append"]},"expected_revision":{"type":"integer","minimum":0}}), &["path","mode"]),
+                json!({"path":{"type":"string"},"mode":{"enum":["read","create","replace","append"]},"expected_revision":{"type":"integer","minimum":0},"expected_content_revision":{"type":"integer","minimum":0}}), &["path","mode"]),
             tool("read", "Read up to 8192 bytes from an open read handle. / 从已打开读句柄读取最多 8192 字节。",
                 json!({"handle_id":{"type":"string"},"offset":{"type":"integer","minimum":0},"length":{"type":"integer","minimum":0,"maximum":8192}}), &["handle_id"]),
             tool("write", "Buffer up to 8192 bytes; retry identical bytes at the same offset. / 缓冲最多 8192 字节；重试须使用同一偏移与字节。",
@@ -57,6 +62,7 @@ impl FilesBuiltinDomain {
             self.config.as_ref(),
             ctx.task_id.as_deref(),
             ctx.execution_id.as_deref(),
+            self.runtime.clone(),
         )
         .map_err(|error| error.to_string())?;
         match tool {
@@ -94,7 +100,20 @@ impl FilesBuiltinDomain {
                     "append" => FsOpenMode::Append,
                     _ => return Err("Invalid open mode".into()),
                 };
-                value(client.open(&args.path, mode, args.expected_revision).await)
+                // Read and write versions are explicit contracts, never aliases.
+                // 读写版本是显式契约，绝不互为兼容别名。
+                let expected = if mode == FsOpenMode::Read {
+                    if args.expected_content_revision.is_some() {
+                        return Err("Read requires expected_revision".into());
+                    }
+                    args.expected_revision
+                } else {
+                    if args.expected_revision.is_some() {
+                        return Err("Write requires expected_content_revision".into());
+                    }
+                    args.expected_content_revision
+                };
+                value(client.open(&args.path, mode, expected).await)
             }
             "files.read" => {
                 let args: ReadArgs = decode(arguments)?;
@@ -204,6 +223,7 @@ struct OpenArgs {
     path: String,
     mode: String,
     expected_revision: Option<u64>,
+    expected_content_revision: Option<u64>,
 }
 
 #[derive(Deserialize)]

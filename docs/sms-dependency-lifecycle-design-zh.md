@@ -27,7 +27,7 @@
 | [tasks/domain.rs](../src/sms/tasks/domain.rs) | 聚合 TaskRegistry、仓储与校验器 | 保留现有内聚边界 |
 | [admin_credentials.rs](../src/sms/admin_credentials.rs) | 快照持久化、内存状态、加解密、校验及 Watch | 当前是服务/状态对象，不能仅改名为 Repository |
 | [main.rs](../src/apps/sms/main.rs) | 创建一个 SMS 服务，向 HTTP/Admin 共享 Objects 依赖，管理监听器 | 当前生产入口已经共享，不应误称每个 listener 都重开数据库 |
-| [ProjectFS lifecycle](../src/sms/project_fs/lifecycle.rs) | 使用弱引用在内部启动后台任务；索引 projector 已由[原子提交](instance-execution-index-commits-zh.md)替代 | 弱引用避免一种引用持有，但不等于可等待的关闭机制 |
+| [ProjectFS lifecycle](../src/sms/project_fs/maintenance.rs) | 使用弱引用在内部启动后台任务；索引 projector 已由[原子提交](instance-execution-index-commits-zh.md)替代 | 弱引用避免一种引用持有，但不等于可等待的关闭机制 |
 
 `SmsProcessSharedState` 当前只聚合 assignment、backend registry 和 placement。多次调用完整构造器并传入同一对象，并不意味着其他数据库句柄、文件服务或后台循环也共享。
 

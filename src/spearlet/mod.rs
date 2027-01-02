@@ -45,8 +45,8 @@ pub mod registration;
 pub mod shared_services;
 pub mod sms_connector;
 pub mod task_assignments;
+pub mod task_files;
 pub mod task_sync;
-pub(crate) mod task_files;
 
 #[cfg(test)]
 mod config_test;

@@ -12,10 +12,81 @@ fn admin(f: &Fixture) -> Option<FsIdentity> {
     })
 }
 
+#[cfg(not(feature = "sms-rustfs"))]
+#[tokio::test]
+async fn project_fs_rpc_without_upload_feature_reads_but_rejects_all_write_modes() {
+    let f = Fixture::new().await;
+    let rpc = ProjectFsRpc(f.fs.sms.clone());
+    let entry = f.create("/binary", b"\0\xff\r\n").await;
+    let read = rpc
+        .open(Request::new(FsOpenRequest {
+            identity: admin(&f),
+            path: "/binary".into(),
+            mode: FsOpenMode::Read as i32,
+            expected_revision: Some(entry.revision),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let handle = FsHandleRequest {
+        identity: admin(&f),
+        handle_id: read.handle_id,
+    };
+    assert_eq!(
+        rpc.read(Request::new(FsReadRequest {
+            handle: Some(handle.clone()),
+            offset: 0,
+            length: 4,
+        }))
+        .await
+        .unwrap()
+        .into_inner()
+        .data,
+        b"\0\xff\r\n"
+    );
+    rpc.close_read(Request::new(handle)).await.unwrap();
+    // Unsupported writes must not create durable sessions or mutate the seeded file.
+    // 不支持的写入不得创建持久会话，也不得修改预置文件。
+    for mode in [FsOpenMode::Create, FsOpenMode::Replace, FsOpenMode::Append] {
+        let id = uuid::Uuid::new_v4().to_string();
+        let error = rpc
+            .begin_write(Request::new(FsBeginWriteRequest {
+                identity: admin(&f),
+                write_id: id.clone(),
+                path: if mode == FsOpenMode::Create {
+                    "/new"
+                } else {
+                    "/binary"
+                }
+                .into(),
+                mode: mode as i32,
+                expected_content_revision: None,
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), Code::FailedPrecondition);
+        assert_eq!(
+            error.message(),
+            "Direct writes require an S3 backend and sms-rustfs"
+        );
+        assert_eq!(
+            f.fs.write_status(&f.admin, &id).await.unwrap_err().code(),
+            Code::NotFound
+        );
+    }
+    assert_eq!(f.fs.stat(&f.admin, "/binary").await.unwrap(), entry);
+    assert_eq!(f.bytes("/binary").await, b"\0\xff\r\n");
+    assert_eq!(
+        f.fs.stat(&f.admin, "/new").await.unwrap_err().code(),
+        Code::NotFound
+    );
+}
+
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_rpc_legacy_grants_block_access_but_not_cleanup() {
     let f = Fixture::new().await;
-    let rpc = ProjectFsRpc(f.fs.clone());
+    let rpc = ProjectFsRpc(f.fs.sms.clone());
     f.create("/saved", b"keep\n").await;
     let access = f.task(&f.admin.project, "task").await;
     let pending =
@@ -61,8 +132,8 @@ async fn project_fs_rpc_legacy_grants_block_access_but_not_cleanup() {
         assert_eq!(
             rpc.open(Request::new(FsOpenRequest {
                 identity,
-                path: "/new".into(),
-                mode: FsOpenMode::Create as i32,
+                path: "/saved".into(),
+                mode: FsOpenMode::Read as i32,
                 expected_revision: None,
             }))
             .await
@@ -76,13 +147,13 @@ async fn project_fs_rpc_legacy_grants_block_access_but_not_cleanup() {
         handle_id: pending.handle_id,
     };
     assert_eq!(
-        rpc.close(Request::new(handle.clone()))
+        f.fs.close(&f.admin, &handle.handle_id)
             .await
             .unwrap_err()
             .code(),
         Code::FailedPrecondition
     );
-    rpc.abort(Request::new(handle)).await.unwrap();
+    f.fs.abort(&f.admin, &handle.handle_id).await.unwrap();
     rpc.abort_owner(Request::new(admin(&f).unwrap()))
         .await
         .unwrap();
@@ -107,7 +178,7 @@ async fn project_fs_rpc_legacy_grants_block_access_but_not_cleanup() {
 #[tokio::test]
 async fn project_fs_rpc_rejects_missing_identity_handle_and_unknown_modes() {
     let f = Fixture::new().await;
-    let rpc = ProjectFsRpc(f.fs.clone());
+    let rpc = ProjectFsRpc(f.fs.sms.clone());
     for identity in [
         None,
         Some(FsIdentity {
@@ -134,7 +205,14 @@ async fn project_fs_rpc_rejects_missing_identity_handle_and_unknown_modes() {
             Code::InvalidArgument
         );
     }
-    for mode in [0, -1, 99] {
+    for mode in [
+        0,
+        -1,
+        99,
+        FsOpenMode::Create as i32,
+        FsOpenMode::Replace as i32,
+        FsOpenMode::Append as i32,
+    ] {
         assert_eq!(
             rpc.open(Request::new(FsOpenRequest {
                 identity: admin(&f),
@@ -156,7 +234,7 @@ async fn project_fs_rpc_rejects_missing_identity_handle_and_unknown_modes() {
         Code::InvalidArgument
     );
     assert_eq!(
-        rpc.close(Request::new(FsHandleRequest {
+        rpc.close_read(Request::new(FsHandleRequest {
             identity: admin(&f),
             handle_id: "".into()
         }))
@@ -167,10 +245,11 @@ async fn project_fs_rpc_rejects_missing_identity_handle_and_unknown_modes() {
     );
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_rpc_task_policy_and_owner_isolation_are_enforced() {
     let f = Fixture::new().await;
-    let rpc = ProjectFsRpc(f.fs.clone());
+    let rpc = ProjectFsRpc(f.fs.sms.clone());
     let task = f.task(&f.admin.project, "task").await;
     let identity = Some(FsIdentity {
         principal: Some(Principal::TaskId("task".into())),
@@ -186,14 +265,8 @@ async fn project_fs_rpc_task_policy_and_owner_isolation_are_enforced() {
         .code(),
         Code::PermissionDenied
     );
-    let open = FsOpenRequest {
-        identity: identity.clone(),
-        path: "/pending".into(),
-        mode: FsOpenMode::Create as i32,
-        expected_revision: None,
-    };
     assert_eq!(
-        rpc.open(Request::new(open.clone()))
+        f.fs.open(&task, "/pending", "create", None)
             .await
             .unwrap_err()
             .message(),
@@ -205,69 +278,49 @@ async fn project_fs_rpc_task_policy_and_owner_isolation_are_enforced() {
     }))
     .await
     .unwrap();
-    let id = rpc
-        .open(Request::new(open))
-        .await
-        .unwrap()
-        .into_inner()
-        .handle_id;
+    let id =
+        f.fs.open(&task, "/pending", "create", None)
+            .await
+            .unwrap()
+            .handle_id;
     let mut other_owner = identity.clone().unwrap();
     other_owner.owner = "another-execution".into();
-    let foreign = FsHandleRequest {
-        identity: Some(other_owner.clone()),
-        handle_id: id.clone(),
-    };
+    let mut foreign_access = task.clone();
+    foreign_access.owner = other_owner.owner.clone();
     assert_eq!(
-        rpc.write(Request::new(FsWriteRequest {
-            handle: Some(foreign.clone()),
-            offset: 0,
-            data: b"bad".to_vec()
-        }))
-        .await
-        .unwrap_err()
-        .code(),
-        Code::NotFound
-    );
-    assert_eq!(
-        rpc.close(Request::new(foreign.clone()))
+        f.fs.write(&foreign_access, &id, 0, b"bad")
             .await
             .unwrap_err()
             .code(),
         Code::NotFound
     );
-    rpc.abort(Request::new(foreign)).await.unwrap();
-    rpc.abort_owner(Request::new(other_owner)).await.unwrap();
+    assert_eq!(
+        f.fs.close(&foreign_access, &id).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    f.fs.abort(&foreign_access, &id).await.unwrap();
+    f.abort_owner(&foreign_access).await;
     // Foreign cleanup must leave the legitimate writer usable / 他人清理不得影响合法写句柄。
     let handle = FsHandleRequest {
         identity,
         handle_id: id,
     };
     assert_eq!(
-        rpc.write(Request::new(FsWriteRequest {
-            handle: Some(handle.clone()),
-            offset: 0,
-            data: b"ok\n".to_vec()
-        }))
-        .await
-        .unwrap()
-        .into_inner()
-        .next_offset,
+        f.fs.write(&task, &handle.handle_id, 0, b"ok\n")
+            .await
+            .unwrap(),
         3
     );
-    rpc.close(Request::new(handle)).await.unwrap();
+    f.fs.close(&task, &handle.handle_id).await.unwrap();
     assert_eq!(f.bytes("/pending").await, b"ok\n");
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_rpc_abort_survives_deleting_and_deleted_tasks_without_publish() {
     let f = Fixture::new().await;
-    let rpc = ProjectFsRpc(f.fs.clone());
     f.fs.settings(&f.admin, Some(true)).await.unwrap();
     let access = f.task(&f.admin.project, "removed").await;
-    let identity = FsIdentity {
-        principal: Some(Principal::TaskId("removed".into())),
-        owner: access.owner.clone(),
-    };
     let first = f.fs.open(&access, "/first", "create", None).await.unwrap();
     let second = f.fs.open(&access, "/second", "create", None).await.unwrap();
     f.fs.write(&access, &first.handle_id, 0, b"discard")
@@ -277,26 +330,16 @@ async fn project_fs_rpc_abort_survives_deleting_and_deleted_tasks_without_publis
     snapshot.status = TaskStatus::Deleting as i32;
     f.tasks.upsert_task(&snapshot).await.unwrap();
     assert_eq!(
-        rpc.close(Request::new(FsHandleRequest {
-            identity: Some(identity.clone()),
-            handle_id: first.handle_id.clone()
-        }))
-        .await
-        .unwrap_err()
-        .code(),
+        f.fs.close(&access, &first.handle_id)
+            .await
+            .unwrap_err()
+            .code(),
         Code::PermissionDenied
     );
-    rpc.abort(Request::new(FsHandleRequest {
-        identity: Some(identity.clone()),
-        handle_id: first.handle_id,
-    }))
-    .await
-    .unwrap();
+    f.fs.abort(&access, &first.handle_id).await.unwrap();
     f.tasks.delete_task("removed").await.unwrap();
-    rpc.abort_owner(Request::new(identity.clone()))
-        .await
-        .unwrap();
-    rpc.abort_owner(Request::new(identity)).await.unwrap();
+    f.abort_owner(&access).await;
+    f.abort_owner(&access).await;
     assert_eq!(
         f.fs.close(&access, &second.handle_id)
             .await
@@ -321,20 +364,15 @@ async fn project_fs_rpc_abort_survives_deleting_and_deleted_tasks_without_publis
     f.fs.ensure_empty(&f.admin.project).await.unwrap();
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_rpc_binary_ranges_and_retries_preserve_exact_bytes() {
     let f = Fixture::new().await;
-    let rpc = ProjectFsRpc(f.fs.clone());
-    let opened = rpc
-        .open(Request::new(FsOpenRequest {
-            identity: admin(&f),
-            path: "/binary".into(),
-            mode: FsOpenMode::Create as i32,
-            expected_revision: None,
-        }))
-        .await
-        .unwrap()
-        .into_inner();
+    let rpc = ProjectFsRpc(f.fs.sms.clone());
+    let opened =
+        f.fs.open(&f.admin, "/binary", "create", None)
+            .await
+            .unwrap();
     let handle = FsHandleRequest {
         identity: admin(&f),
         handle_id: opened.handle_id,
@@ -342,28 +380,18 @@ async fn project_fs_rpc_binary_ranges_and_retries_preserve_exact_bytes() {
     let data = b"\0\xff\"\\\r\n";
     for _ in 0..2 {
         assert_eq!(
-            rpc.write(Request::new(FsWriteRequest {
-                handle: Some(handle.clone()),
-                offset: 0,
-                data: data.to_vec()
-            }))
-            .await
-            .unwrap()
-            .into_inner()
-            .next_offset,
+            f.fs.write(&f.admin, &handle.handle_id, 0, data)
+                .await
+                .unwrap(),
             data.len() as u64
         );
     }
-    let closed = rpc
-        .close(Request::new(handle.clone()))
-        .await
-        .unwrap()
-        .into_inner();
+    let closed = f.fs.close(&f.admin, &handle.handle_id).await.unwrap();
     assert_eq!(
-        rpc.close(Request::new(handle)).await.unwrap().into_inner(),
+        f.fs.close(&f.admin, &handle.handle_id).await.unwrap(),
         closed
     );
-    assert_eq!(closed.kind, FsEntryKind::File as i32);
+    assert_eq!(closed.kind, "file");
     let read = rpc
         .open(Request::new(FsOpenRequest {
             identity: admin(&f),
@@ -412,5 +440,5 @@ async fn project_fs_rpc_binary_ranges_and_retries_preserve_exact_bytes() {
         .into_inner()
         .data
         .is_empty());
-    rpc.close(Request::new(handle)).await.unwrap();
+    rpc.close_read(Request::new(handle)).await.unwrap();
 }

@@ -27,6 +27,7 @@ fn invocation(url: String) -> ChatInvocation {
         settings: Default::default(),
         global_environment: Default::default(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
     ChatInvocation {

@@ -15,12 +15,17 @@
 ## 文档列表
 
 ### 架构设计与实施记录
+- **[ProjectFS 分布式写入改造方案](./project-filesystem-distributed-write-zh.md)** - 持久控制、直接上传、旧传输移除及 Linux 运行时验收
+- **[ProjectFS distributed write redesign](./project-filesystem-distributed-write-en.md)** - 同一改造方案的英文版
+- **[ProjectFS 优化实施计划](./project-filesystem-refactor-plan-zh.md)** - B0-B7 职责、实施记录及明确的后续边界
+- **[ProjectFS B7 验收](./project-filesystem-acceptance-2027-01-02-zh.md)** - 当前回归、分域覆盖率、新镜像验收及未测范围
 - **[architecture-modularity-design-zh.md](./architecture-modularity-design-zh.md)** - 模块职责、状态所有权、依赖方向与可读性设计；不引入统一存储层
 - **[architecture-modularity-design-en.md](./architecture-modularity-design-en.md)** - 模块化架构设计的英文版
 - **[architecture-modularity-roadmap-zh.md](./architecture-modularity-roadmap-zh.md)** - 先收敛事件机制，再推进 P0–P6 模块化、验收与回退
 - **[architecture-modularity-roadmap-en.md](./architecture-modularity-roadmap-en.md)** - 分阶段实施路线的英文版
 
 ### 当前文档
+- **[E2E 测试组织](./e2e-testing-zh.md)** - 存储、原生进程和发布镜像套件、共享场景、隔离清理及 CI
 - **[公共事件传输退役](event-transport-retirement-zh.md)** - 删除的 API、保留状态及索引存储配置
 - **[Task 注册用例](task-registration-use-case-zh.md)** - 显式协作者、写入顺序、补偿、取消及剩余边界
 - **[Instance/Execution 索引提交](./instance-execution-index-commits-zh.md)** - 记录与视图原子提交、取消保护及事件 projector 清理

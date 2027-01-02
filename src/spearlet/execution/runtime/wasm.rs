@@ -1148,6 +1148,7 @@ fn test_rt_cfg_with_wasm_settings(mut wasm_settings: serde_json::Value) -> Runti
         settings,
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: super::ResourcePoolConfig::default(),
     }
 }
@@ -1197,6 +1198,7 @@ mod wasm_runtime_thread_tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: super::super::ResourcePoolConfig::default(),
         };
 
@@ -1226,6 +1228,7 @@ mod wasm_runtime_thread_tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: super::super::ResourcePoolConfig::default(),
         };
 
@@ -1247,6 +1250,7 @@ mod wasm_runtime_thread_tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: super::super::ResourcePoolConfig::default(),
         };
 
@@ -1312,6 +1316,7 @@ mod wasm_runtime_thread_tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: super::super::ResourcePoolConfig::default(),
         };
 
@@ -1413,6 +1418,7 @@ mod wasm_runtime_tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: super::super::ResourcePoolConfig::default(),
         }
     }

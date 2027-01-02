@@ -1,0 +1,58 @@
+# Overlay the real local topology; never reuse its project, ports or data volumes.
+# 覆盖真实本地拓扑；绝不复用其项目、端口或数据卷。
+services:
+  rustfs:
+    image: ${E2E_RUSTFS_IMAGE:-rustfs/rustfs:latest}
+    restart: "no"
+    ports: !override ["127.0.0.1::9000"]
+    labels: {spear.e2e: "true"}
+  rustfs-init:
+    image: ${E2E_RUSTFS_IMAGE:-rustfs/rustfs:latest}
+    labels: {spear.e2e: "true"}
+  sms:
+    image: ${E2E_IMAGE:?Set E2E_IMAGE to a local unified runtime image}
+    restart: "no"
+    working_dir: /var/lib/spear
+    command:
+      - sms
+      - --grpc-addr
+      - 0.0.0.0:50051
+      - --http-addr
+      - 0.0.0.0:8080
+      - --enable-web-admin
+      - --web-admin-addr
+      - 0.0.0.0:8081
+      - --db-type
+      - rocksdb
+      - --db-path
+      - ./metadata
+      - --execution-logs-dir
+      - ./execution_logs
+    environment:
+      SMS_INDEX_KV_PATH: /var/lib/spear/events-rocksdb
+      SMS_PROJECT_FS_LOCAL_ROOT: /var/lib/spear/project-fs
+    ports: !override ["127.0.0.1::8081"]
+    volumes: !override ["sms-data:/var/lib/spear"]
+    labels: {spear.e2e: "true"}
+  spearlet:
+    image: ${E2E_IMAGE:?Set E2E_IMAGE to a local unified runtime image}
+    restart: "no"
+    working_dir: /var/lib/spear
+    environment:
+      SPEARLET_AI_INSECURE_SKIP_VERIFY: "false"
+      SPEARLET_LOCAL_MODELS_DIR: /var/lib/spear/local_models
+      SPEARLET_STORAGE_DATA_DIR: /var/lib/spear/storage
+    ports: !override []
+    volumes: !override ["spearlet-data:/var/lib/spear"]
+    labels: {spear.e2e: "true"}
+
+networks:
+  default:
+    labels: {spear.e2e: "true"}
+volumes:
+  sms-data:
+    labels: {spear.e2e: "true"}
+  spearlet-data:
+    labels: {spear.e2e: "true"}
+  rustfs-data:
+    labels: {spear.e2e: "true"}

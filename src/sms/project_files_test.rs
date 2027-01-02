@@ -129,7 +129,10 @@ async fn project_files_share_direct_tasks_without_parent_or_sibling_inheritance(
     f.create("/input.bin", b"a\0b\n\xffz").await;
     for id in ["first", "second"] {
         let access = f.task(&f.admin.project, id).await;
-        let fd = f.fs.open(&access, "/input.bin", "read", None).await.unwrap();
+        let fd =
+            f.fs.open(&access, "/input.bin", "read", None)
+                .await
+                .unwrap();
         assert_eq!(
             f.fs.read(&access, &fd.handle_id, 0, 6)
                 .await
@@ -284,7 +287,11 @@ async fn project_files_validate_binding_and_recover_conservative_consumers() {
             .unwrap(),
         b"a\0b\n\xffz"
     );
-    let access = svc.project_fs.resolve_access_context(&project, "", "admin").await.unwrap();
+    let access = svc
+        .project_fs
+        .resolve_access_context(&project, "", "admin")
+        .await
+        .unwrap();
     assert!(svc
         .project_fs
         .list(&access, "/", "", 64)
@@ -338,7 +345,11 @@ async fn project_files_block_empty_project_deletion_and_bound_catalog() {
     })
     .await
     .unwrap();
-    let access = svc.project_fs.resolve_access_context(&project, "", "admin").await.unwrap();
+    let access = svc
+        .project_fs
+        .resolve_access_context(&project, "", "admin")
+        .await
+        .unwrap();
     svc.project_fs.settings(&access, Some(true)).await.unwrap();
     for i in 0..128 {
         svc.project_fs
@@ -388,7 +399,7 @@ async fn project_files_block_empty_project_deletion_and_bound_catalog() {
 async fn project_files_mcp_uses_trusted_identity_and_preserves_binary_cursor() {
     use crate::spearlet::mcp::builtin::{files::FilesBuiltinDomain, provider::BuiltinToolContext};
     let (_fixture, config, server) = crate::sms::project_fs::test_support::Fixture::runtime().await;
-    let domain = FilesBuiltinDomain::new(Some(config));
+    let domain = FilesBuiltinDomain::new(Some(config), Default::default());
     assert!(domain.tools(&BuiltinToolContext::default()).is_empty());
     let ctx = BuiltinToolContext {
         task_id: Some("task-phase5-contract".into()),
@@ -452,6 +463,7 @@ async fn project_files_host_fd_cursor_copy_failure_revoke_and_cleanup() {
         settings: Default::default(),
         global_environment: Default::default(),
         spearlet_config: Some(config),
+        project_files: Default::default(),
         resource_pool: Default::default(),
     };
     let host = DefaultHostApi::new(runtime)

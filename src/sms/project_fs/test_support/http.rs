@@ -1,4 +1,5 @@
 //! HTTP router backed by real gRPC and isolated storage / 真实 gRPC 与隔离存储支撑的 HTTP 路由。
+//! Test-only adapter, not a production HTTP entrypoint / 仅供测试的适配器，不是生产 HTTP 入口。
 use super::{test_support::Fixture, ProjectFsRpc};
 use crate::{
     proto::sms::*,
@@ -19,13 +20,13 @@ use tokio_util::sync::CancellationToken;
 use tonic::transport::{Channel, Server};
 use tower::ServiceExt;
 
-pub(super) struct Harness {
+pub(super) struct HttpTestHarness {
     pub fixture: Fixture,
     pub router: Router,
     cancel: CancellationToken,
 }
 
-impl Harness {
+impl HttpTestHarness {
     pub async fn new(limit: usize) -> Self {
         let fixture = Fixture::with_kv(
             Arc::new(crate::storage::kv::MemoryKvStore::new()),
@@ -33,11 +34,17 @@ impl Harness {
             limit * 2,
         )
         .await;
+        Self::with_fixture(fixture).await
+    }
+
+    /// Install backend fixtures before cloning the filesystem into RPC services.
+    /// 在 RPC 服务克隆文件系统前安装后端夹具。
+    pub async fn with_fixture(fixture: Fixture) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let cancel = CancellationToken::new();
         let shutdown = cancel.clone();
-        let rpc = ProjectFsRpc(fixture.fs.clone());
+        let rpc = ProjectFsRpc(fixture.fs.sms.clone());
         tokio::spawn(async move {
             Server::builder()
                 .add_service(
@@ -182,9 +189,60 @@ impl Harness {
             .unwrap()
             .to_string()
     }
+
+    /// Use public controls and direct HTTP PUT, never the removed SMS byte route.
+    /// 使用公开控制与直接 HTTP PUT，不经过已删除的 SMS 字节路由。
+    pub async fn begin(&self, path: &str, mode: &str, revision: Option<u64>) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        self.json(
+            "POST",
+            "/writes",
+            serde_json::json!({
+                "write_id": id, "path": path, "mode": mode,
+                "expected_content_revision": revision,
+            }),
+            StatusCode::OK,
+        )
+        .await;
+        id
+    }
+
+    pub async fn upload(&self, id: &str, bytes: &[u8]) {
+        use sha2::{Digest, Sha256};
+        let prepared = self
+            .json(
+                "POST",
+                &format!("/writes/{id}/prepare"),
+                serde_json::json!({
+                    "size": bytes.len(), "sha256": Sha256::digest(bytes).to_vec(),
+                    "content_type": "application/octet-stream",
+                }),
+                StatusCode::OK,
+            )
+            .await;
+        let ticket = &prepared["ticket"];
+        let mut request = reqwest::Client::new()
+            .put(ticket["url"].as_str().unwrap())
+            .body(bytes.to_vec());
+        for (name, value) in ticket["headers"].as_object().unwrap() {
+            request = request.header(name, value.as_str().unwrap());
+        }
+        let status = request.send().await.unwrap().status();
+        assert!(status.is_success() || status == reqwest::StatusCode::PRECONDITION_FAILED);
+    }
+
+    pub async fn commit(&self, id: &str) -> Value {
+        self.json(
+            "POST",
+            &format!("/writes/{id}/commit"),
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await
+    }
 }
 
-impl Drop for Harness {
+impl Drop for HttpTestHarness {
     fn drop(&mut self) {
         self.cancel.cancel();
     }

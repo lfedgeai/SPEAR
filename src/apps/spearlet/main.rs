@@ -97,6 +97,7 @@ async fn run(
         settings: std::collections::HashMap::new(),
         global_environment: env,
         spearlet_config: Some((*config).clone()),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     };
     let (registry, policy) =

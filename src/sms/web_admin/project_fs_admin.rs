@@ -60,6 +60,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/admin/api/projects/{project_id}/fs/move", post(move_entry))
         .merge(super::project_fs_handles::routes())
+        .merge(super::project_fs_writes::routes())
 }
 
 #[derive(Deserialize)]

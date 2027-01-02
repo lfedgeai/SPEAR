@@ -1065,6 +1065,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: super::super::ResourcePoolConfig::default(),
         }
     }

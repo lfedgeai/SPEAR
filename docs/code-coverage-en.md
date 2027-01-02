@@ -1,14 +1,60 @@
 # Code Coverage Testing Guide
 
-## Overview
+## Current Entry Points
 
-This document describes how to perform code coverage testing in the SPEAR Next project. Code coverage is an important metric for measuring test quality and helps us understand how well our code is tested.
+Coverage measures executed code, not test quality by itself. The current [B7 ledger](project-filesystem-acceptance-2027-01-02-en.md) separates backend, SDK, application, shared UI and actual-process evidence.
 
-## Tool Selection
+Use the installed `cargo-llvm-cov 0.8.5` and matching `llvm-tools-preview`. Scripts check the version and fail if prerequisites are missing; they do not install tools, fall back to tarpaulin, delete earlier reports or suppress failures.
 
-### Reproducible baseline after the modular refactor
+```bash
+make coverage                         # wasmi,rocksdb; complete spear-next package
+make coverage COVERAGE_LANE=direct    # wasmi,rocksdb,sms-rustfs; complete package
+make coverage-quick                   # explicit ProjectFS-related selection
+make coverage coverage-html coverage-lcov  # one collection, all three exports
+bash scripts/coverage.sh default /tmp/spear-default-new
+bash scripts/coverage.sh direct /tmp/spear-direct-new
+bash scripts/quick-coverage.sh /tmp/spear-project-fs-new
+```
 
-From the repository root, run each frontend independently after `npm ci` in its directory:
+An explicit output directory must not exist. Otherwise a fresh directory is created below `COVERAGE_DIR` (Make defaults to `target/coverage`). Each run saves `run.txt`, `exclusions.txt`, `summary.json`, `lcov.info` and `html/`. Use `make coverage-open COVERAGE_REPORT=<actual-html-index>` to open one report explicitly.
+
+Wasmi and WasmEdge are mutually exclusive; never use `--all-features` for this matrix. `default` and `direct` cover `--lib --bins --tests`; `project-fs` is filtered, not a whole-repository measurement. One `--no-report` collection feeds three `report` exports. The [script contracts](../tests/coverage_scripts_test.py) verify selection, failure propagation and report preservation.
+
+Feature flags apply only to collection. `report` reuses the collected artifacts with package/lock selection and export options; forwarding compile-only feature flags caused the first real B7 export to fail despite passing tests. The corrected script passes 11 contracts, including cleanup failure and cross-lane profile isolation. With tool 0.8.5, the HTML index is at `html/html/index.html` under the run directory.
+
+`COVERAGE_BUILD_DIR` may reuse a compatible local dependency cache, but only one coverage run may own it through collection and all exports. Before every collection, `cargo llvm-cov clean --locked --workspace` removes workspace instrumentation artifacts and profiles while preserving dependency caches and earlier reports. Cleanup failure stops the run. `run.txt` records the build directory and cleanup mode. Keep shared-cache lanes sequential and retain separate output directories; `--no-report` alone accumulates profiles and does not isolate runs.
+
+Earlier B7 shared-cache reports lacked that cleanup and mixed feature-lane hits. A profile-only cleanup corrected hits but left old binary coverage maps: default still emitted the sms-rustfs-only `storage/content/upload.rs`. Workspace cleanup isolates both numerator and denominator; profile-only cleanup is insufficient. Earlier exports remain historical evidence but are invalid as independent baselines; use only the final reruns identified in the [acceptance ledger](project-filesystem-acceptance-2027-01-02-en.md).
+
+The final inventory audit also excludes cfg(test)-registered `tests_*` directories and `test_utils.rs`, not only conventional `tests/` and `*_tests.rs` files. This removes five previously counted test-only files. The exclusion contract explicitly keeps mixed production files such as `upload_backend.rs`; their inline test contribution remains a disclosed denominator limitation.
+
+## Denominators
+
+- Rust export excludes known test-only paths, not their execution. Mixed production/inline-test files remain counted; do not call the result purely production-only. `exclusions.txt` records the actual expression.
+- Sum covered and executable lines by source path before division, never average percentages. Retain per-file inventories when comparing a rename or move.
+- LLVM regions are not branches. Rust branch coverage is not collected by this entrypoint.
+- Native SDK tests, Wasm guest execution, harness coverage and daemon coverage are distinct. A successful guest or daemon test does not establish instrumented guest or daemon source coverage.
+- The frontend includes application `src` and `packages/web-ui/src`, including unimported executable files. Test files and type declarations are excluded. Vitest resolves linked UI sources to canonical paths and deduplicates React and i18n.
+- Report application and shared UI separately. Admin and Console consumption of shared UI can have different emitted denominators; do not sum or average them into a union.
+
+Run the two applications sequentially with installed lockfile-selected dependencies:
+
+```bash
+COVERAGE_REPORT_DIR=/tmp/spear-admin-new npm --prefix web-admin run coverage -- src source-boundaries.test.ts --maxWorkers=2
+COVERAGE_REPORT_DIR=/tmp/spear-console-new npm --prefix web-console run coverage -- src source-boundaries.test.ts --maxWorkers=2
+```
+
+V8 exports HTML, LCOV and `coverage-summary.json`; the latter is the per-file inventory. Its aggregate includes shared UI, so it is not the application-only percentage.
+
+## Gate Status
+
+No active coverage CI job or percentage gate is introduced by B7. Establish stable local results and denominators before adding incremental gates. Existing tests remain enabled; missing prerequisites, a failed collection or an unmeasured lane must remain visible. The historical 70/80/90 percent targets below were suggestions/configuration, not deployed guarantees.
+
+## Historical Baseline
+
+### Earlier Modular Refactor
+
+The following commands and values record the earlier modular-refactor run, before B7's feature matrix, exclusions and shared-UI inventory. They are retained for provenance, not current reproduction:
 
 ```bash
 npm --prefix web-admin run coverage -- --maxWorkers=2
@@ -34,7 +80,7 @@ Rust uses LLVM's default file set, **including compiled test code**; this is not
 
 We use `cargo-llvm-cov` as the primary code coverage tool. It works across platforms (macOS/Linux) and integrates well with LLVM-based tooling.
 
-`cargo-tarpaulin` is still available as a legacy option (mainly for Linux environments).
+The remaining sections describe the old setup only. `tarpaulin.toml` remains a historical file, but the maintained scripts do not invoke it. Do not use its threshold or the obsolete commands below as the current workflow.
 
 ### Installing cargo-llvm-cov
 
@@ -43,7 +89,7 @@ cargo install cargo-llvm-cov
 rustup component add llvm-tools-preview
 ```
 
-## Configuration Files
+## Historical Configuration
 
 ### tarpaulin.toml
 
@@ -94,7 +140,7 @@ verbose = true
 no-clean = false
 ```
 
-## Usage
+## Historical Usage (Superseded)
 
 ### 1. Quick Coverage Testing
 
@@ -129,7 +175,7 @@ cargo llvm-cov --workspace --all-features --html --output-dir target/coverage
 cargo llvm-cov --workspace --all-features --lcov --output-path target/coverage/lcov.info
 ```
 
-## Output Formats
+## Historical Output Formats
 
 ### HTML Report
 
@@ -148,7 +194,7 @@ Tarpaulin legacy output:
 
 - Location: `target/coverage/tarpaulin-report.json`
 
-## Makefile Targets
+## Historical Makefile Targets
 
 The project provides the following Makefile targets:
 
@@ -169,7 +215,7 @@ make coverage-quick
 make clean-coverage
 ```
 
-## Script Descriptions
+## Historical Script Descriptions
 
 ### scripts/quick-coverage.sh
 
@@ -188,9 +234,9 @@ Full coverage testing script:
 - Include error handling and logging
 - Generate summary reports
 
-## Coverage Goals
+## Historical Coverage Suggestions
 
-### Current Settings
+### Former Settings
 
 - **Minimum coverage threshold**: 70%
 - **Target coverage**: 80%+
@@ -231,7 +277,7 @@ Full coverage testing script:
 - Monitor coverage trend changes
 - Develop improvement plans for low-coverage modules
 
-## Troubleshooting
+## Historical Troubleshooting
 
 ### Common Issues
 
@@ -260,12 +306,12 @@ Full coverage testing script:
 - Exclude unnecessary files and directories
 - Use `--skip-clean` to skip cleanup (when debugging)
 
-## CI/CD Integration
+## CI/CD Status
 
-Refer to the `.github/workflows/coverage.yml` file to understand how to integrate code coverage testing in GitHub Actions.
+The previously referenced `.github/workflows/coverage.yml` is not an active workflow. The current local entrypoint and [E2E workflow](../.github/workflows/e2e.yaml) have separate purposes; E2E does not establish coverage gates.
 
 ## Related Resources
 
-- [cargo-tarpaulin Official Documentation](https://github.com/xd009642/tarpaulin)
-- [Rust Testing Guide](https://doc.rust-lang.org/book/ch11-00-testing.html)
-- [Code Coverage Best Practices](https://martinfowler.com/bliki/TestCoverage.html)
+- [B7 acceptance and gaps](project-filesystem-acceptance-2027-01-02-en.md)
+- [Module owners](module-owners-en.md)
+- [E2E testing](e2e-testing-en.md)

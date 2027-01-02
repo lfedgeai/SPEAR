@@ -92,7 +92,7 @@ RocksDB：持久化数据 + 自动管理的块缓存
 | `project:fs:child:<project_id>:<parent_id>:<name>` | Node ID；同时服务名称查找、唯一性检查和按名称分页 |
 | `project:fs:content_ref:<project_id>:<content_id>` | 当前引用的 Node ID；用于回收点查，不包含活动读 FD 的旧版本 |
 | `project:fs:stats:<project_id>` | node_count；用于配额和快速空项目检查，随创建/删除原子更新 |
-| `project:fs:layout` / `object:layout` | 独立布局标记 `indexed-v1` / `kv-v1`，首次激活均检查空 metadata 与空内容 |
+| `project:fs:layout` / `object:layout` | 独立布局标记 `distributed-write-v1` / `kv-v1`，首次激活均检查空 metadata 与空内容 |
 
 - 文件节点名称继续使用现有 ASCII 校验规则；key 编码集中实现，根 parent 使用现有空值的固定编码。不提前扩展 Unicode、链接或完整 POSIX。
 - Object retention ref_count 与 active consumer 数量不是同一概念，不互相替代。删除必须检查两者及 pinned。

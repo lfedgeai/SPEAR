@@ -85,14 +85,63 @@ message FsReadRequest {
   uint32 length = 3;
 }
 message FsReadResponse { bytes data = 1; }
-message FsWriteRequest {
-  FsHandleRequest handle = 1;
-  // Sequential offset also identifies a retried transfer / 顺序偏移同时标识重试传输。
-  uint64 offset = 2;
-  bytes data = 3;
-}
-message FsWriteResponse { uint64 next_offset = 1; }
 message FsOperationResult { bool success = 1; }
+
+// Durable control messages contain specifications, never file bytes or storage keys.
+// 持久化控制消息仅包含规格，不包含文件字节或存储键。
+message FsBeginWriteRequest {
+  FsIdentity identity = 1;
+  string write_id = 2;
+  string path = 3;
+  FsOpenMode mode = 4;
+  optional uint64 expected_content_revision = 5;
+}
+message FsWriteHandle {
+  FsIdentity identity = 1;
+  string project_id = 2;
+  string write_id = 3;
+}
+enum FsWriteState {
+  FS_WRITE_STATE_UNSPECIFIED = 0;
+  FS_WRITE_STATE_OPEN = 1;
+  FS_WRITE_STATE_PREPARED = 2;
+  FS_WRITE_STATE_COMMITTED = 3;
+  FS_WRITE_STATE_CONFLICT = 4;
+  FS_WRITE_STATE_ABORTED = 5;
+  FS_WRITE_STATE_EXPIRED = 6;
+}
+message FsWriteSession {
+  string write_id = 1;
+  string project_id = 2;
+  FsWriteState state = 3;
+  FsEntry entry = 4;
+  int64 expires_at_ms = 5;
+  int64 max_expires_at_ms = 6;
+}
+message FsPrepareUploadRequest {
+  FsWriteHandle handle = 1;
+  uint64 size = 2;
+  bytes sha256 = 3;
+  string content_type = 4;
+}
+message FsUploadTicket {
+  string url = 1;
+  map<string, string> headers = 2;
+  uint64 expires_in_secs = 3;
+}
+message FsPrepareUploadResponse {
+  FsWriteSession session = 1;
+  FsUploadTicket ticket = 2;
+}
+message FsReadWriteBaseRequest {
+  FsWriteHandle handle = 1;
+  uint64 offset = 2;
+  uint32 length = 3;
+}
+message FsWriteOwnerRequest {
+  FsIdentity identity = 1;
+  string project_id = 2;
+}
 
 // All clients share the SMS coordinator; there is no flush RPC / 全部客户端共用 SMS 协调器，不提供 flush RPC。
 service ProjectFileSystemService {
@@ -104,8 +153,17 @@ service ProjectFileSystemService {
   rpc Remove(FsPathRequest) returns (FsOperationResult);
   rpc Open(FsOpenRequest) returns (FsOpenResponse);
   rpc Read(FsReadRequest) returns (FsReadResponse);
-  rpc Write(FsWriteRequest) returns (FsWriteResponse);
-  rpc Close(FsHandleRequest) returns (FsEntry);
+  // Read handles release snapshots only; publication uses CommitWrite.
+  // 读句柄仅释放快照；发布使用 CommitWrite。
+  rpc CloseRead(FsHandleRequest) returns (FsEntry);
   rpc Abort(FsHandleRequest) returns (FsOperationResult);
   rpc AbortOwner(FsIdentity) returns (FsOperationResult);
+  rpc BeginWrite(FsBeginWriteRequest) returns (FsWriteSession);
+  rpc PrepareUpload(FsPrepareUploadRequest) returns (FsPrepareUploadResponse);
+  rpc RenewWrite(FsWriteHandle) returns (FsWriteSession);
+  rpc CommitWrite(FsWriteHandle) returns (FsEntry);
+  rpc GetWriteStatus(FsWriteHandle) returns (FsWriteSession);
+  rpc AbortWrite(FsWriteHandle) returns (FsWriteSession);
+  rpc AbortWriteOwner(FsWriteOwnerRequest) returns (FsOperationResult);
+  rpc ReadWriteBase(FsReadWriteBaseRequest) returns (FsReadResponse);
 }

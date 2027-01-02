@@ -132,8 +132,7 @@ impl TaskExecutionManager {
         let started_at_ms = chrono::Utc::now().timestamp_millis();
         let mut log_next_seq: u64 = 1;
 
-        self.prepare_runtime_logs(&instance, &execution_id)
-            .await;
+        self.prepare_runtime_logs(&instance, &execution_id).await;
 
         self.begin_execution_tracking(
             &instance,

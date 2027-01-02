@@ -30,6 +30,22 @@ async fn project_fs_directories_page_move_and_reject_cycles_and_depth() {
     assert_eq!(next.next_name, "");
     let child = f.fs.mkdir(&f.admin, "/a/child").await.unwrap();
     f.create("/a/child/file", b"payload").await;
+    // Depth is a metadata contract even when this build cannot issue upload tickets.
+    // 即使当前构建不能签发上传票据，深度仍是元数据契约。
+    assert_eq!(
+        f.fs.begin_write(
+            &f.admin,
+            &uuid::Uuid::new_v4().to_string(),
+            "/a/child/deeper/file",
+            super::write_session::WriteMode::Create,
+            None,
+        )
+        .await
+        .unwrap_err()
+        .message(),
+        "ENAMETOOLONG"
+    );
+    #[cfg(feature = "sms-rustfs")]
     assert_eq!(
         f.fs.open(&f.admin, "/a/child/deeper/file", "create", None)
             .await
@@ -77,6 +93,7 @@ async fn project_fs_directories_page_move_and_reject_cycles_and_depth() {
     );
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_tasks_share_only_direct_project_and_revocation_is_permanent() {
     let f = Fixture::new().await;
@@ -111,7 +128,7 @@ async fn project_fs_tasks_share_only_direct_project_and_revocation_is_permanent(
     f.fs.settings(&f.admin, Some(true)).await.unwrap();
     assert_eq!(
         f.fs.close(&task, &fd.handle_id).await.unwrap_err().code(),
-        Code::Cancelled
+        Code::PermissionDenied
     );
     f.fs.expire_handles().await;
     assert_eq!(f.bytes("/shared").await, b"bytes\n");
@@ -136,8 +153,9 @@ async fn project_fs_tasks_share_only_direct_project_and_revocation_is_permanent(
     );
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
-async fn project_fs_deleted_identity_does_not_rebind_and_rename_conflicts_writer() {
+async fn project_fs_deleted_identity_does_not_rebind_and_rename_preserves_writer() {
     let f = Fixture::new().await;
     f.create("/old", b"original").await;
     let read = f.fs.open(&f.admin, "/old", "read", None).await.unwrap();
@@ -145,14 +163,17 @@ async fn project_fs_deleted_identity_does_not_rebind_and_rename_conflicts_writer
         f.fs.open(&f.admin, "/old", "replace", Some(1))
             .await
             .unwrap();
+    f.fs.write(&f.admin, &write.handle_id, 0, b"updated")
+        .await
+        .unwrap();
     f.fs.move_entry(&f.admin, "/old", "/moved").await.unwrap();
-    assert_eq!(
-        f.fs.close(&f.admin, &write.handle_id)
-            .await
-            .unwrap_err()
-            .code(),
-        Code::Aborted
-    );
+    let committed = f.fs.close(&f.admin, &write.handle_id).await.unwrap();
+    assert_eq!(committed.path, "/moved");
+    assert_eq!(committed.revision, 3);
+    assert_eq!(committed.content_revision, 2);
+    assert_eq!(f.bytes("/moved").await, b"updated");
+    // Publication must preserve the pinned reader's original bytes.
+    // 发布不能改变已固定读句柄看到的原始字节。
     assert_eq!(
         f.fs.read(&f.admin, &read.handle_id, 0, 8)
             .await
@@ -174,6 +195,70 @@ async fn project_fs_deleted_identity_does_not_rebind_and_rename_conflicts_writer
 }
 
 #[tokio::test]
+async fn project_fs_seeded_reads_preserve_project_and_deleted_node_isolation() {
+    let f = Fixture::new().await;
+    let original = f.create("/shared", b"\0\xff\r\n").await;
+    let task = f.task(&f.admin.project, "reader").await;
+    assert_eq!(f.fs.stat(&task, "/shared").await.unwrap(), original);
+    let child =
+        f.fs.projects
+            .create("child", "", &f.admin.project)
+            .await
+            .unwrap();
+    let child_task = f.task(&child.project_id, "child-reader").await;
+    assert_eq!(
+        f.fs.stat(&child_task, "/shared").await.unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        f.fs.settings(&task, Some(true)).await.unwrap_err().code(),
+        Code::PermissionDenied
+    );
+    assert_eq!(
+        f.fs.open(&task, "/shared", "append", None)
+            .await
+            .unwrap_err()
+            .message(),
+        "EROFS"
+    );
+    let read = f.fs.open(&task, "/shared", "read", None).await.unwrap();
+    f.fs.move_entry(&f.admin, "/shared", "/moved")
+        .await
+        .unwrap();
+    assert_eq!(
+        f.fs.read(&task, &read.handle_id, 0, 4)
+            .await
+            .unwrap()
+            .as_ref(),
+        b"\0\xff\r\n"
+    );
+    f.fs.remove_entry(&f.admin, "/moved").await.unwrap();
+    let replacement = f.create("/shared", b"new").await;
+    assert_ne!(original.id, replacement.id);
+    assert_eq!(
+        f.fs.read(&task, &read.handle_id, 0, 4)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+    f.fs.abort(&task, &read.handle_id).await.unwrap();
+    let current = f.fs.open(&task, "/shared", "read", None).await.unwrap();
+    let mut snapshot = f.tasks.get_task("reader").await.unwrap().unwrap();
+    snapshot.status = TaskStatus::Deleting as i32;
+    f.tasks.upsert_task(&snapshot).await.unwrap();
+    assert_eq!(
+        f.fs.read(&task, &current.handle_id, 0, 3)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::PermissionDenied
+    );
+    f.fs.abort(&task, &current.handle_id).await.unwrap();
+    assert_eq!(f.bytes("/shared").await, b"new");
+}
+
+#[tokio::test]
 async fn project_fs_runtime_delete_blocks_nodes_and_unpublished_handles() {
     let service = crate::sms::service::SmsServiceImpl::with_storage_config(
         &crate::config::base::StorageConfig {
@@ -185,18 +270,32 @@ async fn project_fs_runtime_delete_blocks_nodes_and_unpublished_handles() {
     .unwrap();
     let project = service.projects.create("delete", "", "").await.unwrap();
     let fs = &service.project_fs;
-    let access = fs.resolve_access_context(&project.project_id, "", "admin").await.unwrap();
+    let access = fs
+        .resolve_access_context(&project.project_id, "", "admin")
+        .await
+        .unwrap();
     let remove = || {
         Request::new(DeleteProjectRequest {
             project_id: project.project_id.clone(),
         })
     };
-    let fd = fs.open(&access, "/pending", "create", None).await.unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    fs.begin_write(
+        &access,
+        &id,
+        "/pending",
+        super::write_session::WriteMode::Create,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         service.delete_project(remove()).await.unwrap_err().code(),
         Code::FailedPrecondition
     );
-    fs.abort(&access, &fd.handle_id).await.unwrap();
+    fs.change_write(&access, &id, super::writes::WriteChange::Abort)
+        .await
+        .unwrap();
     fs.mkdir(&access, "/directory").await.unwrap();
     assert_eq!(
         service.delete_project(remove()).await.unwrap_err().code(),
@@ -212,10 +311,16 @@ async fn project_fs_runtime_delete_blocks_nodes_and_unpublished_handles() {
             .success
     );
     assert_eq!(
-        fs.open(&access, "/late", "create", None)
-            .await
-            .unwrap_err()
-            .code(),
+        fs.begin_write(
+            &access,
+            &uuid::Uuid::new_v4().to_string(),
+            "/late",
+            super::write_session::WriteMode::Create,
+            None
+        )
+        .await
+        .unwrap_err()
+        .code(),
         Code::NotFound
     );
 }

@@ -66,6 +66,7 @@ impl DefaultHostApi {
             self.execution_id
                 .as_deref()
                 .or(scope.execution_id.as_deref()),
+            self.runtime_config.project_files.clone(),
         )
         .map_err(errno)?;
         scope.files = Some(client.clone());

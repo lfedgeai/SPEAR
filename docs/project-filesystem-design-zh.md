@@ -1,5 +1,7 @@
 # Project 虚拟文件系统设计
 
+> 分布式写入更新：下方原 SMS buffer 架构及验证结果为历史记录，不代表当前验收。持久控制、浏览器直传与共享 Spearlet 写 runtime 已接通，旧服务端字节传输与缓冲已移除。当前行为与未完成验证见 [RocksDB 改造方案](project-filesystem-distributed-write-zh.md)与[当前控制接口](project-filesystem-api-zh.md)。
+
 > 当前存储实现已收敛为 RocksDB（持久化）和 Memory（易失）。本文涉及 Sled/evmap、旧工厂和旧环境变量的内容仅作历史记录，不再是可执行配置。当前命令、数据保护和验收边界见[后端清理说明](storage-backend-cleanup-zh.md)。
 
 状态：运行入口、旧授权退出和索引元数据已实现。当前验证覆盖 RocksDB metadata 持久化、Memory 可见性/abort 行为，以及通过生产内容适配层执行的隔离 RustFS/S3 验收。剩余边界记录在[后端验证](./project-filesystem-validation-zh.md)及[索引元数据](./project-filesystem-indexes-zh.md)中。当前 API 见 [ProjectFS 传输契约](./project-filesystem-api-zh.md)。[English version](./project-filesystem-design-en.md)。
@@ -86,11 +88,15 @@ project:fs:node:<project_id>:<node_id>
 
 内容使用独立根目录或 bucket/prefix，例如 `project-fs/<project_id>/content/<content_id>`。每次发布使用新的内容键，不原地覆盖当前版本。用户路径与存储键无关。
 
-同一 Project 的目录修改与发布在服务内串行校验；上传期间不持 Project 修改锁。节点创建、重命名、移动和删除空目录通过同一批次修改一个节点 key 及对应索引，不重写后代节点。Project 删除沿用既有归属协调，还必须拒绝非空文件系统或活动写句柄，避免关闭时复活已删除项目。
+修改按文件身份、同级名称、共享祖先、配额及内容身份协调，同一 Project 的不同文件可以并行发布；上传期间不持元数据守卫。节点创建、重命名、移动和删除空目录通过同一批次修改一个节点 key 及对应索引，不重写后代节点。Project 删除沿用既有归属协调，还必须拒绝非空文件系统或活动写句柄，避免关闭时复活已删除项目。参见[协调器实施记录](./project-filesystem-distributed-write-zh.md#19-p1-领域协调记录)。
 
-[KvStore](../src/storage/kv.rs) 现已提供有界混合 `apply_atomic` 批次，不是通用 CAS 或跨存储事务。旧默认 `batch_put` 仍逐项写入，不用于文件系统发布。Sled 原生批次后 flush 确认，RocksDB 使用同步 WAL，memory/evmap 仍显式易失。提交确认未知后，后续元数据访问前必须成功执行 `sync` 屏障，GC 同样确认此前写入。归属和项目 owned guard 在请求取消后仍保持到原生发布完成。进程内锁不支持多 SMS 写者。
+[KvStore](../src/storage/kv.rs) 现已提供有界混合 `apply_atomic` 批次，不是通用 CAS 或跨存储事务。旧默认 `batch_put` 仍逐项写入，不用于文件系统发布。Sled 原生批次后 flush 确认，RocksDB 使用同步 WAL，memory/evmap 仍显式易失。提交确认未知后，后续元数据访问前必须成功执行 `sync` 屏障，GC 同样确认此前写入。membership、Task 和领域 owned guard 在请求取消后仍保持到原生发布完成。进程内锁不支持多 SMS 写者。
 
 ## 5. 写句柄、buffer 与 append
+
+以下描述仍在使用的字节写 API。内部持久化会话、策略 epoch、上传/append pin 和 GC 认领
+已建立，但分布式提交与传输入口接线尚未完成。Project 删除同样拒绝活动持久化会话。
+参见 [P2 基础](project-filesystem-distributed-write-zh.md#20-p2-会话与-gc-基础)。
 
 建议写模式明确区分，不宣称与所有 POSIX flags 等价：
 
@@ -122,15 +128,16 @@ OPEN --write--> OPEN --显式 close--> CLOSING --> CLOSED
 
 1. 串行化同一句柄操作，冻结 buffer，阻止并发 write/重复发起独立提交。
 2. 初步检查身份、权限和版本，把内容上传到本次操作的独立内容键。
-3. 获取 Project 修改锁，重新检查 Project、父目录/文件身份、写权限、名称和基准版本。
-4. 保存文件节点的新内容引用、大小、版本和关闭操作 ID。这次单 key 发布是可见性切换点。
+3. 获取 membership、按 Task 的访问租约（Task 调用方）及有序领域守卫，重新校验发现的资源集合、Project、父目录/文件身份、写权限、名称和基准内容版本。
+4. 原子保存文件节点的新内容引用、大小、版本、关闭操作 ID 与变化的索引。此批次是可见性切换点，Task 访问租约持有至发布完成。
 5. 成功后释放 buffer 和 FD；失败或结果不确定时按下述规则处理。
 
 close 前其他句柄看到旧内容，新建文件不可见。只读 FD close 仅释放资源。即使 close 使用 multipart 上传，最终也只是一个内容对象，不引入持久化块清单。
 
 ### 失败、重试与取消
 
-- 两个写者基于同一版本修改，只有一个可以发布；另一个返回冲突，不自动合并或使用最新版本重放 append。
+- 两个写者基于同一 `content_revision` 修改，只有一个可以发布；另一个返回冲突，不自动合并或使用最新版本重放 append。
+- 改名和祖先移动不改变内容基准。close 使用稳定文件 ID 并保留最新名称/父目录；删除后同路径重建不会重新绑定旧写者。参见[分布式写入实施进度](project-filesystem-distributed-write-zh.md)。
 - 明确上传失败时不发布；明确冲突时旧文件保持不变。KV 写入返回错误不一定证明没写入，必须区分明确失败与未知结果。
 - 网络超时不能当作提交失败。重试必须使用同一句柄、关闭操作 ID 和原始版本，不重新追加内容。
 - 只在有匹配的提交记录时返回重复成功；`last_commit_id` 不是无限历史日志。记录已被后续修改覆盖或节点被删除时，不能凭猜测报告成功或自动重放。

@@ -21,6 +21,21 @@
 | 启动与停机 | 两个[进程入口](../src/apps) 持有监听器、[SMS 维护任务](../src/sms/maintenance.rs)、[Spearlet 执行后台任务](../src/spearlet/execution/manager/workers.rs)和[控制器](../src/spearlet/controller.rs)。克隆服务句柄不会获得进程所有权。 | [进程停机](../tests/process_shutdown_tests.rs)、[网关就绪](../tests/gateway_readiness_tests.rs) |
 | UI 控件、Task 创建或聊天状态 | [共享 UI](../packages/web-ui/package.json) 导出控件和偏好设置；[Admin](../web-admin/src/features/tasks) 管理 Task 草稿；[Console 连接 hook](../web-console/src/hooks/useSpearConnection.ts) 持有活动连接，[会话 store](../web-console/src/hooks/useConversationStore.ts) 管理聊天记录。 | [Admin 契约](../web-admin/src/contracts)、[Console 生命周期测试](../web-console/src/hooks/connectionLifecycle.test.tsx) |
 
+## ProjectFS 职责
+
+| 职责 | 产品归属 | 验证 |
+| --- | --- | --- |
+| 读快照和句柄清理 | [reads.rs](../src/sms/project_fs/reads.rs)；打开结果、活动 pin、关闭结果保留是不同生命周期 | [读生命周期](../src/sms/project_fs/repository/tests/read_lifecycle.rs) |
+| 目录操作与写控制 | [directories.rs](../src/sms/project_fs/directories.rs)、[writes/](../src/sms/project_fs/writes)；门面保留共享依赖和身份入口 | [API 契约](project-filesystem-api-zh.md) |
+| 纯状态转换与完整锁集 | [write_session.rs](../src/sms/project_fs/write_session.rs)、[lock_plan.rs](../src/sms/project_fs/lock_plan.rs)、[domain_locks.rs](../src/sms/project_fs/domain_locks.rs)；不增加旁路上传或独立仓储 | [分层守卫](../tests/common/project_fs_layers.rs) |
+| 原子元数据与恢复 | [repository/](../src/sms/project_fs/repository)；queries/paths、mutations/sessions/protections、publication 共用一个 KV 和屏障 | [索引](project-filesystem-indexes-zh.md)、[publication 测试](../src/sms/project_fs/repository/tests/publication_tests.rs) |
+| Spearlet 字节、准入与 execution 清理 | [task_files/](../src/spearlet/task_files)；ExecutionFileOwner、WriteAdmission、LocalWriteSession、LocalWriteState 表达本地所有权，不是 SMS 持久状态 | [runtime 测试](../src/spearlet/task_files/tests.rs)、[native E2E](../tests/project_fs_daemon_integration.rs) |
+| 浏览器传输生命周期 | [useProjectFsTransfer](../web-admin/src/features/projects/useProjectFsTransfer.ts)负责同 ID 重试/取消/卸载；[ProjectFsBrowser](../web-admin/src/features/projects/ProjectFsBrowser.tsx)负责元数据/渲染/翻译 | [hook 测试](../web-admin/src/features/projects/useProjectFsTransfer.test.ts)、[页面测试](../web-admin/src/features/projects/ProjectFsBrowser.test.tsx) |
+
+测试专用 `test_support/`、`repository/tests/`、`*_tests.rs` 和前端 `*.test.*` 不是产品职责模块。[测试边界守卫](../tests/project_fs_test_boundaries.rs)检查注册与导入。原生 KV 访问仅归入 `repository/publication.rs`；健康状态下 publication 使用共享准入，不是 Project 级写互斥锁。
+
+[分布式写设计](project-filesystem-distributed-write-zh.md)仍定义授权、锁顺序、pins 与终态历史。[B7 总账](project-filesystem-acceptance-2027-01-02-zh.md)将当前验证与未测覆盖率单独记录，不混同于职责保证。
+
 ## 自动检查的边界
 
 本地和现有 PR 工作流执行 `make test` 时，都会运行下列检查：

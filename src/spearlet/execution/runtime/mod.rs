@@ -79,6 +79,10 @@ pub struct RuntimeConfig {
     pub global_environment: HashMap<String, String>,
     /// Full spearlet configuration snapshot / 完整的Spearlet配置快照
     pub spearlet_config: Option<crate::spearlet::config::SpearletConfig>,
+    /// Shared host-owned ProjectFS bytes; never serialized into configuration.
+    /// 共享宿主持有的 ProjectFS 字节，绝不序列化进配置。
+    #[serde(skip)]
+    pub project_files: Arc<crate::spearlet::task_files::ProjectFilesRuntime>,
     /// Resource pool configuration / 资源池配置
     pub resource_pool: ResourcePoolConfig,
 }

@@ -24,8 +24,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .type_attribute("sms.FsListResponse", "#[derive(serde::Serialize)]")
         .type_attribute("sms.FsSettings", "#[derive(serde::Serialize)]")
         .type_attribute("sms.FsOpenResponse", "#[derive(serde::Serialize)]")
-        .type_attribute("sms.FsWriteResponse", "#[derive(serde::Serialize)]")
         .type_attribute("sms.FsOperationResult", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsWriteSession", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsUploadTicket", "#[derive(serde::Serialize)]")
+        .type_attribute("sms.FsPrepareUploadResponse", "#[derive(serde::Serialize)]")
         .compile_protos(
             &[
                 "proto/sms/ai_backend.proto",

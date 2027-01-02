@@ -46,6 +46,7 @@ pub fn host(cfg: SpearletConfig) -> DefaultHostApi {
         spearlet_config: Some(cfg),
         settings: Default::default(),
         global_environment: Default::default(),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
 }

@@ -92,7 +92,7 @@ The following keys describe a logical layout; new indexes need a layout-version 
 | `project:fs:child:<project_id>:<parent_id>:<name>` | Node ID; supports name lookup, uniqueness checks, and name-ordered pagination |
 | `project:fs:content_ref:<project_id>:<content_id>` | Currently referencing Node ID; enables GC point checks, excluding older versions held by active read FDs |
 | `project:fs:stats:<project_id>` | node_count for quotas and quick empty-Project checks; update atomically with creation/deletion |
-| `project:fs:layout` / `object:layout` | Independent `indexed-v1` / `kv-v1` markers; both require empty metadata and content on first activation |
+| `project:fs:layout` / `object:layout` | Independent `distributed-write-v1` / `kv-v1` markers; both require empty metadata and content on first activation |
 
 - Keep current ASCII node-name validation. Centralize key encoding and use a fixed encoding of the existing empty parent for root children. Do not add Unicode, links, or full POSIX support prematurely.
 - Object retention ref_count and active consumer count are distinct. Deletion must check both and pinned state.

@@ -61,6 +61,46 @@ async fn first_activation_refuses_existing_content_without_mutation() {
 }
 
 #[tokio::test]
+async fn legacy_layout_is_rejected_without_metadata_or_content_mutation() {
+    let disk = tempfile::tempdir().unwrap();
+    let path = disk.path().join("legacy.bin");
+    tokio::fs::write(&path, b"preserve\0old\n").await.unwrap();
+    let kv = Arc::new(MemoryKvStore::new());
+    let rows = [
+        ("project:fs:layout", b"indexed-v1".as_slice()),
+        ("project:fs:node:legacy:file", b"old-node\0\n".as_slice()),
+        ("unrelated", b"keep\0\n".as_slice()),
+    ];
+    for (key, value) in rows {
+        kv.put(&key.into(), &value.to_vec()).await.unwrap();
+    }
+    let config = ProjectFsConfig {
+        storage: ContentStorage::Local {
+            root: disk.path().display().to_string(),
+        },
+        ..Default::default()
+    };
+    // Reject before interpreting old rows or scheduling content reclamation.
+    // 在解析旧记录或安排内容回收前拒绝启动。
+    let error = open(config, kv.clone()).await.err().unwrap();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert_eq!(error.message(), "Unsupported ProjectFS metadata layout");
+    assert_eq!(kv.count().await.unwrap(), rows.len());
+    for (key, value) in rows {
+        assert_eq!(kv.get(&key.into()).await.unwrap(), Some(value.to_vec()));
+    }
+    assert_eq!(tokio::fs::read(path).await.unwrap(), b"preserve\0old\n");
+    println!(
+        "UT_ALLOCATION {}",
+        serde_json::json!({
+            "id":"allocation-59", "status":"not_applicable",
+            "source":"src/sms/project_fs/repository.rs:ProjectFsRepository::new; repository/barrier.rs:PublicationBarrier",
+            "reason":"Construction uses fixed-size Arc<PublicationBarrier> and Arc<RwLock<()>> singletons, not a collection sized by request or metadata counts. value/page retain existing bounded KvStore calls; admission only clones a shared guard. No changed input-dependent capacity calculation."
+        })
+    );
+}
+
+#[tokio::test]
 async fn activated_layout_reopens_with_content_and_reclaims_only_orphans() {
     let disk = tempfile::tempdir().unwrap();
     let config = ProjectFsConfig {
@@ -71,13 +111,16 @@ async fn activated_layout_reopens_with_content_and_reclaims_only_orphans() {
     };
     let kv = Arc::new(MemoryKvStore::new());
     let fs = open(config.clone(), kv.clone()).await.unwrap();
+    assert_eq!(
+        kv.get(&"project:fs:layout".into()).await.unwrap(),
+        Some(b"distributed-write-v1".to_vec())
+    );
     let project = fs.projects.create("safe", "", "").await.unwrap();
-    let access = fs.resolve_access_context(&project.project_id, "", "test").await.unwrap();
-    let fd = fs.open(&access, "/live", "create", None).await.unwrap();
-    fs.write(&access, &fd.handle_id, 0, b"live\0\n")
+    let access = fs
+        .resolve_access_context(&project.project_id, "", "test")
         .await
         .unwrap();
-    fs.close(&access, &fd.handle_id).await.unwrap();
+    super::test_support::seed_file(&fs, &access, "/live", b"live\0\n").await;
     fs.content
         .put(
             &access.project,

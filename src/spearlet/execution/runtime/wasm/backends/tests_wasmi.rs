@@ -17,6 +17,7 @@ fn rt_cfg() -> RuntimeConfig {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: super::super::super::ResourcePoolConfig::default(),
     }
 }
@@ -53,6 +54,7 @@ fn rt_cfg_with_stub_backend() -> RuntimeConfig {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: super::super::super::ResourcePoolConfig::default(),
     }
 }

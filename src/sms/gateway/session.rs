@@ -1,7 +1,8 @@
 //! Exclusive binding between one endpoint connection and its new execution.
 //! 一条 endpoint 连接与其新建 execution 的独占绑定。
 use super::{
-    trigger::submit_gateway_trigger_for_task, ExecutionStreamHub, ExecutionStreamRegistry, GatewayState,
+    trigger::submit_gateway_trigger_for_task, ExecutionStreamHub, ExecutionStreamRegistry,
+    GatewayState,
 };
 use crate::{proto::sms::Task, sms::session_trigger_store::TriggerSourceKind};
 use axum::extract::ws::Message;

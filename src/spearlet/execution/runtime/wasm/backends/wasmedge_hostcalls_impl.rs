@@ -1734,6 +1734,7 @@ pub fn build_spear_import() -> Result<ImportObject<DefaultHostApi>, ExecutionErr
         settings: std::collections::HashMap::new(),
         global_environment: std::collections::HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
     let mut builder =
@@ -1913,6 +1914,7 @@ mod tests {
             settings: std::collections::HashMap::new(),
             global_environment: std::collections::HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
         let execution_scope = create_host_execution_scope_handle();

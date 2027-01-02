@@ -207,7 +207,8 @@ impl<F: FnMut(i32, &str) -> Result<String, i32>> ToolLoop<'_, F> {
         let request = CapturedRequest::new(request);
         let response = self.invoke(&request.0).await?;
         let has_tools = !snapshot.tools.is_empty();
-        self.backend_affinity.observe_backend(has_tools, &response.backend);
+        self.backend_affinity
+            .observe_backend(has_tools, &response.backend);
         let value = match response.result {
             ResultPayload::Payload(value) => value,
             ResultPayload::Error(error) => return Err(json!({"error":error})),

@@ -17,6 +17,9 @@ use crate::sms::task_lookup::{
 };
 use crate::storage::kv::KvStore;
 
+mod access;
+pub(crate) use access::TaskAccessLease;
+
 /// Task repository key helpers / task 仓储键辅助
 mod keys {
     /// Prefix for persisted task snapshots / 持久化 task 快照前缀
@@ -40,16 +43,39 @@ mod keys {
 #[derive(Debug, Clone)]
 pub struct TaskRepository {
     kv: Arc<dyn KvStore>,
+    access: access::TaskAccess,
 }
 
 impl TaskRepository {
     /// Create a repository from a KV store / 基于 KV 存储创建仓储
     pub fn new(kv: Arc<dyn KvStore>) -> Self {
-        Self { kv }
+        Self {
+            kv,
+            access: access::TaskAccess::default(),
+        }
+    }
+
+    /// Hold across authorization and publication, never across content upload.
+    /// 跨授权检查与发布持有，但不跨内容上传持有。
+    pub(crate) async fn access_lease(&self, task_id: &str) -> TaskAccessLease {
+        self.access.read(task_id).await
     }
 
     /// Insert or replace the current Task record / 插入或替换 Task 当前记录
     pub async fn upsert_task(&self, task: &Task) -> Result<(), SmsError> {
+        let repository = self.clone();
+        let task = task.clone();
+        // Native KV work must retain the exclusive lease after caller cancellation.
+        // 调用者取消后，原生 KV 工作仍必须持有排他租约。
+        tokio::spawn(async move {
+            let _lease = repository.access.write(&task.task_id).await;
+            repository.upsert_inner(&task).await
+        })
+        .await
+        .map_err(|_| SmsError::ServiceUnavailable("Task snapshot worker failed".into()))?
+    }
+
+    async fn upsert_inner(&self, task: &Task) -> Result<(), SmsError> {
         let previous = self.get_task(&task.task_id).await?;
         // Snapshot updates may not move tasks between projects / 快照更新不得迁移项目归属
         if previous
@@ -91,6 +117,10 @@ impl TaskRepository {
 
     /// Delete one task snapshot / 删除一条 task 快照
     pub async fn delete_task(&self, task_id: &str) -> Result<bool, SmsError> {
+        self.delete_guarded(task_id, false).await
+    }
+
+    async fn delete_inner(&self, task_id: &str) -> Result<bool, SmsError> {
         if let Some(task) = self.get_task(task_id).await? {
             if let Some(normalized_endpoint) = normalized_task_endpoint(&task)? {
                 let _ = self
@@ -108,14 +138,30 @@ impl TaskRepository {
     /// Fence snapshot removal before releasing durable object protection.
     /// 释放持久对象保护之前，确保持久化快照删除。
     pub(crate) async fn delete_task_durable(&self, task_id: &str) -> Result<bool, SmsError> {
-        // Retain retry intent even when the snapshot itself is already gone.
-        // 即使快照已消失，也保留后续清理的重试意图。
-        self.kv
-            .put(&format!("task:deletion_cleanup:{task_id}"), &Vec::new())
-            .await?;
-        let deleted = self.delete_task(task_id).await?;
-        self.kv.sync().await?;
-        Ok(deleted)
+        self.delete_guarded(task_id, true).await
+    }
+
+    async fn delete_guarded(&self, task_id: &str, durable: bool) -> Result<bool, SmsError> {
+        let repository = self.clone();
+        let task_id = task_id.to_owned();
+        tokio::spawn(async move {
+            let _lease = repository.access.write(&task_id).await;
+            if durable {
+                // Retain retry intent even when the snapshot itself is already gone.
+                // 即使快照已消失，也保留后续清理的重试意图。
+                repository
+                    .kv
+                    .put(&format!("task:deletion_cleanup:{task_id}"), &Vec::new())
+                    .await?;
+            }
+            let deleted = repository.delete_inner(&task_id).await?;
+            if durable {
+                repository.kv.sync().await?;
+            }
+            Ok(deleted)
+        })
+        .await
+        .map_err(|_| SmsError::ServiceUnavailable("Task deletion worker failed".into()))?
     }
 
     /// Enumerate unfinished cleanup, including tasks whose snapshots are gone.

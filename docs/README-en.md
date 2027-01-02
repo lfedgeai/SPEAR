@@ -15,12 +15,17 @@ If this is your first time using SPEAR, read these documents first:
 ## Document List
 
 ### Architecture Design and Delivery
+- **[ProjectFS distributed write redesign](./project-filesystem-distributed-write-en.md)** - Durable controls, direct uploads, legacy transport removal and Linux runtime acceptance
+- **[ProjectFS 分布式写入改造方案](./project-filesystem-distributed-write-zh.md)** - Chinese version of the same proposal
+- **[ProjectFS optimization plan](./project-filesystem-refactor-plan-en.md)** - B0-B7 responsibilities, implementation records and explicit follow-up boundaries
+- **[ProjectFS B7 acceptance](./project-filesystem-acceptance-2027-01-02-en.md)** - Current regression, per-domain coverage, new-image acceptance and unmeasured scopes
 - **[architecture-modularity-design-en.md](./architecture-modularity-design-en.md)** - Module responsibilities, state ownership, dependency direction, and readability without a unified storage layer
 - **[architecture-modularity-design-zh.md](./architecture-modularity-design-zh.md)** - Chinese version of the modular architecture design
 - **[architecture-modularity-roadmap-en.md](./architecture-modularity-roadmap-en.md)** - Event consolidation followed by P0–P6 modularization, acceptance, and rollback
 - **[architecture-modularity-roadmap-zh.md](./architecture-modularity-roadmap-zh.md)** - Chinese version of the phased implementation roadmap
 
 ### Current Documentation
+- **[E2E test organization](./e2e-testing-en.md)** - Storage, native-process and release-image suites, shared scenarios, isolated cleanup and CI
 - **[public event transport retirement](event-transport-retirement-en.md)** - Removed APIs, retained state and index storage configuration
 - **[Task registration use case](task-registration-use-case-en.md)** - Explicit collaborators, write ordering, compensation, cancellation and remaining boundaries
 - **[Instance/Execution index commits](./instance-execution-index-commits-en.md)** - Atomic records and views, cancellation protection, and removal of event projectors

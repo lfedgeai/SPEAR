@@ -6,33 +6,87 @@ use super::{
 };
 use crate::storage::kv::{AtomicWriteError, KvMutation, KvPair, KvStore};
 use std::sync::Arc;
-use tokio::sync::{Mutex, OwnedMutexGuard, OwnedRwLockReadGuard};
+use tokio::sync::OwnedRwLockReadGuard;
 use tonic::Status;
 
-mod layout;
-mod paths;
-mod publication;
+mod barrier;
 #[cfg(test)]
+#[path = "repository/tests/coordination_tests.rs"]
+mod coordination_tests;
+mod layout;
+#[cfg(all(test, feature = "rocksdb"))]
+#[path = "repository/tests/layout_tests.rs"]
+mod layout_tests;
+mod paths;
+mod protections;
+// Domain batches and guarded KV access share this repository, not separate stores.
+// 领域批次与受屏障保护的 KV 访问共用本仓储，不拆分独立存储。
+mod mutations;
+mod publication;
+mod queries;
+#[cfg(test)]
+#[path = "repository/tests/read_lifecycle.rs"]
+mod read_lifecycle_tests;
+mod sessions;
+pub(super) use protections::ContentState;
+// Keep test-only modules as repository children for private access.
+// 测试专用模块仍作为仓储子模块，以保留私有访问边界。
+#[cfg(all(test, feature = "sms-rustfs"))]
+#[path = "repository/test_support/upload_server.rs"]
+pub(super) mod commit_test_support;
+#[cfg(all(test, feature = "sms-rustfs"))]
+#[path = "repository/tests/control_tests.rs"]
+mod control_tests;
+#[cfg(test)]
+#[path = "repository/tests/project_deletion_tests.rs"]
+mod project_deletion_tests;
+#[cfg(test)]
+#[path = "repository/tests/publication_tests.rs"]
+mod publication_tests;
+#[cfg(all(test, feature = "sms-rustfs"))]
+#[path = "repository/tests/runtime_lifecycle.rs"]
+mod runtime_lifecycle_tests;
+#[cfg(all(test, feature = "sms-rustfs"))]
+#[path = "repository/tests/session_commit_tests.rs"]
+mod session_commit_tests;
+#[cfg(test)]
+#[path = "repository/tests/session_tests.rs"]
+mod session_tests;
+#[cfg(test)]
+#[path = "repository/tests/session_transitions.rs"]
+mod session_transition_tests;
+mod session_validation;
+#[cfg(test)]
+#[path = "repository/test_support/observed_kv.rs"]
 mod test_kv;
 #[cfg(test)]
+#[path = "repository/tests/nodes.rs"]
 mod tests;
 
 const PAGE_SIZE: usize = 128;
 const MAX_NODE_BYTES: usize = 8192;
 const LAYOUT_KEY: &str = "project:fs:layout";
-const LAYOUT: &[u8] = b"indexed-v1";
+// Durable sessions and content protections are required, without legacy migration.
+// 必须使用持久会话与内容保护，不迁移旧布局。
+const LAYOUT: &[u8] = b"distributed-write-v1";
 
 /// Guards travel with native publication even if the request is cancelled.
 /// 原生提交始终携带锁守卫，即使请求被取消也不提前释放。
-pub(super) type PublicationGuards = (OwnedRwLockReadGuard<()>, OwnedMutexGuard<()>);
+/// Field order preserves the previous tuple's release order; none is extracted early.
+/// 字段顺序保留原元组的释放顺序；任何守卫都不提前取出。
+pub(super) struct PublicationGuards {
+    pub(super) _membership: OwnedRwLockReadGuard<()>,
+    pub(super) _domains: super::domain_locks::MutationGuards,
+    pub(super) _task_access: Option<crate::sms::task_repository::TaskAccessLease>,
+}
 
 #[derive(Clone)]
 pub(crate) struct ProjectFsRepository {
     kv: Arc<dyn KvStore>,
     config: ProjectFsConfig,
-    // Serialize barriers with commits; true means acknowledgement is uncertain.
-    // 将持久化屏障与提交串行化；true 表示提交确认未知。
-    uncertain: Arc<Mutex<bool>>,
+    // Healthy reads/writes share admission; recovery alone requires exclusion.
+    // 健康读写共享准入；仅恢复需要排他屏障。
+    publication: Arc<barrier::PublicationBarrier>,
 }
 
 impl ProjectFsRepository {
@@ -40,104 +94,7 @@ impl ProjectFsRepository {
         Self {
             kv,
             config,
-            uncertain: Arc::new(Mutex::new(false)),
-        }
-    }
-
-    async fn ready(&self) -> Result<(), Status> {
-        let mut uncertain = self.uncertain.lock().await;
-        if *uncertain {
-            self.kv
-                .sync()
-                .await
-                .map_err(crate::sms::services::error::SmsError::from)
-                .map_err(Status::from)?;
-            *uncertain = false;
-        }
-        Ok(())
-    }
-
-    /// Failed barriers leave recovery pending and prohibit reclamation.
-    /// 屏障失败时保留待恢复状态，禁止内容回收。
-    pub(crate) async fn sync(&self) -> Result<(), Status> {
-        let mut uncertain = self.uncertain.lock().await;
-        *uncertain = true;
-        self.kv
-            .sync()
-            .await
-            .map_err(crate::sms::services::error::SmsError::from)
-            .map_err(Status::from)?;
-        *uncertain = false;
-        Ok(())
-    }
-
-    async fn value(&self, key: &str) -> Result<Option<Vec<u8>>, Status> {
-        self.ready().await?;
-        self.kv
-            .get(&key.to_owned())
-            .await
-            .map_err(crate::sms::services::error::SmsError::from)
-            .map_err(Status::from)
-    }
-
-    async fn page(
-        &self,
-        prefix: &str,
-        after: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<KvPair>, Status> {
-        self.ready().await?;
-        self.kv
-            .scan_prefix_page(prefix, after, limit, false)
-            .await
-            .map_err(crate::sms::services::error::SmsError::from)
-            .map_err(Status::from)
-    }
-
-    pub(crate) async fn node(&self, project: &str, id: &str) -> Result<Option<Node>, Status> {
-        let key = node_key(project, id);
-        self.value(&key)
-            .await?
-            .map(|bytes| decode_node(&key, project, &bytes))
-            .transpose()
-    }
-
-    pub(crate) async fn count(&self, project: &str) -> Result<usize, Status> {
-        match self.value(&stats_key(project)).await? {
-            None => Ok(0),
-            Some(bytes) => {
-                let count: usize = serde_json::from_slice(&bytes)
-                    .map_err(|_| Status::data_loss("Invalid filesystem node count"))?;
-                if count > self.config.max_nodes {
-                    return Err(Status::resource_exhausted("Filesystem node limit exceeded"));
-                }
-                Ok(count)
-            }
-        }
-    }
-
-    pub(crate) async fn has_content(&self, project: &str, content: &str) -> Result<bool, Status> {
-        let Some(id) = self.value(&content_key(project, content)).await? else {
-            return Ok(false);
-        };
-        let id = std::str::from_utf8(&id)
-            .map_err(|_| Status::data_loss("Invalid filesystem content index"))?;
-        let node = self
-            .node(project, id)
-            .await?
-            .ok_or_else(|| Status::data_loss("Dangling filesystem content index"))?;
-        if node_content(&node) != Some(content) {
-            return Err(Status::data_loss("Mismatched filesystem content index"));
-        }
-        Ok(true)
-    }
-
-    pub(crate) async fn writable(&self, project: &str) -> Result<bool, Status> {
-        match self.value(&format!("project:fs:write:{project}")).await? {
-            None => Ok(false),
-            Some(value) if value == b"true" => Ok(true),
-            Some(value) if value == b"false" => Ok(false),
-            _ => Err(Status::data_loss("Invalid filesystem access mode")),
+            publication: Arc::new(barrier::PublicationBarrier::default()),
         }
     }
 }

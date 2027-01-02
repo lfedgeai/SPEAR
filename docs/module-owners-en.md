@@ -21,6 +21,21 @@ From the repository root, run `python3 scripts/architecture-atlas.py` to refresh
 | Startup and shutdown | The two [process entry points](../src/apps) own listeners, [SMS maintenance](../src/sms/maintenance.rs), [Spearlet execution workers](../src/spearlet/execution/manager/workers.rs) and [controllers](../src/spearlet/controller.rs). Cloning a service does not acquire process ownership. | [Process shutdown](../tests/process_shutdown_tests.rs), [gateway readiness](../tests/gateway_readiness_tests.rs) |
 | UI controls, task creation or conversation state | [Shared UI](../packages/web-ui/package.json) publishes controls and preferences. [Admin](../web-admin/src/features/tasks) owns task drafts; the [Console connection hook](../web-console/src/hooks/useSpearConnection.ts) owns live connections, and the [conversation store](../web-console/src/hooks/useConversationStore.ts) owns the transcript. | [Admin contracts](../web-admin/src/contracts), [Console lifecycle tests](../web-console/src/hooks/connectionLifecycle.test.tsx) |
 
+## ProjectFS Owners
+
+| Responsibility | Product owner | Verification |
+| --- | --- | --- |
+| Read snapshots and handle cleanup | [reads.rs](../src/sms/project_fs/reads.rs); opened result, active pin and retained close result are distinct lifetimes | [Read lifecycle](../src/sms/project_fs/repository/tests/read_lifecycle.rs) |
+| Directory operations and write control | [directories.rs](../src/sms/project_fs/directories.rs), [writes/](../src/sms/project_fs/writes); facade retains shared dependencies and identity entrypoints | [API contract](project-filesystem-api-en.md) |
+| Pure transitions and complete lock sets | [write_session.rs](../src/sms/project_fs/write_session.rs), [lock_plan.rs](../src/sms/project_fs/lock_plan.rs), [domain_locks.rs](../src/sms/project_fs/domain_locks.rs); no alternate upload or repository | [Layer guards](../tests/common/project_fs_layers.rs) |
+| Atomic metadata and recovery | [repository/](../src/sms/project_fs/repository); queries/paths, mutations/sessions/protections and publication share one KV and barrier | [Indexes](project-filesystem-indexes-en.md), [publication tests](../src/sms/project_fs/repository/tests/publication_tests.rs) |
+| Spearlet bytes, admission and execution cleanup | [task_files/](../src/spearlet/task_files); ExecutionFileOwner, WriteAdmission, LocalWriteSession and LocalWriteState express local ownership, not SMS durable state | [Runtime tests](../src/spearlet/task_files/tests.rs), [native E2E](../tests/project_fs_daemon_integration.rs) |
+| Browser transfer lifetime | [useProjectFsTransfer](../web-admin/src/features/projects/useProjectFsTransfer.ts) owns same-ID retry/cancellation/disposal; [ProjectFsBrowser](../web-admin/src/features/projects/ProjectFsBrowser.tsx) owns metadata/rendering/translation | [Hook tests](../web-admin/src/features/projects/useProjectFsTransfer.test.ts), [page tests](../web-admin/src/features/projects/ProjectFsBrowser.test.tsx) |
+
+Test-only `test_support/`, `repository/tests/`, `*_tests.rs` and frontend `*.test.*` are not production owners. The [test-boundary guard](../tests/project_fs_test_boundaries.rs) checks registration and imports. `repository/publication.rs` alone owns native KV access; publication admission is shared in healthy operation, not a Project-wide write mutex.
+
+The [distributed-write design](project-filesystem-distributed-write-en.md) remains authoritative for authorization, lock order, pins and terminal history. The [B7 ledger](project-filesystem-acceptance-2027-01-02-en.md) records current verification and unmeasured coverage separately from these ownership assertions.
+
 ## Enforced boundaries
 
 `make test` runs these checks locally and in the existing pull-request workflow:

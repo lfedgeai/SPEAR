@@ -5,7 +5,7 @@
 ## 布局
 
 ProjectFS 使用现有共享业务 KV，不新增数据库或应用层 metadata 缓存。
-`project:fs:layout = indexed-v1` 激活独立命名空间。节点、目录项、节点计数和
+`project:fs:layout = distributed-write-v1` 激活独立命名空间。节点、目录项、节点计数和
 当前内容引用通过同一个有界原子批次发布。访问设置使用相同提交机制。
 
 - `project:fs:node:<project>:<id>`：权威 JSON 节点，最大 8 KiB。
@@ -13,6 +13,7 @@ ProjectFS 使用现有共享业务 KV，不新增数据库或应用层 metadata 
 - `project:fs:stats:<project>`：JSON 节点计数；空项目不保留此记录。
 - `project:fs:content_ref:<project>:<content>`：当前节点 ID。
 
+旧 `indexed-v1` 标记会被拒绝，元数据与内容保持不变，不自动迁移或兼容。
 保留默认 4096 节点配额。不自动接管旧节点、设置或索引命名空间。缺少标记时，
 ProjectFS 元数据与内容命名空间必须同时为空才允许初始化。内容预检使用惰性枚举，
 遇到首个非目录条目立即拒绝，不写入标记也不删除文件。已激活布局允许带已有内容
@@ -26,23 +27,30 @@ ProjectFS 元数据与内容命名空间必须同时为空才允许初始化。�
 路径解析每一级读取一个目录索引和一个节点。文件读取按 ID 检查当前节点，
 内容仍使用句柄固定的原版本。列目录最多读取 `limit + 1` 个子项，保留默认 64、
 最多 128 项和排他名称游标。
+领域协调现会先发现路径、加锁复验，再执行最终查询；
+这些仍是点读取，不随 Project 内无关节点数量增长。
 
 启动以每页 128 项校验命名空间，检查双向索引、祖先、计数与内容引用。
-目录移动通过有界节点页校验潜在后代路径，是 O(N × depth) 冷操作，
-不是常数时间的子树操作。它不会重写后代节点。
+目录移动仅通过有界子项页校验受守卫保护的子树，是 O(子树节点数 × depth)
+冷操作，不是常数时间操作。它不会重写后代节点。
 
 GC 流式枚举 OpenDAL 条目，不收集全部项目 ID、内容键或存活节点。
-逐项获取既有归属锁及项目锁，再检查内容引用索引和有界活动句柄。
-未关闭上传与固定旧版本读者仍受保护。句柄写缓冲不作为缓存条目淘汰。
+逐项获取 membership 及内容 ID 守卫，再检查内容引用索引、持久化会话 pin 和有界活动句柄。
+持久化 `DELETING` 后释放守卫，再执行远端 DELETE；晚到上传由后续 inventory 回收，
+已认领 ID 不允许新 pin 或发布。会话过期只能通过原子终态转换移除 pin。
+写缓冲仅由 Spearlet 持有，SMS 不再保留，且不作为缓存条目淘汰。会话索引、重启校验、配额及未完成协议见
+[P2 基础](project-filesystem-distributed-write-zh.md#20-p2-会话与-gc-基础)。
 
 ## 提交与恢复
 
 只支持单 SMS 写者。领域锁覆盖校验和提交；owned guard 移入提交任务，
 即使等待的请求取消，任务仍完成原生原子操作。这不提供跨存储事务或 CAS。
+Project Mutex 已替换为按资源的守卫与领域专用批次，
+参见 [P1 协调记录](project-filesystem-distributed-write-zh.md#19-p1-领域协调记录)。
 
 提交确认未知时，后续元数据访问或提交之前必须成功执行 KV 持久化屏障。
-屏障失败则保持仓储不可用并停止 GC。close 仍检查 `last_commit_id`，
-重试不会重复追加。内容先上传再发布 metadata；上传失败不会发布。
+屏障失败则保持仓储不可用并停止 GC。CommitWrite 重试返回会话保存的历史提交结果，
+不会重复追加。内容先上传再发布 metadata；上传失败不会发布。
 确认 metadata 后才允许回收未引用内容。
 
 RocksDB 使用同步 WAL 的原子 WriteBatch。Memory 在单锁内发布原子批次，但保持易失。Sled/evmap 已移除。
@@ -82,3 +90,9 @@ stat 读取一个节点，不扫描全部元数据。Memory KV 在 64/4096 项�
 [布局校验](../src/sms/project_fs/repository/layout.rs)、
 [提交](../src/sms/project_fs/repository/publication.rs)和
 [整体迁移设计](metadata-storage-cache-design-zh.md)。
+
+## 当前职责与验证
+
+前述测量保持迁移历史性质。B5-B7 不改变 RocksDB 键 schema，也不引入第二个元数据权威。仓储查询、命名空间修改、会话和保护共享 [publication](../src/sms/project_fs/repository/publication.rs)及其恢复屏障，原生 KV 访问集中于该模块。原子 WriteBatch 不是 compare-and-swap，发布前置条件仍依赖领域 guards 和持锁重读。
+
+[架构检查](../tests/common/project_fs_layers.rs)约束这一职责归属。当前 [B7 总账](project-filesystem-acceptance-2027-01-02-zh.md)分别记录完整回归、真实重启验收和覆盖率；这些结果不抹去上方历史分配审计，也不代表尚未实现的墓碑压缩已获验证。

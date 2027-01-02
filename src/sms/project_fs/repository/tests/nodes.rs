@@ -1,6 +1,7 @@
 //! Indexed metadata contracts over real KV and domain entry points.
 //! 使用真实 KV 与领域入口验证索引元数据契约。
 use super::{test_kv::ObservedKv, *};
+use crate::sms::project_fs::domain_locks::Resource;
 use crate::sms::project_fs::test_support::Fixture;
 use std::sync::atomic::Ordering;
 use tonic::Code;
@@ -43,7 +44,9 @@ async fn indexed_pages_and_point_reads_do_not_scale_with_unrelated_nodes() {
         capacities.push(page.entries.capacity());
         kv.node_reads.store(0, Ordering::Relaxed);
         assert_eq!(f.fs.stat(&f.admin, "/f0000").await.unwrap().path, "/f0000");
-        assert_eq!(kv.node_reads.load(Ordering::Relaxed), 1);
+        // Discovery, guarded revalidation and final lookup are each point reads.
+        // 发现、持锁复验及最终查询各执行一次点读取。
+        assert_eq!(kv.node_reads.load(Ordering::Relaxed), 3);
         assert_eq!(kv.whole_scans.load(Ordering::Relaxed), 0);
         f.fs.repo.initialize().await.unwrap();
         assert!(kv.max_page.load(Ordering::Relaxed) <= PAGE_SIZE);
@@ -53,7 +56,7 @@ async fn indexed_pages_and_point_reads_do_not_scale_with_unrelated_nodes() {
 }
 
 #[tokio::test]
-async fn cancelled_request_keeps_membership_and_project_locks_until_commit() {
+async fn cancelled_request_keeps_membership_and_name_guards_until_commit() {
     let kv = Arc::new(ObservedKv::default());
     let f = Fixture::with_kv(kv.clone(), 16, 24).await;
     kv.pause.store(true, Ordering::Release);
@@ -65,15 +68,19 @@ async fn cancelled_request_keeps_membership_and_project_locks_until_commit() {
         .unwrap();
     request.abort();
     assert!(request.await.unwrap_err().is_cancelled());
-    let lock = f.fs.lock(&f.admin.project);
-    assert!(lock.try_lock().is_err());
+    let mut lock = Box::pin(f.fs.resource_guard(
+        &f.admin.project,
+        Resource::Name(String::new(), "once".into()),
+        true,
+    ));
+    assert!(futures::poll!(lock.as_mut()).is_pending());
     assert!(f.fs.projects.membership.try_write().is_err());
     kv.resume.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let _guard = lock.lock().await;
-    })
-    .await
-    .unwrap();
+    drop(
+        tokio::time::timeout(std::time::Duration::from_secs(5), lock)
+            .await
+            .unwrap(),
+    );
     assert_eq!(f.fs.stat(&f.admin, "/once").await.unwrap().path, "/once");
     assert_eq!(f.fs.repo.count(&f.admin.project).await.unwrap(), 1);
     assert_eq!(
@@ -245,6 +252,7 @@ async fn oversized_metadata_and_wrong_reverse_indexes_fail_closed() {
     );
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn cancelled_close_retries_the_committed_version_without_replaying_append() {
     let kv = Arc::new(ObservedKv::default());
@@ -254,17 +262,21 @@ async fn cancelled_close_retries_the_committed_version_without_replaying_append(
     f.fs.write(&f.admin, &fd.handle_id, fd.offset, b"next\n")
         .await
         .unwrap();
+    f.fs.prepare(&f.admin, &fd.handle_id).await;
     kv.pause.store(true, Ordering::Release);
     let fs = f.fs.clone();
     let access = f.admin.clone();
     let id = fd.handle_id.clone();
-    let request = tokio::spawn(async move { fs.close(&access, &id).await });
+    let request = tokio::spawn(async move { fs.commit(&access, &id).await });
     tokio::time::timeout(std::time::Duration::from_secs(5), kv.entered.notified())
         .await
         .unwrap();
     request.abort();
     assert!(request.await.unwrap_err().is_cancelled());
-    assert!(f.fs.lock(&f.admin.project).try_lock().is_err());
+    let mut lock =
+        Box::pin(f.fs.resource_guard(&f.admin.project, Resource::Node(fd.entry.id.clone()), true));
+    assert!(futures::poll!(lock.as_mut()).is_pending());
+    drop(lock);
     kv.resume.notify_one();
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(5),
@@ -276,10 +288,11 @@ async fn cancelled_close_retries_the_committed_version_without_replaying_append(
     assert_eq!(result.content_revision, 2);
     assert_eq!(f.bytes("/log").await, b"first\nnext\n");
     assert_eq!(f.fs.close(&f.admin, &fd.handle_id).await.unwrap(), result);
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 0);
+    assert_eq!(f.fs.runtime.used_bytes(), 0);
     f.fs.repo.initialize().await.unwrap();
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn indexed_gc_preserves_pinned_versions_without_metadata_scans() {
     let kv = Arc::new(ObservedKv::default());

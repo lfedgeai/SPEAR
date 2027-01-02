@@ -7,16 +7,8 @@ PROJECT_NAME := spear-next
 VERSION := $(shell git describe --tags --match "*" --always --dirty 2>/dev/null || echo "dev")
 REPO_ROOT := $(shell pwd)
 TARGET_DIR := $(REPO_ROOT)/target
-COVERAGE_DIR := $(TARGET_DIR)/coverage
-COVERAGE_ALL_FEATURES ?= 0
-
-ifeq ($(strip $(COVERAGE_ALL_FEATURES)),1)
-	COVERAGE_FEATURE_ARGS := --all-features
-else ifneq ($(strip $(FEATURES)),)
-	COVERAGE_FEATURE_ARGS := --features "$(FEATURES)"
-else
-	COVERAGE_FEATURE_ARGS :=
-endif
+COVERAGE_DIR ?= $(TARGET_DIR)/coverage
+COVERAGE_LANE ?= default
 
 # Rust configuration / Rust配置
 CARGO := bash "$(REPO_ROOT)/scripts/cargo.sh"
@@ -61,7 +53,7 @@ YELLOW := \033[1;33m
 BLUE := \033[0;34m
 NC := \033[0m # No Color
 
-.PHONY: all build build-release build-wasmedge build-wasmi build-release-wasmedge build-release-wasmi test test-web test-ui test-wasmedge test-wasmi test-mic-device test-rocksdb test-all-features test-ui clean clean-coverage coverage coverage-quick coverage-llvm coverage-html coverage-lcov coverage-no-fail coverage-open install-deps format format-check lint check doc help bench audit outdated ci dev info e2e e2e-docker e2e-linux e2e-kind e2e-compose compose-up compose-up-wasmedge compose-up-wasmi compose-up-https compose-up-https-wasmedge compose-up-https-wasmi compose-down compose-down-v compose-ps compose-logs compose-rustfs-smoke mac-build mac-build-release web-admin-build web-admin-lint web-admin-test web-console-build web-console-lint web-console-test samples samples-c samples-js samples-rust image-spear image-spear-wasmedge image-spear-wasmi
+.PHONY: all build build-release build-wasmedge build-wasmi build-release-wasmedge build-release-wasmi test test-web test-ui test-wasmedge test-wasmi test-mic-device test-rocksdb test-all-features test-ui clean clean-coverage coverage coverage-quick coverage-llvm coverage-html coverage-lcov coverage-open install-deps format format-check lint check doc help bench audit outdated ci dev info e2e e2e-docker e2e-linux e2e-kind e2e-compose compose-up compose-up-wasmedge compose-up-wasmi compose-up-https compose-up-https-wasmedge compose-up-https-wasmi compose-down compose-down-v compose-ps compose-logs compose-rustfs-smoke mac-build mac-build-release web-admin-build web-admin-lint web-admin-test web-console-build web-console-lint web-console-test samples samples-c samples-js samples-rust image-spear image-spear-wasmedge image-spear-wasmi
 .DEFAULT_GOAL := build
 
 # Default target / 默认目标
@@ -92,7 +84,12 @@ help:
 	@echo "  image-spear      - Build unified SPEAR Docker image / 构建统一SPEAR Docker镜像"
 	@echo "  install-deps    - Install development dependencies / 安装开发依赖"
 	@echo "  help            - Show this help message / 显示此帮助信息"
-	@echo "  e2e             - Run all E2E tests / 运行所有端到端测试"
+	@echo "  e2e             - Run isolated storage + native ProjectFS suites / 运行隔离存储与原生 ProjectFS 套件"
+	@echo "  e2e-list        - List E2E suites / 列出 E2E 套件"
+	@echo "  e2e-storage     - Run real RustFS storage contracts / 运行真实 RustFS 存储契约"
+	@echo "  e2e-project-fs  - Run native ProjectFS acceptance / 运行原生 ProjectFS 验收"
+	@echo "  e2e-image       - Test E2E_IMAGE Linux runtime / 验收 E2E_IMAGE Linux 运行时镜像"
+	@echo "  test-e2e-contracts - Check E2E dispatch and Dockerfile contracts / 检查 E2E 分发与 Dockerfile 契约"
 	@echo "  e2e-docker      - Run Docker-based E2E tests / 运行基于Docker的端到端测试"
 	@echo "  e2e-compose     - Run local compose RustFS E2E / 运行本地compose RustFS端到端测试"
 	@echo "  compose-up      - Start local Docker Compose stack / 启动本地Docker Compose栈"
@@ -309,43 +306,13 @@ mac-build-release:
 
 
 .PHONY: test-ui
-test-ui:
-	@echo -e "$(BLUE)🧪 Running UI tests... / 运行UI测试...$(NC)"
-	@if [ -z "$(NPM)" ]; then \
-		echo -e "$(YELLOW)⚠️ npm not found, skipping UI tests / 未找到npm，跳过UI测试$(NC)"; \
-		exit 0; \
-	fi
-	@{ \
-		PID=""; \
-		if command -v pgrep >/dev/null 2>&1; then \
-			PID=$$(pgrep -f "target/.*/sms .*--web-admin-addr 127.0.0.1:8081" || true); \
-		fi; \
-		if [ -n "$$PID" ]; then \
-			echo -e "$(YELLOW)⚠️ stopping existing sms web-admin server (pid=$$PID) / 停止已有sms web-admin进程$(NC)"; \
-			kill $$PID >/dev/null 2>&1 || true; \
-			sleep 1; \
-		fi; \
-		if command -v lsof >/dev/null 2>&1; then \
-			PID=$$(lsof -ti tcp:8081 2>/dev/null || true); \
-			if [ -n "$$PID" ]; then \
-				echo -e "$(YELLOW)⚠️ stopping process on :8081 (pid=$$PID) / 停止占用8081端口进程$(NC)"; \
-				kill $$PID >/dev/null 2>&1 || true; \
-				sleep 1; \
-			fi; \
-			PID=$$(lsof -ti tcp:8080 2>/dev/null || true); \
-			if [ -n "$$PID" ]; then \
-				echo -e "$(YELLOW)⚠️ stopping process on :8080 (pid=$$PID) / 停止占用8080端口进程$(NC)"; \
-				kill $$PID >/dev/null 2>&1 || true; \
-				sleep 1; \
-			fi; \
-		fi; \
-	}
-	@$(MAKE) web-admin-build
-	@cd $(WEB_ADMIN_DIR) && \
-		PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" install --silent && \
-		PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" run install:pw --silent || true && \
-		PATH="$(NPM_BIN_DIR):$$PATH" "$(NPM)" test
-	@echo -e "$(GREEN)✅ UI tests completed / UI测试完成$(NC)"
+# UI unit tests need no server; reuse the bounded canonical runner.
+# UI 单元测试不需要服务进程，复用有并发上限的统一入口。
+test-ui: web-admin-test
+
+.PHONY: test-ui-contracts
+test-ui-contracts:
+	@python3 -B -m unittest discover -s tests -p 'ui_test_entrypoint_test.py'
 
 # Run tests with specific feature / 运行特定特性的测试
 test-rocksdb:
@@ -356,61 +323,21 @@ test-all-features:
 	@echo -e "$(BLUE)🧪 Running tests with all features... / 运行所有特性测试...$(NC)"
 	$(CARGO) test --all-features
 
-# Run comprehensive code coverage analysis / 运行全面代码覆盖率分析
-coverage: install-deps
-	@echo -e "$(BLUE)📊 Running comprehensive code coverage analysis... / 运行全面代码覆盖率分析...$(NC)"
-	@if command -v cargo-llvm-cov >/dev/null 2>&1; then \
-		$(MAKE) coverage-llvm COVERAGE_ALL_FEATURES="$(COVERAGE_ALL_FEATURES)" FEATURES="$(FEATURES)"; \
-	else \
-		./scripts/coverage.sh; \
-	fi
-	@echo -e "$(GREEN)✅ Coverage analysis completed / 覆盖率分析完成$(NC)"
+# Collect once and export all formats without deleting earlier reports.
+# 采集一次并导出全部格式，不删除以往报告。
+coverage:
+	@COVERAGE_DIR="$(COVERAGE_DIR)" bash scripts/coverage.sh "$(COVERAGE_LANE)"
 
 # Run quick code coverage analysis / 运行快速代码覆盖率分析
 coverage-quick:
-	@echo -e "$(BLUE)📊 Running quick coverage analysis... / 运行快速覆盖率分析...$(NC)"
-	@./scripts/quick-coverage.sh
-	@echo -e "$(GREEN)✅ Quick coverage analysis completed / 快速覆盖率分析完成$(NC)"
+	@COVERAGE_DIR="$(COVERAGE_DIR)" bash scripts/quick-coverage.sh
 
-coverage-llvm: coverage-html
-
-coverage-html: install-deps clean-coverage
-	@echo -e "$(BLUE)📊 Running coverage (llvm-cov html)... / 运行覆盖率（llvm-cov html）...$(NC)"
-	@mkdir -p "$(COVERAGE_DIR)"
-	@$(CARGO) llvm-cov --workspace $(COVERAGE_FEATURE_ARGS) --html --output-dir "$(COVERAGE_DIR)"
-	@echo -e "$(GREEN)✅ Coverage report generated: $(COVERAGE_DIR)/index.html$(NC)"
-
-coverage-lcov: install-deps clean-coverage
-	@echo -e "$(BLUE)📊 Running coverage (llvm-cov lcov)... / 运行覆盖率（llvm-cov lcov）...$(NC)"
-	@mkdir -p "$(COVERAGE_DIR)"
-	@$(CARGO) llvm-cov --workspace $(COVERAGE_FEATURE_ARGS) --lcov --output-path "$(COVERAGE_DIR)/lcov.info"
-	@echo -e "$(GREEN)✅ Coverage report generated: $(COVERAGE_DIR)/lcov.info$(NC)"
-
-coverage-all-features:
-	@$(MAKE) coverage COVERAGE_ALL_FEATURES=1
-
-# Run coverage analysis without failure threshold / 运行覆盖率分析但不检查失败阈值
-coverage-no-fail:
-	@echo -e "$(BLUE)📊 Running coverage analysis (no failure threshold)... / 运行覆盖率分析（无失败阈值）...$(NC)"
-	@if ! command -v cargo-tarpaulin >/dev/null 2>&1; then \
-		echo -e "$(YELLOW)Installing cargo-tarpaulin... / 安装cargo-tarpaulin...$(NC)"; \
-		$(CARGO) install cargo-tarpaulin; \
-	fi
-	@mkdir -p target/coverage
-	@$(CARGO) tarpaulin --config tarpaulin.toml --output-dir target/coverage --out Html --out Lcov --out Json --timeout 120 --verbose --ignore-panics || true
-	@echo -e "$(GREEN)✅ Coverage analysis completed (check target/coverage/tarpaulin-report.html) / 覆盖率分析完成（查看target/coverage/tarpaulin-report.html）$(NC)"
+coverage-llvm coverage-html coverage-lcov: coverage
 
 # Open coverage report / 打开覆盖率报告
 coverage-open:
-	@if [ -f "$(COVERAGE_DIR)/index.html" ]; then \
-		echo -e "$(BLUE)🌐 Opening comprehensive coverage report... / 打开全面覆盖率报告...$(NC)"; \
-		open "$(COVERAGE_DIR)/index.html" 2>/dev/null || xdg-open "$(COVERAGE_DIR)/index.html" 2>/dev/null || echo -e "$(YELLOW)Please open $(COVERAGE_DIR)/index.html manually / 请手动打开$(COVERAGE_DIR)/index.html$(NC)"; \
-	elif [ -f "$(COVERAGE_DIR)/tarpaulin-report.html" ]; then \
-		echo -e "$(BLUE)🌐 Opening quick coverage report... / 打开快速覆盖率报告...$(NC)"; \
-		open "$(COVERAGE_DIR)/tarpaulin-report.html" 2>/dev/null || xdg-open "$(COVERAGE_DIR)/tarpaulin-report.html" 2>/dev/null || echo -e "$(YELLOW)Please open $(COVERAGE_DIR)/tarpaulin-report.html manually / 请手动打开$(COVERAGE_DIR)/tarpaulin-report.html$(NC)"; \
-	else \
-		echo -e "$(RED)❌ No coverage report found. Run 'make coverage' or 'make coverage-quick' first / 未找到覆盖率报告。请先运行'make coverage'或'make coverage-quick'$(NC)"; \
-	fi
+	@test -n "$(COVERAGE_REPORT)" && test -f "$(COVERAGE_REPORT)"
+	@open "$(COVERAGE_REPORT)" 2>/dev/null || xdg-open "$(COVERAGE_REPORT)"
 
 clean-coverage:
 	rm -rf "$(COVERAGE_DIR)"
@@ -700,22 +627,40 @@ info:
 	@echo "Coverage Directory / 覆盖率目录: $(COVERAGE_DIR)"
 	@echo ""
 
-# Run all E2E tests / 运行所有端到端测试
+# Default to isolated suites; deployment-specific suites remain explicit.
+# 默认只运行隔离套件；部署相关套件仍需显式选择。
 e2e:
 	@echo -e "$(BLUE)🧪 Running E2E tests... / 运行端到端测试...$(NC)"
 	@bash scripts/e2e.sh
 	@echo -e "$(GREEN)✅ E2E tests completed / 端到端测试完成$(NC)"
 
+.PHONY: e2e-list e2e-storage e2e-project-fs e2e-image test-e2e-contracts
+e2e-list:
+	@bash scripts/e2e.sh --list
+
+e2e-storage:
+	@E2E_SUITES=storage bash scripts/e2e.sh
+
+e2e-project-fs:
+	@E2E_SUITES=project-fs bash scripts/e2e.sh
+
+e2e-image:
+	@E2E_SUITES=image E2E_IMAGE="$(E2E_IMAGE)" bash scripts/e2e.sh
+
+test-e2e-contracts:
+	@$(CARGO) test --locked -p spear-next --test docker_image_contracts --test e2e_entrypoint_contracts
+	@python3 -B -m unittest discover -s tests -p 'e2e_scripts_test.py'
+
 .PHONY: e2e-docker
 e2e-docker:
 	@echo -e "$(BLUE)🧪 Running E2E tests with Docker... / 使用Docker运行端到端测试...$(NC)"
-	@bash scripts/e2e-docker.sh
+	@E2E_SUITES=docker WASM_BACKEND="$(WASM_BACKEND)" bash scripts/e2e.sh
 	@echo -e "$(GREEN)✅ E2E tests (Docker) completed / 端到端测试（Docker）完成$(NC)"
 
 .PHONY: e2e-compose
 e2e-compose:
 	@echo -e "$(BLUE)🧪 Running E2E tests with local compose RustFS... / 使用本地compose RustFS运行端到端测试...$(NC)"
-	@bash scripts/e2e-compose-rustfs.sh
+	@E2E_SUITES=compose bash scripts/e2e.sh
 	@echo -e "$(GREEN)✅ E2E tests (compose RustFS) completed / 端到端测试（compose RustFS）完成$(NC)"
 
 .PHONY: compose-rustfs-smoke
@@ -727,15 +672,15 @@ compose-rustfs-smoke:
 .PHONY: e2e-linux
 e2e-linux:
 	@echo -e "$(BLUE)🧪 Running E2E tests with Linux binaries... / 使用Linux二进制运行端到端测试...$(NC)"
-	@if command -v cross >/dev/null 2>&1; then \
-		echo -e "$(BLUE)📦 cross detected, building Linux GNU target... / 检测到cross，正在构建Linux GNU目标...$(NC)"; \
-		SKIP_PROTOC=1 CROSS_CONTAINER_ENV_SKIP_PROTOC=1 DOCKER_DEFAULT_PLATFORM=linux/amd64 cross build --release --target x86_64-unknown-linux-gnu --bins || (echo -e "$(RED)❌ cross build failed / cross构建失败$(NC)"; exit 1); \
-		DOCKER_DEFAULT_PLATFORM=linux/amd64 E2E_BIN_DIR=$(TARGET_DIR)/x86_64-unknown-linux-gnu/release DOCKER=1 $(CARGO) test --test testcontainers_e2e -- --ignored --nocapture || (echo -e "$(RED)❌ E2E tests failed / 端到端测试失败$(NC)"; exit 1); \
+	@if [ -n "$$E2E_BIN_DIR" ]; then \
+		E2E_SUITES=docker WASM_BACKEND="$(WASM_BACKEND)" bash scripts/e2e.sh; \
 	else \
-		echo -e "$(YELLOW)⚠️  'cross' not installed, attempting musl cross-compile... / 未安装cross，尝试musl交叉编译...$(NC)"; \
-		rustup target add x86_64-unknown-linux-musl >/dev/null 2>&1 || true; \
-		$(CARGO) build --release --target x86_64-unknown-linux-musl || (echo -e "$(YELLOW)⚠️  Cross compile failed, ensure musl toolchain is installed / 交叉编译失败，请确保安装musl工具链$(NC)"; echo -e "$(YELLOW)👉 Tip: install 'cross' with 'cargo install cross' / 建议使用'cargo install cross'安装cross$(NC)"; exit 1); \
-		DOCKER_DEFAULT_PLATFORM=linux/amd64 E2E_BIN_DIR=$(TARGET_DIR)/x86_64-unknown-linux-musl/release DOCKER=1 $(CARGO) test --test testcontainers_e2e -- --ignored --nocapture || (echo -e "$(RED)❌ E2E tests failed / 端到端测试失败$(NC)"; exit 1); \
+		command -v cross >/dev/null 2>&1 || { echo "Provide E2E_BIN_DIR or install cross explicitly / 请提供 E2E_BIN_DIR 或显式安装 cross" >&2; exit 2; }; \
+		SKIP_PROTOC=1 CROSS_CONTAINER_ENV_SKIP_PROTOC=1 cross build --locked --release \
+			--target x86_64-unknown-linux-gnu --no-default-features --features "$(WASM_BACKEND),rocksdb,sms-rustfs" \
+			--bin sms --bin spearlet || exit $$?; \
+		DOCKER_DEFAULT_PLATFORM=linux/amd64 E2E_BIN_DIR="$(TARGET_DIR)/x86_64-unknown-linux-gnu/release" \
+			E2E_SUITES=docker WASM_BACKEND="$(WASM_BACKEND)" bash scripts/e2e.sh; \
 	fi
 	@echo -e "$(GREEN)✅ E2E tests (Linux) completed / 端到端测试（Linux）完成$(NC)"
 SAMPLES_DIR := examples/guests/c

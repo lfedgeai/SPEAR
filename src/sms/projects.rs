@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use prost::Message;
-use tokio::sync::RwLock;
+use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 use tonic::Status;
 use uuid::Uuid;
 
 use crate::proto::sms::{Project, ProjectFiles};
 use crate::sms::services::error::SmsError;
-use crate::storage::kv::KvStore;
+use crate::storage::kv::{AtomicWriteError, KvMutation, KvStore};
 
 const PREFIX: &str = "project:record:";
 /// Root is level 1; keep hierarchy policy authoritative in SMS.
@@ -157,32 +157,38 @@ impl ProjectRepository {
         Ok(project)
     }
 
-    /// Caller must hold the membership write guard and verify dependencies.
-    /// 调用方必须持有归属写锁并检查依赖。
-    pub(crate) async fn delete_unreferenced(&self, project_id: &str) -> Result<(), Status> {
+    /// Caller verifies dependencies; the guard survives cancelled native writes.
+    /// 调用方检查依赖；原生写入期间取消请求不会释放归属守卫。
+    pub(crate) async fn delete_unreferenced(
+        &self,
+        project_id: &str,
+        membership: OwnedRwLockWriteGuard<()>,
+    ) -> Result<(), Status> {
         self.get(project_id).await?;
         if !self.files(project_id).await?.files.is_empty() {
             return Err(Status::failed_precondition(
                 "Project still contains file access grants",
             ));
         }
-        self.kv
-            .delete(&format!("project:files:{project_id}"))
-            .await
-            .map_err(crate::sms::services::error::SmsError::from)
-            .map_err(Status::from)?;
-        // Empty filesystem settings share the Project lifecycle / 空文件系统配置随 Project 一起删除。
-        self.kv
-            .delete(&format!("project:fs:write:{project_id}"))
-            .await
-            .map_err(crate::sms::services::error::SmsError::from)
-            .map_err(Status::from)?;
-        self.kv
-            .delete(&format!("{PREFIX}{project_id}"))
-            .await
-            .map_err(crate::sms::services::error::SmsError::from)
-            .map_err(Status::from)?;
-        Ok(())
+        // Retained outcomes and content tombstones keep their independent GC lifecycle.
+        // 保留的会话结果与内容 tombstone 继续使用独立 GC 生命周期。
+        let mutations = [
+            KvMutation::Delete(format!("project:files:{project_id}")),
+            KvMutation::Delete(format!("project:fs:write:{project_id}")),
+            KvMutation::Delete(format!("project:fs:write_epoch:{project_id}")),
+            KvMutation::Delete(format!("{PREFIX}{project_id}")),
+        ];
+        let kv = self.kv.clone();
+        tokio::spawn(async move {
+            let _membership = membership;
+            match kv.apply_atomic(&mutations).await {
+                Ok(()) => Ok(()),
+                Err(AtomicWriteError::Rejected(error)) => Err(Status::failed_precondition(error)),
+                Err(AtomicWriteError::Unknown(error)) => Err(Status::unavailable(error)),
+            }
+        })
+        .await
+        .map_err(|_| Status::unavailable("Project deletion task failed"))?
     }
 
     async fn save(&self, project: &Project) -> Result<(), Status> {

@@ -1,7 +1,10 @@
 //! Real filesystem fixture with isolated metadata and bytes / 元数据和内容均隔离的真实文件系统夹具。
+//! Test-only module, excluded from normal builds / 测试专用模块，不进入正常构建。
 use super::{
     config::{ContentStorage, ProjectFsConfig},
-    service::{FsAccessContext, FileInfo, ProjectFileSystem},
+    repository::PublicationGuards,
+    service::ProjectFileSystem,
+    types::{FileInfo, FsAccessContext},
 };
 use crate::{
     sms::{projects::ProjectRepository, task_repository::TaskRepository},
@@ -10,32 +13,20 @@ use crate::{
 use std::sync::Arc;
 
 pub(crate) struct Fixture {
-    pub fs: Arc<ProjectFileSystem>,
+    pub fs: Arc<super::write_fixture::WriteTestDriver>,
     pub admin: FsAccessContext,
     pub tasks: Arc<TaskRepository>,
     pub config: ProjectFsConfig,
     pub disk: tempfile::TempDir,
+    #[cfg(feature = "sms-rustfs")]
+    pub(super) upload_server: Option<super::repository::commit_test_support::TestUploadServer>,
 }
 
 impl Fixture {
     /// Exercise the production owner-cleanup RPC, including saved principal matching.
     /// 验证生产 owner 清理 RPC，包括已保存身份的匹配。
     pub async fn abort_owner(&self, access: &FsAccessContext) {
-        use crate::proto::sms::{
-            fs_identity::Principal, project_file_system_service_server::ProjectFileSystemService,
-            FsIdentity,
-        };
-        let principal = access.task.as_ref().map_or_else(
-            || Principal::ProjectId(access.project.clone()),
-            |id| Principal::TaskId(id.clone()),
-        );
-        super::ProjectFsRpc(self.fs.clone())
-            .abort_owner(tonic::Request::new(FsIdentity {
-                principal: Some(principal),
-                owner: access.owner.clone(),
-            }))
-            .await
-            .unwrap();
+        self.fs.cleanup_owner(access).await;
     }
 
     /// Create an isolated project through the real repository / 通过真实仓储创建隔离项目。
@@ -64,7 +55,7 @@ impl Fixture {
             sms_grpc_addr: listener.local_addr().unwrap().to_string(),
             ..Default::default()
         };
-        let rpc = super::ProjectFsRpc(fixture.fs.clone());
+        let rpc = super::ProjectFsRpc(fixture.fs.sms.clone());
         let server = tokio::spawn(async move {
             tonic::transport::Server::builder()
                 .add_service(crate::proto::sms::project_file_system_service_server::ProjectFileSystemServiceServer::new(rpc))
@@ -85,7 +76,6 @@ impl Fixture {
                 root: disk.path().join("content").display().to_string(),
             },
             max_write_buffer_bytes: file_limit,
-            max_total_buffer_bytes: total,
             max_depth: 3,
             max_handles: 16,
             ..Default::default()
@@ -96,30 +86,35 @@ impl Fixture {
         let fs = ProjectFileSystem::new(config.clone(), kv, projects, tasks.clone())
             .await
             .unwrap();
-        let admin = fs.resolve_access_context(&project.project_id, "", "admin").await.unwrap();
-        Self {
-            fs,
+        let admin = fs
+            .resolve_access_context(&project.project_id, "", "admin")
+            .await
+            .unwrap();
+        let fixture = Self {
+            fs: super::write_fixture::WriteTestDriver::new(fs, total),
             admin,
             tasks,
             config,
             disk,
-        }
+            #[cfg(feature = "sms-rustfs")]
+            upload_server: None,
+        };
+        #[cfg(feature = "sms-rustfs")]
+        let fixture = {
+            let mut fixture = fixture;
+            fixture.upload_server = Some(
+                super::repository::commit_test_support::TestUploadServer::install(&mut fixture)
+                    .await,
+            );
+            fixture
+        };
+        fixture
     }
 
+    /// Seed metadata/read scenarios; writer tests must use the real direct-upload client.
+    /// 仅为元数据和读取场景预置数据；写入测试必须使用真实直传客户端。
     pub async fn create(&self, path: &str, data: &[u8]) -> FileInfo {
-        let opened = self
-            .fs
-            .open(&self.admin, path, "create", None)
-            .await
-            .unwrap();
-        self.fs
-            .write(&self.admin, &opened.handle_id, 0, data)
-            .await
-            .unwrap();
-        self.fs
-            .close(&self.admin, &opened.handle_id)
-            .await
-            .unwrap()
+        seed_file(&self.fs.sms, &self.admin, path, data).await
     }
 
     pub async fn bytes(&self, path: &str) -> Vec<u8> {
@@ -130,7 +125,10 @@ impl Fixture {
             .await
             .unwrap()
             .to_vec();
-        self.fs.close(&self.admin, &fd.handle_id).await.unwrap();
+        self.fs
+            .close_read(&self.admin, &fd.handle_id)
+            .await
+            .unwrap();
         bytes
     }
 
@@ -144,6 +142,59 @@ impl Fixture {
             })
             .await
             .unwrap();
-        self.fs.resolve_access_context("", id, "execution-1").await.unwrap()
+        self.fs
+            .resolve_access_context("", id, "execution-1")
+            .await
+            .unwrap()
     }
+}
+
+/// Seed read fixtures through metadata, not a substitute write transport.
+/// 经元数据准备读测试数据，不作为替代写入传输。
+pub(super) async fn seed_file(
+    fs: &ProjectFileSystem,
+    access: &FsAccessContext,
+    path: &str,
+    data: &[u8],
+) -> FileInfo {
+    use super::{
+        lock_plan::Operation,
+        model::{Entry, Node},
+        types::info,
+    };
+    let membership = fs.projects.membership.clone().read_owned().await;
+    let guard = fs
+        .coordinate(&access.project, Operation::Create(path))
+        .await
+        .unwrap();
+    let (parent, name) = fs.repo.destination(&access.project, path).await.unwrap();
+    let content_key = uuid::Uuid::new_v4().to_string();
+    fs.content
+        .put(&access.project, &content_key, data.to_vec().into())
+        .await
+        .unwrap();
+    let mut node = Node::new(
+        parent,
+        name,
+        Entry::File {
+            content_key: content_key.clone(),
+            size: data.len() as u64,
+            content_type: "application/octet-stream".into(),
+            content_revision: 1,
+        },
+    );
+    node.last_commit_id = content_key;
+    fs.repo
+        .create_node(
+            &access.project,
+            &node,
+            PublicationGuards {
+                _membership: membership,
+                _domains: guard,
+                _task_access: None,
+            },
+        )
+        .await
+        .unwrap();
+    info(path, Some(&node))
 }

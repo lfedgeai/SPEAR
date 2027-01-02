@@ -156,6 +156,22 @@ async fn project_rpc_crud_and_page_bounds() {
         .code(),
         Code::NotFound
     );
+    println!(
+        "UT_ALLOCATION {}",
+        serde_json::json!({
+            "id":"allocation-111", "status":"not_applicable",
+            "source":"src/sms/project_rpc.rs:delete_project; tokio::sync::RwLock::write_owned",
+            "reason":"Borrowed membership guard becomes an owned guard by cloning the existing Arc. Task snapshots and Project lists are unchanged; no collection capacity or reservation derives from the deletion request."
+        })
+    );
+    println!(
+        "UT_ALLOCATION {}",
+        serde_json::json!({
+            "id":"allocation-112", "status":"not_applicable",
+            "source":"src/sms/project_rpc.rs:delete_project; src/sms/projects.rs:delete_unreferenced",
+            "reason":"This call moves the existing owned guard into the fixed four-mutation deletion task. It neither clones request collections nor derives any collection capacity from Project size; the response remains a single boolean."
+        })
+    );
 }
 
 #[tokio::test]

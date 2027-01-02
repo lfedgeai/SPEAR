@@ -1,8 +1,11 @@
 //! Real backend restart and visibility contracts / 真实后端重启与可见性契约。
+//! These scenarios publish bytes through the Spearlet direct-upload client.
+//! 这些场景通过 Spearlet 直传客户端发布文件字节。
+#![cfg(feature = "sms-rustfs")]
 #[cfg(any(feature = "rocksdb", feature = "sms-rustfs"))]
 use super::config::{ContentStorage, ProjectFsConfig};
-use super::service::{FsAccessContext, ProjectFileSystem};
 use super::test_support::Fixture;
+use super::{service::ProjectFileSystem, types::FsAccessContext};
 #[cfg(any(feature = "rocksdb", feature = "sms-rustfs"))]
 use crate::sms::{projects::ProjectRepository, task_repository::TaskRepository};
 use crate::storage::kv::KvStore;
@@ -16,12 +19,11 @@ use tonic::Code;
 pub(super) async fn service(
     kv: Arc<dyn KvStore>,
     storage: ContentStorage,
-) -> Arc<ProjectFileSystem> {
-    ProjectFileSystem::new(
+) -> Arc<super::write_fixture::WriteTestDriver> {
+    let mut fs = ProjectFileSystem::new(
         ProjectFsConfig {
             storage,
             max_write_buffer_bytes: 32,
-            max_total_buffer_bytes: 128,
             ..Default::default()
         },
         kv.clone(),
@@ -29,11 +31,23 @@ pub(super) async fn service(
         Arc::new(TaskRepository::new(kv)),
     )
     .await
-    .unwrap()
+    .unwrap();
+    #[cfg(feature = "sms-rustfs")]
+    let server = if matches!(fs.config.storage, ContentStorage::Local { .. }) {
+        Some(super::repository::commit_test_support::TestUploadServer::install_on(&mut fs).await)
+    } else {
+        None
+    };
+    let mut files = super::write_fixture::WriteTestDriver::new(fs, 128);
+    #[cfg(feature = "sms-rustfs")]
+    {
+        Arc::get_mut(&mut files).unwrap().upload_server = server;
+    }
+    files
 }
 
 pub(super) async fn write(
-    fs: &ProjectFileSystem,
+    fs: &super::write_fixture::WriteTestDriver,
     access: &FsAccessContext,
     path: &str,
     mode: &str,
@@ -64,7 +78,10 @@ async fn restart_contract(test_name: &str) {
         )
         .await;
         let project = fs.projects.create("restart", "", "").await.unwrap();
-        let access = fs.resolve_access_context(&project.project_id, "", "child").await.unwrap();
+        let access = fs
+            .resolve_access_context(&project.project_id, "", "child")
+            .await
+            .unwrap();
         fs.settings(&access, Some(true)).await.unwrap();
         fs.mkdir(&access, "/before").await.unwrap();
         write(&fs, &access, "/before/saved", "create", b"a\0b\n").await;
@@ -122,7 +139,10 @@ async fn restart_contract(test_name: &str) {
             Code::NotFound
         );
     }
-    let fd = fs.open(&access, "/after/saved", "read", None).await.unwrap();
+    let fd = fs
+        .open(&access, "/after/saved", "read", None)
+        .await
+        .unwrap();
     assert_eq!(fd.entry.content_revision, 2);
     assert_eq!(
         fs.read(&access, &fd.handle_id, 0, 32)

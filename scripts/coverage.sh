@@ -1,102 +1,74 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# One explicit lane, one collection, several reports; never install or ignore failures.
+# 每次显式选择一个通道，采集一次导出多份报告；不安装工具、不忽略失败。
+set -euo pipefail
 
-# Code Coverage Test Script / 代码覆盖率测试脚本
-# This script runs code coverage analysis using cargo-tarpaulin
-# 此脚本使用cargo-tarpaulin运行代码覆盖率分析
-
-set -e
-
-# Colors for output / 输出颜色
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
-NC='\033[0m' # No Color
-
-# Script directory / 脚本目录
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
-
-echo -e "${BLUE}🔍 SPEAR Next Code Coverage Analysis / SPEAR Next代码覆盖率分析${NC}"
-echo "=================================================="
-
-# Check if cargo-tarpaulin is installed / 检查是否安装了cargo-tarpaulin
-if ! command -v cargo-tarpaulin &> /dev/null; then
-    echo -e "${YELLOW}⚠️  cargo-tarpaulin not found. Installing... / 未找到cargo-tarpaulin，正在安装...${NC}"
-    cargo install cargo-tarpaulin
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+lane="${1:-default}"
+case "$lane" in
+  default) features="wasmi,rocksdb"; targets=(--lib --bins --tests); filters=(--test-threads=1) ;;
+  direct) features="wasmi,rocksdb,sms-rustfs"; targets=(--lib --bins --tests); filters=(--test-threads=1) ;;
+  project-fs)
+    features="wasmi,rocksdb,sms-rustfs"
+    targets=(--lib --test architecture_boundaries --test project_fs_test_boundaries)
+    filters=(sms::project_fs:: task_files:: project_files migrated_modules_keep_direct_dependencies_inward
+      catches_grouped lock_layers write_session_rules project_fs_layers project_fs_fixtures
+      repository_private_suites test_gate subprocess_restart --test-threads=1)
+    ;;
+  *) echo "usage: bash scripts/coverage.sh {default|direct|project-fs} [new-output-directory]" >&2; exit 2 ;;
+esac
+if [[ $# -gt 2 ]]; then
+  echo "unexpected arguments / 参数过多" >&2
+  exit 2
 fi
-
-# Change to project directory / 切换到项目目录
-cd "$PROJECT_DIR"
-
-# Clean previous coverage data / 清理之前的覆盖率数据
-echo -e "${BLUE}🧹 Cleaning previous coverage data... / 清理之前的覆盖率数据...${NC}"
-rm -rf target/coverage
-mkdir -p target/coverage
-
-# Function to run coverage with specific features / 运行特定特性的覆盖率函数
-run_coverage() {
-    local feature_name="$1"
-    local feature_flag="$2"
-    local output_suffix="$3"
-    
-    echo -e "${BLUE}📊 Running coverage for $feature_name... / 运行$feature_name覆盖率...${NC}"
-    
-    # Set output directory / 设置输出目录
-    local output_dir="target/coverage/$output_suffix"
-    mkdir -p "$output_dir"
-    
-    # Run tarpaulin / 运行tarpaulin
-    cargo tarpaulin \
-        $feature_flag \
-        --config tarpaulin.toml \
-        --output-dir "$output_dir" \
-        --out Html --out Lcov --out Json \
-        --timeout 120 \
-        --verbose \
-        || {
-            echo -e "${RED}❌ Coverage failed for $feature_name / $feature_name覆盖率失败${NC}"
-            return 1
-        }
-    
-    echo -e "${GREEN}✅ Coverage completed for $feature_name / $feature_name覆盖率完成${NC}"
-}
-
-# Run coverage for different configurations / 运行不同配置的覆盖率
-
-echo -e "${BLUE}📊 Running coverage with default configuration... / 运行默认配置覆盖率...${NC}"
-
-# Run basic coverage analysis / 运行基本覆盖率分析
-cargo tarpaulin \
-    --config tarpaulin.toml \
-    --output-dir target/coverage \
-    --out Html --out Lcov --out Json \
-    --timeout 120 \
-    --verbose \
-    || {
-        echo -e "${RED}❌ Coverage analysis failed / 覆盖率分析失败${NC}"
-        exit 1
-    }
-
-# Display coverage results / 显示覆盖率结果
-echo -e "${GREEN}✅ Coverage analysis completed successfully! / 覆盖率分析成功完成！${NC}"
-
-# Display results / 显示结果
-echo ""
-echo -e "${GREEN}🎉 Code coverage analysis completed! / 代码覆盖率分析完成！${NC}"
-echo -e "${BLUE}📁 Reports are available in: / 报告位于: ${NC}target/coverage/"
-echo -e "${BLUE}🌐 HTML report: / HTML报告: ${NC}target/coverage/tarpaulin-report.html"
-echo ""
-
-# Check if we can open the report / 检查是否可以打开报告
-if command -v open &> /dev/null; then
-    echo -e "${YELLOW}💡 Opening coverage report in browser... / 在浏览器中打开覆盖率报告...${NC}"
-    open target/coverage/tarpaulin-report.html
-elif command -v xdg-open &> /dev/null; then
-    echo -e "${YELLOW}💡 Opening coverage report in browser... / 在浏览器中打开覆盖率报告...${NC}"
-    xdg-open target/coverage/tarpaulin-report.html
+version="$(cargo llvm-cov --version)"
+if [[ "$version" != "cargo-llvm-cov 0.8.5" ]]; then
+  echo "requires cargo-llvm-cov 0.8.5 / 需要 cargo-llvm-cov 0.8.5; found: $version" >&2
+  exit 2
+fi
+if [[ $# == 2 ]]; then
+  output="$2"
+  if [[ -e "$output" ]]; then
+    echo "output must be new / 输出目录必须不存在: $output" >&2
+    exit 2
+  fi
+  mkdir -p "$output"
 else
-    echo -e "${YELLOW}💡 Please open target/coverage/tarpaulin-report.html in your browser / 请在浏览器中打开target/coverage/tarpaulin-report.html${NC}"
+  base="${COVERAGE_DIR:-${TMPDIR:-/tmp}/spear-coverage}"
+  mkdir -p "$base"
+  output="$(mktemp -d "$base/$lane.XXXXXX")"
 fi
+output="$(cd "$output" && pwd)"
+# A shared build cache must have one sequential owner for collection and all exports.
+# 共享构建缓存必须由一个执行者顺序完成采集及全部导出。
+export CARGO_LLVM_COV_TARGET_DIR="${COVERAGE_BUILD_DIR:-$output/build}"
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-0}"
+args=(--locked -p spear-next --no-default-features --features "$features")
+{
+  printf 'lane=%s\nfeatures=%s\noutput=%s\n' "$lane" "$features" "$output"
+  printf 'build=%s\ncoverage_cleanup=clean --locked --workspace\n' "$CARGO_LLVM_COV_TARGET_DIR"
+  printf 'tests='; printf '%q ' "${targets[@]}" "${filters[@]}"; printf '\n'
+  cargo llvm-cov --version
+  rustc -Vv
+  git rev-parse HEAD
+  git status --short
+} > "$output/run.txt"
 
-echo -e "${GREEN}✨ Coverage analysis script completed successfully! / 覆盖率分析脚本成功完成！${NC}"
+# Clear both profiles and workspace coverage maps; retain dependency caches and old reports.
+# 清理 profiles 与工作区覆盖率映射，保留依赖缓存和历史报告。
+bash scripts/cargo.sh llvm-cov clean --locked --workspace
+bash scripts/cargo.sh llvm-cov "${args[@]}" "${targets[@]}" --no-report \
+  --no-fail-fast -- "${filters[@]}"
+# Exclude only known test-only paths; mixed product/inline-test files stay visible.
+# 只排除明确的测试专用路径；混合生产与内联测试的文件保持可见。
+exclude='(^|/)(tests|test_support|tests_[^/]+)/|(^|/)(tests|test_support|test_kv|test_utils)\.rs$|/(tests_[^/]+|[^/]+_tests?|[^/]+_test_support)\.rs$'
+# Report reads the collected artifacts; compile-only feature flags are not accepted here.
+# report 读取已采集产物，不在此传递只用于编译的 feature 参数。
+report=(report --locked -p spear-next --ignore-filename-regex "$exclude")
+printf '%s\n' "$exclude" > "$output/exclusions.txt"
+bash scripts/cargo.sh llvm-cov "${report[@]}" --json --summary-only --output-path "$output/summary.json"
+bash scripts/cargo.sh llvm-cov "${report[@]}" --lcov --output-path "$output/lcov.info"
+bash scripts/cargo.sh llvm-cov "${report[@]}" --html --output-dir "$output/html"
+printf 'coverage reports / 覆盖率报告: %s\n' "$output"

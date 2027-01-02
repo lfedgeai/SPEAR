@@ -1,112 +1,38 @@
-//! Small atomic metadata publications retain domain locks until completion.
-//! 小型原子元数据提交持锁至完成。
+//! One admission/recovery boundary protects every KV read and atomic publication.
+//! 唯一准入与恢复边界保护所有 KV 读取及原子发布。
 use super::*;
 
 impl ProjectFsRepository {
-    pub(crate) async fn save(
-        &self,
-        project: &str,
-        node: &Node,
-        guards: PublicationGuards,
-    ) -> Result<(), Status> {
-        let bytes = serde_json::to_vec(node)
-            .map_err(|_| Status::internal("Cannot encode filesystem node"))?;
-        decode_node(&node_key(project, &node.id), project, &bytes)?;
-        self.path(project, node).await?;
-        let old = self.node(project, &node.id).await?;
-        if self
-            .child(project, &node.parent_id, &node.name)
-            .await?
-            .is_some_and(|existing| existing.id != node.id)
-        {
-            return Err(Status::already_exists("Filesystem entry exists"));
-        }
-        let mut count = self.count(project).await?;
-        if old.is_none() {
-            count = count
-                .checked_add(1)
-                .filter(|n| *n <= self.config.max_nodes)
-                .ok_or_else(|| Status::resource_exhausted("Filesystem node limit exceeded"))?;
-        }
-        let mut mutations = Vec::with_capacity(6);
-        if let Some(old) = old {
-            mutations.push(KvMutation::Delete(child_key(
-                project,
-                &old.parent_id,
-                &old.name,
-            )));
-            if let Some(content) = node_content(&old) {
-                mutations.push(KvMutation::Delete(content_key(project, content)));
-            }
-        }
-        if let Some(content) = node_content(node) {
-            if self
-                .value(&content_key(project, content))
-                .await?
-                .is_some_and(|id| id != node.id.as_bytes())
-            {
-                return Err(Status::data_loss("Duplicate filesystem content identity"));
-            }
-            mutations.push(KvMutation::Put(
-                content_key(project, content),
-                node.id.as_bytes().to_vec(),
-            ));
-        }
-        mutations.push(KvMutation::Put(node_key(project, &node.id), bytes));
-        mutations.push(KvMutation::Put(
-            child_key(project, &node.parent_id, &node.name),
-            node.id.as_bytes().to_vec(),
-        ));
-        mutations.push(KvMutation::Put(
-            stats_key(project),
-            count.to_string().into_bytes(),
-        ));
-        self.publish(mutations, guards).await
+    /// Failed barriers leave recovery pending and prohibit reclamation.
+    /// 屏障失败时保留待恢复状态，禁止内容回收。
+    pub(crate) async fn sync(&self) -> Result<(), Status> {
+        self.publication.sync(self.kv.as_ref()).await
     }
 
-    pub(crate) async fn remove(
-        &self,
-        project: &str,
-        node: &Node,
-        guards: PublicationGuards,
-    ) -> Result<(), Status> {
-        let count = self
-            .count(project)
-            .await?
-            .checked_sub(1)
-            .ok_or_else(|| Status::data_loss("Missing filesystem node count"))?;
-        let mut mutations = vec![
-            KvMutation::Delete(node_key(project, &node.id)),
-            KvMutation::Delete(child_key(project, &node.parent_id, &node.name)),
-            if count == 0 {
-                KvMutation::Delete(stats_key(project))
-            } else {
-                KvMutation::Put(stats_key(project), count.to_string().into_bytes())
-            },
-        ];
-        if let Some(content) = node_content(node) {
-            mutations.push(KvMutation::Delete(content_key(project, content)));
-        }
-        self.publish(mutations, guards).await
+    pub(super) async fn value(&self, key: &str) -> Result<Option<Vec<u8>>, Status> {
+        let _admission = self.publication.admit(self.kv.as_ref()).await?;
+        self.kv
+            .get(&key.to_owned())
+            .await
+            .map_err(crate::sms::services::error::SmsError::from)
+            .map_err(Status::from)
     }
 
-    pub(crate) async fn set_writable(
+    pub(super) async fn page(
         &self,
-        project: &str,
-        value: bool,
-        guards: PublicationGuards,
-    ) -> Result<(), Status> {
-        self.publish(
-            vec![KvMutation::Put(
-                format!("project:fs:write:{project}"),
-                value.to_string().into_bytes(),
-            )],
-            guards,
-        )
-        .await
+        prefix: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<KvPair>, Status> {
+        let _admission = self.publication.admit(self.kv.as_ref()).await?;
+        self.kv
+            .scan_prefix_page(prefix, after, limit, false)
+            .await
+            .map_err(crate::sms::services::error::SmsError::from)
+            .map_err(Status::from)
     }
 
-    async fn publish(
+    pub(super) async fn publish(
         &self,
         mutations: Vec<KvMutation>,
         guards: PublicationGuards,
@@ -123,25 +49,17 @@ impl ProjectFsRepository {
     }
 
     pub(super) async fn apply(&self, mutations: &[KvMutation]) -> Result<(), Status> {
-        let mut uncertain = self.uncertain.lock().await;
-        if *uncertain {
-            self.kv
-                .sync()
-                .await
-                .map_err(crate::sms::services::error::SmsError::from)
-                .map_err(Status::from)?;
-            *uncertain = false;
-        }
-        // Set before awaiting so unexpected cancellation also forces a barrier.
-        // 等待前标记，意外取消也会要求持久化屏障。
-        *uncertain = true;
+        let _admission = self.publication.admit(self.kv.as_ref()).await?;
+        // The attempt drops before admission, including on panic/cancellation.
+        // 包括 panic/取消在内，attempt 先于准入守卫析构并标记恢复。
+        let mut attempt = self.publication.attempt();
         match self.kv.apply_atomic(mutations).await {
             Ok(()) => {
-                *uncertain = false;
+                attempt.confirm();
                 Ok(())
             }
             Err(AtomicWriteError::Rejected(error)) => {
-                *uncertain = false;
+                attempt.confirm();
                 Err(Status::failed_precondition(error))
             }
             Err(AtomicWriteError::Unknown(error)) => Err(Status::unavailable(error)),

@@ -74,6 +74,9 @@ async fn write_contract(trap: bool) {
     } else {
         "project-fs-write-return"
     });
+    // Keep the full write contract in the lane with a real upload fixture.
+    // 具有真实上传夹具的通道保留完整写入契约。
+    #[cfg(feature = "sms-rustfs")]
     let wat = r#"(module
       (import "spear" "fs_open" (func $open (param i32 i32 i32) (result i32)))
       (import "spear" "fs_write" (func $write (param i32 i32 i32) (result i32)))
@@ -89,6 +92,7 @@ async fn write_contract(trap: bool) {
       (data (i32.const 160) "/never")
       (data (i32.const 180) "/aborted")
       (data (i32.const 200) "\00\ff\0a!")
+      (data (i32.const 220) "/done")
       (func (export "main") (local $fd i32)
         (if (call $mkdir (i32.const 100) (i32.const 5)) (then unreachable))
         (local.set $fd (call $open (i32.const 120) (i32.const 9) (i32.const 1)))
@@ -106,19 +110,76 @@ async fn write_contract(trap: bool) {
         (if (call $abort (local.get $fd)) (then unreachable))
         (local.set $fd (call $open (i32.const 160) (i32.const 6) (i32.const 1)))
         (if (i32.ne (call $write (local.get $fd) (i32.const 200) (i32.const 3)) (i32.const 3)) (then unreachable))
+        (if (call $mkdir (i32.const 220) (i32.const 5)) (then unreachable))
+        ;; END / 结束
+      ))"#;
+    // Without sms-rustfs, Begin is FailedPrecondition and the existing ABI maps it to EIO.
+    // 未启用 sms-rustfs 时 Begin 返回 FailedPrecondition，既有 ABI 映射为 EIO。
+    #[cfg(not(feature = "sms-rustfs"))]
+    let wat = r#"(module
+      (import "spear" "fs_open" (func $open (param i32 i32 i32) (result i32)))
+      (import "spear" "fs_read" (func $read (param i32 i32 i32) (result i32)))
+      (import "spear" "fs_abort" (func $abort (param i32) (result i32)))
+      (import "spear" "fs_mkdir" (func $mkdir (param i32 i32) (result i32)))
+      (import "spear" "fs_remove" (func $remove (param i32 i32) (result i32)))
+      (import "spear" "fs_move" (func $move (param i32 i32 i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (data (i32.const 100) "/made")
+      (data (i32.const 120) "/input.bin")
+      (data (i32.const 140) "/kept")
+      (data (i32.const 160) "/never")
+      (data (i32.const 220) "/done")
+      (func (export "main") (local $fd i32)
+        (if (i32.ne (call $open (i32.const 160) (i32.const 6) (i32.const 1)) (i32.const -5)) (then unreachable))
+        (if (i32.ne (call $open (i32.const 120) (i32.const 10) (i32.const 2)) (i32.const -5)) (then unreachable))
+        (if (i32.ne (call $open (i32.const 120) (i32.const 10) (i32.const 3)) (i32.const -5)) (then unreachable))
+        (if (call $mkdir (i32.const 100) (i32.const 5)) (then unreachable))
+        (if (call $move (i32.const 100) (i32.const 5) (i32.const 140) (i32.const 5)) (then unreachable))
+        (if (call $remove (i32.const 140) (i32.const 5)) (then unreachable))
+        (local.set $fd (call $open (i32.const 120) (i32.const 10) (i32.const 0)))
+        (if (i32.lt_s (local.get $fd) (i32.const 0)) (then unreachable))
+        (if (i32.ne (call $read (local.get $fd) (i32.const 1024) (i32.const 6)) (i32.const 6)) (then unreachable))
+        (if (i32.ne (i32.load (i32.const 1024)) (i32.const 0x0a620061)) (then unreachable))
+        (if (i32.ne (i32.load16_u (i32.const 1028)) (i32.const 0x7aff)) (then unreachable))
+        (if (call $abort (local.get $fd)) (then unreachable))
+        ;; Leave one read open for execution cleanup / 留一个读句柄验证 execution 清理
+        (local.set $fd (call $open (i32.const 120) (i32.const 10) (i32.const 0)))
+        (if (i32.lt_s (local.get $fd) (i32.const 0)) (then unreachable))
+        (if (call $mkdir (i32.const 220) (i32.const 5)) (then unreachable))
         ;; END / 结束
       ))"#;
     let wat = wat.replace(";; END / 结束", if trap { "unreachable" } else { "" });
     let result = run_contract_module(&runtime, execution.execution_id(), &wat).await;
     assert_eq!(result.is_err(), trap, "{result:?}");
-    assert_eq!(fixture.bytes("/kept").await, [0, 255, 10, 33]);
-    assert!(fixture.fs.stat(&fixture.admin, "/never").await.is_err());
-    assert!(fixture.fs.stat(&fixture.admin, "/aborted").await.is_err());
+    // The marker proves that an earlier assertion trap cannot satisfy the trap case.
+    // 完成标记确保前序断言 trap 不会被误认为预期的末尾 trap。
+    fixture.fs.stat(&fixture.admin, "/done").await.unwrap();
     fixture
         .fs
-        .remove_entry(&fixture.admin, "/kept")
+        .remove_entry(&fixture.admin, "/done")
         .await
         .unwrap();
+    #[cfg(feature = "sms-rustfs")]
+    {
+        assert_eq!(fixture.bytes("/kept").await, [0, 255, 10, 33]);
+        fixture
+            .fs
+            .remove_entry(&fixture.admin, "/kept")
+            .await
+            .unwrap();
+    }
+    assert_eq!(fixture.bytes("/input.bin").await, b"a\0b\n\xffz");
+    for path in ["/never", "/aborted"] {
+        assert_eq!(
+            fixture
+                .fs
+                .stat(&fixture.admin, path)
+                .await
+                .unwrap_err()
+                .code(),
+            tonic::Code::NotFound
+        );
+    }
     fixture
         .fs
         .remove_entry(&fixture.admin, "/input.bin")

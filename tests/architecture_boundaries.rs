@@ -3,12 +3,22 @@ use std::path::Path;
 use syn::visit::{self, Visit};
 use syn::{ItemUse, UseTree};
 
+#[path = "common/project_fs_layers.rs"]
+mod project_fs_layers;
+
 struct Boundary<'a> {
     module: &'a str,
     violations: Vec<String>,
 }
 
 impl Boundary<'_> {
+    fn pure_domain(&self) -> bool {
+        matches!(
+            self.module,
+            "crate::sms::project_fs::write_session" | "crate::sms::project_fs::types"
+        )
+    }
+
     fn check(&mut self, path: &[String]) {
         let mut parts = path.iter().map(String::as_str).peekable();
         let mut resolved = match parts.peek() {
@@ -27,6 +37,45 @@ impl Boundary<'_> {
         }
         resolved.extend(parts);
         let forbidden = match resolved.as_slice() {
+            // Planning retains existing status errors, but cannot use the facade.
+            // 规划暂保留原有状态错误，但不能依赖门面。
+            ["tonic", "Status" | "Code"]
+                if self.module == "crate::sms::project_fs::lock_plan"
+                    || self.module == "crate::sms::project_fs::write_session" =>
+            {
+                false
+            }
+            // State rules receive time and metadata; no clock or IO dependency.
+            // 状态规则显式接收时间与元数据，不依赖时钟或 IO。
+            ["chrono" | "tokio", ..]
+            | ["std", "fs" | "net" | "time", ..]
+            | ["crate", "storage", ..]
+                if self.pure_domain() =>
+            {
+                true
+            }
+            ["crate", "sms", "project_fs", "model" | "types" | "write_session", ..]
+                if self.pure_domain() =>
+            {
+                false
+            }
+            ["crate", "sms", ..] if self.pure_domain() => true,
+            ["crate", "sms", "project_fs", "service" | "coordination" | "upload_backend" | "writes" | "reads" | "directories"
+            | "maintenance" | "rpc", ..]
+                if self.module == "crate::sms::project_fs::lock_plan" =>
+            {
+                true
+            }
+            ["crate", "sms", "project_fs", "domain_locks", ..]
+                if self.module == "crate::sms::project_fs::domain_locks" =>
+            {
+                false
+            }
+            ["crate", "sms", "project_fs", ..]
+                if self.module == "crate::sms::project_fs::domain_locks" =>
+            {
+                true
+            }
             ["tonic" | "axum", ..] | ["crate", "network", ..] => true,
             ["crate", "proto", rest @ ..] => rest
                 .iter()
@@ -63,6 +112,10 @@ impl Boundary<'_> {
 }
 
 impl<'ast> Visit<'ast> for Boundary<'_> {
+    // Visibility scopes name access boundaries, not code dependencies.
+    // 可见性范围表达访问边界，不构成代码依赖。
+    fn visit_visibility(&mut self, _: &'ast syn::Visibility) {}
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         // Out-of-line modules are scanned by file; inline modules shift `super`.
         // 独立文件由目录扫描覆盖；内联模块会改变 `super` 的起点。
@@ -153,6 +206,84 @@ fn migrated_modules_keep_direct_dependencies_inward() {
         "src/spearlet/execution/manager/outcome.rs",
     ] {
         scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join(path));
+    }
+}
+
+#[test]
+fn lock_layers_do_not_depend_on_the_filesystem_facade() {
+    for path in [
+        "src/sms/project_fs/lock_plan.rs",
+        "src/sms/project_fs/domain_locks.rs",
+    ] {
+        scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join(path));
+    }
+    let mut planner = Boundary {
+        module: "crate::sms::project_fs::lock_plan",
+        violations: vec![],
+    };
+    planner.visit_file(
+        &syn::parse_file(
+            "use super::{service::ProjectFileSystem as Fs, repository::ProjectFsRepository};
+             fn result() -> Option<tonic::Status> { None }",
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        planner.violations,
+        ["crate::sms::project_fs::service::ProjectFileSystem"]
+    );
+    let mut locks = Boundary {
+        module: "crate::sms::project_fs::domain_locks",
+        violations: vec![],
+    };
+    locks.visit_file(
+        &syn::parse_file(
+            "pub(super) struct Locks;
+             impl Locks { pub(super) fn local(&self) { let _ = self; } }
+             use super::{repository::ProjectFsRepository, service::ProjectFileSystem};
+             use self::Locks as LocalLocks;",
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        locks.violations,
+        [
+            "crate::sms::project_fs::repository::ProjectFsRepository",
+            "crate::sms::project_fs::service::ProjectFileSystem",
+        ]
+    );
+}
+
+#[test]
+fn write_session_rules_and_shared_types_have_no_io_dependencies() {
+    for name in ["write_session", "types"] {
+        scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("src/sms/project_fs/{name}.rs")));
+        let module = format!("crate::sms::project_fs::{name}");
+        let mut guard = Boundary {
+            module: &module,
+            violations: vec![],
+        };
+        guard.visit_file(
+            &syn::parse_file(
+                "use super::{model::Node, types::FsAccessContext, service::ProjectFileSystem,
+                    repository::ProjectFsRepository};
+                 use chrono::Utc;
+                 use std::{fs, time::SystemTime};
+                 use crate::storage::kv::KvStore;",
+            )
+            .unwrap(),
+        );
+        assert_eq!(
+            guard.violations,
+            [
+                "crate::sms::project_fs::service::ProjectFileSystem",
+                "crate::sms::project_fs::repository::ProjectFsRepository",
+                "chrono::Utc",
+                "std::fs",
+                "std::time::SystemTime",
+                "crate::storage::kv::KvStore",
+            ]
+        );
     }
 }
 

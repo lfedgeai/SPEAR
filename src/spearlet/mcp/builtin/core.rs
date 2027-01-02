@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use serde_json::Value;
+use std::sync::Arc;
 
 use crate::spearlet::config::SpearletConfig;
 use crate::spearlet::mcp::builtin::mailbox::MailboxBuiltinDomain;
@@ -18,9 +19,12 @@ pub struct CoreBuiltinProvider {
 impl CoreBuiltinProvider {
     /// Create one `core` provider.
     /// 创建一个 `core` provider。
-    pub fn new(config: Option<SpearletConfig>) -> Self {
+    pub fn new(
+        config: Option<SpearletConfig>,
+        files: Arc<crate::spearlet::task_files::ProjectFilesRuntime>,
+    ) -> Self {
         Self {
-            files: super::files::FilesBuiltinDomain::new(config.clone()),
+            files: super::files::FilesBuiltinDomain::new(config.clone(), files),
             mailbox: MailboxBuiltinDomain::new(config),
         }
     }

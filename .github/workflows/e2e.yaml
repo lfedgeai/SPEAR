@@ -1,0 +1,110 @@
+name: Isolated E2E
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/**'
+      - 'proto/**'
+      - 'sdk/rust/**'
+      - 'Cargo.*'
+      - 'build.rs'
+      - 'Makefile'
+      - 'deploy/docker/**'
+      - 'web-admin/**'
+      - 'web-console/**'
+      - 'packages/**'
+      - 'frontend-test/**'
+      - 'assets/**'
+      - '.github/workflows/e2e.yaml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  project-fs:
+    name: ProjectFS (Linux ARM64, Wasmi)
+    # Start with the validated release combination; do not emulate other architectures.
+    # 从已验收的发布组合开始，不通过模拟器代替其他架构验收。
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      E2E_IMAGE: spear-e2e:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: docker/setup-buildx-action@v3
+      - name: Select temporary artifact directory
+        run: echo "E2E_ARTIFACT_DIR=${RUNNER_TEMP}/spear-e2e" >> "$GITHUB_ENV"
+      - name: Install native test prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang libclang-dev pkg-config libssl-dev portaudio19-dev libx11-dev libxtst-dev
+      - name: Verify dispatch, UI ownership and Dockerfile contracts
+        run: make test-e2e-contracts test-ui-contracts
+      - name: Verify Kubernetes runtime contracts without a cluster
+        run: |
+          bash scripts/cargo.sh test --locked -p spear-next --test kubernetes_runtime_contracts
+      - name: Verify ProjectFS test isolation and architecture boundaries
+        run: |
+          bash scripts/cargo.sh test --locked -p spear-next \
+            --test project_fs_test_boundaries --test architecture_boundaries
+      # Keep metadata/read/unsupported contracts separate from direct-upload coverage.
+      # 分别执行元数据、读取、不支持上传契约与直传覆盖。
+      - name: Verify default ProjectFS contracts
+        run: |
+          bash scripts/cargo.sh test --locked -p spear-next --lib sms::project_fs::
+      - name: Verify direct-upload ProjectFS contracts
+        run: |
+          bash scripts/cargo.sh test --locked -p spear-next --features sms-rustfs --lib sms::project_fs::
+      - name: Verify native diagnostics and missing prerequisites
+        run: |
+          bash scripts/cargo.sh test --locked -p spear-next --features sms-rustfs \
+            --test project_fs_daemon_integration --test rustfs_blobstore_e2e
+      - name: Run storage and native-process suites
+        run: make e2e
+      - name: Build runtime under test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/spear/Dockerfile
+          target: runtime
+          platforms: linux/arm64
+          load: true
+          push: false
+          tags: ${{ env.E2E_IMAGE }}
+          build-args: |
+            WASM_BACKEND=wasmi
+            USE_CARGO_MIRROR=0
+            CARGO_BUILD_JOBS=2
+          cache-from: type=gha,scope=e2e-arm64-wasmi
+          cache-to: type=gha,mode=max,scope=e2e-arm64-wasmi
+      - name: Verify actual release image
+        run: make e2e-image
+      - name: Verify mounted Linux binaries
+        run: E2E_DOCKER_IMAGE="$E2E_IMAGE" make e2e-docker
+      - name: Verify isolated Compose lifecycle
+        run: make e2e-compose
+      - name: Preserve acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-arm64-wasmi-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/spear-e2e
+          if-no-files-found: warn
+          retention-days: 7

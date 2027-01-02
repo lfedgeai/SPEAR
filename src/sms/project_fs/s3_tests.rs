@@ -55,7 +55,7 @@ async fn project_fs_backend_s3_versions_and_namespace_isolation() {
     assert!(status.success(), "S3 child failed: {status}");
 }
 
-async fn wait_for_s3(endpoint: &str) {
+pub(super) async fn wait_for_s3(endpoint: &str) {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
@@ -121,7 +121,10 @@ async fn exercise_s3(endpoint: &str) {
     )
     .await;
     let project = fs.projects.create("s3", "", "").await.unwrap();
-    let access = fs.resolve_access_context(&project.project_id, "", "s3-test").await.unwrap();
+    let access = fs
+        .resolve_access_context(&project.project_id, "", "s3-test")
+        .await
+        .unwrap();
     backend_tests::write(&fs, &access, "/file", "create", b"a\0b\n").await;
     let pinned = fs.open(&access, "/file", "read", None).await.unwrap();
     backend_tests::write(&fs, &access, "/file", "append", b"\xffz\n").await;

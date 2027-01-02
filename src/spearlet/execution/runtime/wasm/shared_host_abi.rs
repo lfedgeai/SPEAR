@@ -1001,6 +1001,7 @@ mod tests {
             settings: std::collections::HashMap::new(),
             global_environment: std::collections::HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: crate::spearlet::execution::runtime::ResourcePoolConfig::default(),
         });
         let mut memory = TestMemory(b"hello".to_vec());

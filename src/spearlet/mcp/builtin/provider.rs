@@ -118,6 +118,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
         let registry = BuiltinMcpRegistry::from_runtime_config(&runtime_config);
@@ -140,6 +141,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
         let registry = BuiltinMcpRegistry::from_runtime_config(&runtime_config);
@@ -164,7 +166,10 @@ impl BuiltinMcpRegistry {
     /// 为一个 runtime 构建默认的内建注册表。
     pub fn from_runtime_config(runtime_config: &RuntimeConfig) -> Self {
         let spearlet_config: Option<SpearletConfig> = runtime_config.spearlet_config.clone();
-        Self::new(vec![Arc::new(CoreBuiltinProvider::new(spearlet_config))])
+        Self::new(vec![Arc::new(CoreBuiltinProvider::new(
+            spearlet_config,
+            runtime_config.project_files.clone(),
+        ))])
     }
 
     /// Return whether one server id belongs to builtin MCP.

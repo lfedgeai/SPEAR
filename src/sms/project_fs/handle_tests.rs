@@ -1,9 +1,58 @@
 //! Explicit close, quota and snapshot contracts / 显式关闭、配额与快照契约。
-use super::{handles::HandleBody, test_support::Fixture};
+//! Read contracts run by default; writer contracts require the direct-upload lane.
+//! 读取契约默认运行；写入契约要求启用直传测试通道。
+use super::test_support::Fixture;
+#[cfg(feature = "sms-rustfs")]
 use crate::storage::kv::MemoryKvStore;
-use std::sync::{atomic::Ordering, Arc};
+#[cfg(feature = "sms-rustfs")]
+use std::sync::Arc;
+#[cfg(feature = "sms-rustfs")]
 use tonic::Code;
 
+#[tokio::test]
+async fn project_fs_read_close_never_allocates_file_bytes_or_publishes() {
+    let f = Fixture::new().await;
+    let original = f.create("/read", b"snapshot").await;
+    let reader =
+        f.fs.sms
+            .open(&f.admin, "/read", "read", None)
+            .await
+            .unwrap();
+    assert_eq!(
+        f.fs.sms
+            .close_read(&f.admin, &reader.handle_id)
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        f.fs.sms
+            .close_read(&f.admin, &reader.handle_id)
+            .await
+            .unwrap(),
+        original
+    );
+    assert_eq!(f.fs.runtime.used_bytes(), 0);
+    assert_eq!(f.fs.stat(&f.admin, "/read").await.unwrap(), original);
+    println!(
+        "UT_ALLOCATION {}",
+        serde_json::json!({
+            "id":"read-close-snapshot", "status":"not_applicable",
+            "source":"src/sms/project_fs/reads.rs:ProjectFileSystem::close_read",
+            "reason":"The publishing close and its Buffer::freeze/content.put allocation path were deleted. CloseRead clones only the pre-existing bounded FileInfo snapshot, independent of file size or configured capacity."
+        })
+    );
+    println!(
+        "UT_ALLOCATION {}",
+        serde_json::json!({
+            "id":"allocation-43", "status":"not_applicable",
+            "source":"src/sms/project_fs/handles.rs:HandleRegistry::new; HandleBody",
+            "reason":"SMS Buffer, Budget and Write variant are deleted. The unchanged empty HashMap grows only for admitted read snapshots; neither content size nor write capacity sizes this registry."
+        })
+    );
+}
+
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_close_publishes_once_and_append_counts_existing_bytes() {
     let f = Fixture::new().await;
@@ -34,7 +83,7 @@ async fn project_fs_close_publishes_once_and_append_counts_existing_bytes() {
             .await
             .unwrap();
     assert_eq!(append.offset, 4);
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 4);
+    assert_eq!(f.fs.runtime.used_bytes(), 4);
     let suffix = b"123456789012";
     assert_eq!(
         f.fs.write(&f.admin, &append.handle_id, 4, suffix)
@@ -63,9 +112,10 @@ async fn project_fs_close_publishes_once_and_append_counts_existing_bytes() {
         published
     );
     assert_eq!(f.bytes("/notes").await, b"a\0b\n123456789012");
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 0);
+    assert_eq!(f.fs.runtime.used_bytes(), 0);
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_buffer_allocation_follows_bytes_not_configured_maximum() {
     // Same payload, unrelated quota grows 64x; no eager max-size allocation / 相同数据，配额扩大 64 倍，不得按上限预分配。
@@ -76,12 +126,7 @@ async fn project_fs_buffer_allocation_follows_bytes_not_configured_maximum() {
         f.fs.write(&f.admin, &fd.handle_id, 0, payload)
             .await
             .unwrap();
-        let handle = f.fs.handles.get(&f.admin, &fd.handle_id).unwrap();
-        let mut state = handle.state.lock().await;
-        let HandleBody::Write { buffer, .. } = &mut state.body else {
-            panic!("write handle")
-        };
-        let capacity = buffer.bytes.capacity();
+        let (capacity, same_allocation, frozen) = f.fs.runtime.freeze_observation(&fd.handle_id);
         println!(
             "UT_ALLOCATION {}",
             serde_json::json!({
@@ -92,16 +137,15 @@ async fn project_fs_buffer_allocation_follows_bytes_not_configured_maximum() {
         );
         // Vec::try_reserve_exact requests demand, with at most a small allocator size class / 精确预留按需求，允许一个小分配等级的舍入。
         assert!((payload.len()..=32).contains(&capacity));
-        let pointer = buffer.bytes.as_ptr();
-        let frozen = buffer.freeze();
-        assert_eq!(pointer, frozen.as_ptr());
+        assert!(same_allocation);
         assert_eq!(frozen.as_ref(), payload);
-        drop(state);
+        drop(frozen);
         f.fs.abort(&f.admin, &fd.handle_id).await.unwrap();
-        assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 0);
+        assert_eq!(f.fs.runtime.used_bytes(), 0);
     }
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_aggregate_quota_and_failed_writes_are_atomic() {
     let f = Fixture::new().await;
@@ -127,7 +171,7 @@ async fn project_fs_aggregate_quota_and_failed_writes_are_atomic() {
             .unwrap(),
         8
     );
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 24);
+    assert_eq!(f.fs.runtime.used_bytes(), 24);
     assert_eq!(
         f.fs.write(&f.admin, &rejected.handle_id, u64::MAX, b"x")
             .await
@@ -143,12 +187,13 @@ async fn project_fs_aggregate_quota_and_failed_writes_are_atomic() {
         Code::Aborted
     );
     f.fs.abort(&f.admin, &accepted.handle_id).await.unwrap();
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 8);
+    assert_eq!(f.fs.runtime.used_bytes(), 8);
     f.fs.close(&f.admin, &rejected.handle_id).await.unwrap();
     assert_eq!(f.bytes(&rejected.entry.path).await, b"abcdefgh");
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 0);
+    assert_eq!(f.fs.runtime.used_bytes(), 0);
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_concurrent_close_conflicts_and_read_snapshot_survives_gc() {
     let f = Fixture::new().await;
@@ -174,7 +219,9 @@ async fn project_fs_concurrent_close_conflicts_and_read_snapshot_survives_gc() {
     );
     assert_eq!(usize::from(a.is_ok()) + usize::from(b.is_ok()), 1);
     assert_eq!(a.err().or(b.err()).unwrap().code(), Code::Aborted);
-    assert_eq!(f.fs.collect_garbage().await.unwrap(), 0);
+    // Terminal conflict releases the losing upload; the read still pins its base.
+    // 终态冲突释放失败上传，读句柄仍固定基础内容。
+    assert_eq!(f.fs.collect_garbage().await.unwrap(), 1);
     assert_eq!(
         f.fs.read(&f.admin, &read.handle_id, 0, 99)
             .await
@@ -190,10 +237,11 @@ async fn project_fs_concurrent_close_conflicts_and_read_snapshot_survives_gc() {
         b""
     );
     f.abort_owner(&f.admin).await;
-    assert_eq!(f.fs.collect_garbage().await.unwrap(), 2);
+    assert_eq!(f.fs.collect_garbage().await.unwrap(), 1);
     assert_eq!(f.fs.content.keys(&f.admin.project).await.unwrap().len(), 1);
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_expiry_and_owner_cleanup_never_publish() {
     let f = Fixture::new().await;
@@ -207,23 +255,20 @@ async fn project_fs_expiry_and_owner_cleanup_never_publish() {
     let mut forged = f.admin.clone();
     forged.owner = "another-execution".into();
     assert_eq!(
-        f.fs.close(&forged, &fd.handle_id)
-            .await
-            .unwrap_err()
-            .code(),
+        f.fs.close(&forged, &fd.handle_id).await.unwrap_err().code(),
         Code::NotFound
     );
-    let handle = f.fs.handles.get(&f.admin, &fd.handle_id).unwrap();
-    handle.state.lock().await.expires = tokio::time::Instant::now();
+    f.fs.runtime.expire_for_test(&fd.handle_id);
     assert_eq!(
         f.fs.close(&f.admin, &fd.handle_id)
             .await
             .unwrap_err()
             .code(),
-        Code::Cancelled
+        Code::FailedPrecondition
     );
     f.fs.expire_handles().await;
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 0);
+    f.abort_owner(&f.admin).await;
+    assert_eq!(f.fs.runtime.used_bytes(), 0);
     assert!(f.fs.handles.all().is_empty());
     assert!(f
         .fs
@@ -236,16 +281,36 @@ async fn project_fs_expiry_and_owner_cleanup_never_publish() {
         f.fs.stat(&f.admin, "/abandoned").await.unwrap_err().code(),
         Code::NotFound
     );
-    let fd =
+    assert_eq!(
         f.fs.open(&f.admin, "/cancel", "create", None)
             .await
-            .unwrap();
-    let (abort, close) = tokio::join!(biased; f.fs.abort(&f.admin, &fd.handle_id), f.fs.close(&f.admin, &fd.handle_id));
+            .unwrap_err()
+            .code(),
+        Code::Cancelled
+    );
+    // Owner cleanup ends that execution; independent work must use a fresh identity.
+    // owner 清理结束该执行，独立工作必须使用新的执行身份。
+    let mut next = f.admin.clone();
+    next.owner = "next-execution".into();
+    let fd = f.fs.open(&next, "/cancel", "create", None).await.unwrap();
+    let (abort, close) =
+        tokio::join!(biased; f.fs.abort(&next, &fd.handle_id), f.fs.close(&next, &fd.handle_id));
     abort.unwrap();
-    assert_eq!(close.unwrap_err().code(), Code::NotFound);
+    // Abort stops I/O before the RPC confirms; only confirmation removes the record.
+    // Abort 在 RPC 确认前先停止 I/O；只有确认后才移除本地记录。
+    assert_eq!(close.unwrap_err().code(), Code::Cancelled);
+    assert_eq!(
+        f.fs.close(&next, &fd.handle_id).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        f.fs.write_status(&next, &fd.handle_id).await.unwrap().state,
+        super::write_session::WriteState::Aborted
+    );
     f.fs.ensure_empty(&f.admin.project).await.unwrap();
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_handle_count_and_close_retention_are_bounded() {
     let f = Fixture::new().await;
@@ -262,13 +327,28 @@ async fn project_fs_handle_count_and_close_retention_are_bounded() {
         Code::ResourceExhausted
     );
     f.abort_owner(&f.admin).await;
-    let fd = f.fs.open(&f.admin, "/empty", "create", None).await.unwrap();
-    let info = f.fs.close(&f.admin, &fd.handle_id).await.unwrap();
+    assert_eq!(
+        f.fs.open(&f.admin, "/empty", "create", None)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Cancelled
+    );
+    // Released handle capacity belongs to a new execution, not a revived cancelled owner.
+    // 释放的句柄容量供新执行使用，不复活已取消的 owner。
+    let mut next = f.admin.clone();
+    next.owner = "next-execution".into();
+    let fd = f.fs.open(&next, "/empty", "create", None).await.unwrap();
+    let info = f.fs.close(&next, &fd.handle_id).await.unwrap();
     assert_eq!(info.size, 0);
-    let handle = f.fs.handles.get(&f.admin, &fd.handle_id).unwrap();
+    // Read snapshots retain their result independently of durable write history.
+    // 读快照结果保留独立于持久写历史。
+    let reader = f.fs.open(&next, "/empty", "read", None).await.unwrap();
+    f.fs.close(&next, &reader.handle_id).await.unwrap();
+    let handle = f.fs.handles.get(&next, &reader.handle_id).unwrap();
     handle.state.lock().await.expires = tokio::time::Instant::now();
     assert_eq!(
-        f.fs.close(&f.admin, &fd.handle_id)
+        f.fs.close(&next, &reader.handle_id)
             .await
             .unwrap_err()
             .code(),

@@ -8,26 +8,31 @@ English README: [README.en.md](./README.en.md)
 
 ### e2e.sh
 
-- 用途：E2E 总入口，根据宿主 OS 与 `E2E_SUITES` 选择执行 compose / docker 套件。
+- 用途：统一 E2E 入口，提供套件日志并在缺少前置条件时失败。
 - 典型用法：`make e2e`
 - 相关环境变量：
-  - `E2E_SUITES=docker|compose|compose,docker`（默认 `auto`）
+  - `E2E_SUITES=storage,project-fs,image,docker,compose` 选择逗号分隔的子集；`auto` 表示 `storage,project-fs`
+  - `image` 和 `compose` 需要 `E2E_IMAGE`；`E2E_ARTIFACT_DIR` 指定日志目录
   - `E2E_LINUX=1`（在非 Linux 上通过 `make e2e-linux` 走 Linux 二进制 + Docker）
 - 调用关系：被 Makefile 的 `e2e` target 调用。
 
 ### e2e-docker.sh
 
-- 用途：在 Linux 上使用 Docker 运行 `testcontainers_e2e`（非 Linux 默认跳过；可通过 `E2E_LINUX=1` 走 `make e2e-linux`）。
+- 用途：使用共享隔离 Docker 夹具运行 Linux 挂载二进制验收。缺少前置条件会失败；非 Linux 宿主机须提供 `E2E_BIN_DIR` 或显式选择 `E2E_LINUX=1`。
 - 典型用法：`make e2e-docker`
 - 调用关系：被 `e2e.sh` 或 Makefile 的 `e2e-docker` target 调用。
 
 ### e2e-compose-rustfs.sh
 
-- 用途：启动本地 compose 栈，验证 RustFS 对象链路，并在启用 `SMS_CREDENTIAL_MASTER_KEY` 的前提下验证管理台凭证操作。
-- 典型用法：`make e2e-compose` 或 `E2E_SUITES=compose make e2e`
+- 用途：为本地拓扑叠加 E2E 覆盖层，使用生成的项目名、随机端口和专属数据卷，验证对象与凭证持久化。
+- 典型用法：`make e2e-compose E2E_IMAGE=spear:e2e`
 - 说明：
-  - 默认使用 `SMS_CREDENTIAL_MASTER_KEY=compose-e2e-master-key`，可通过环境变量覆盖
-  - 会在中途重启一次 `sms` 服务，验证同一 master key 下凭证在重启后的可持续管理能力
+  - 需要 Compose 2.24.4+ 和本地运行时/RustFS 镜像，不执行构建或拉取
+  - 使用自己的主密钥，忽略开发项目设置，SMS 重启后重新查询端口
+  - 成功、失败或终止时保存日志/状态，仅删除自身项目资源；清理失败仍判为失败
+  - 调用 `compose-credentials-smoke.py`，执行有界就绪等待和凭证创建/恢复/删除检查
+
+套件矩阵及交叉构建要求见 [E2E 指南](../docs/e2e-testing-zh.md)。
 
 ### compose-rustfs-smoke.sh
 
@@ -41,12 +46,14 @@ English README: [README.en.md](./README.en.md)
 
 ### coverage.sh
 
-- 用途：使用 `cargo-tarpaulin` 生成覆盖率报告（HTML/LCOV/JSON）。
-- 典型用法：`make coverage`
-- 说明：脚本会在缺少 `cargo-tarpaulin` 时尝试安装。
+- 用途：使用已安装的 `cargo-llvm-cov 0.8.5` 采集一次，导出 HTML、LCOV 和 JSON。
+- 典型用法：`make coverage` 或 `make coverage COVERAGE_LANE=direct`。
+- 通道：`default`（`wasmi,rocksdb`）、`direct`（增加 `sms-rustfs`）、`project-fs`（筛选测试）。
+- 每轮使用新报告目录并记录工具链、特性、工作区和排除规则；失败立即停止导出，不安装工具、不切换备用方案、不删除旧报告。
+- 分母见[覆盖率指南](../docs/code-coverage-zh.md)，实测范围见 [B7 总账](../docs/project-filesystem-acceptance-2027-01-02-zh.md)。
 
 ### quick-coverage.sh
 
-- 用途：更快的覆盖率运行（较短超时、更少输出）。
-- 典型用法：`make quick-coverage`
-- 说明：脚本会在缺少 `cargo-tarpaulin` 时尝试安装。
+- 用途：通过同一采集/导出脚本运行明确的 ProjectFS 相关测试集合。
+- 典型用法：`make coverage-quick`。
+- Quick 只改变测试选择，不改变失败处理或超时；结果不是完整 package 覆盖率。

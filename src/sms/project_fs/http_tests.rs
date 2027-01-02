@@ -1,11 +1,77 @@
 //! HTTP-to-gRPC filesystem contract tests / HTTP 到 gRPC 的文件系统契约测试。
-use super::transport_test_support::Harness;
+use super::transport_test_support::HttpTestHarness;
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 
+#[cfg(not(feature = "sms-rustfs"))]
+#[tokio::test]
+async fn project_fs_http_without_upload_feature_keeps_reads_and_removed_routes() {
+    let h = HttpTestHarness::new(16).await;
+    h.fixture.create("/binary", b"\0\xff\r\n").await;
+    let reader = h.open("/binary", "read").await;
+    assert_eq!(
+        h.raw(
+            "GET",
+            &format!("{}/handles/{reader}/data?offset=0&length=4", h.base()),
+            vec![],
+            StatusCode::OK
+        )
+        .await,
+        b"\0\xff\r\n",
+    );
+    // The HTTP layer must expose unsupported uploads, not restore a byte relay.
+    // HTTP 层必须明确返回不支持上传，不得恢复字节中转。
+    let error = h
+        .json(
+            "POST",
+            "/writes",
+            json!({
+                "write_id": uuid::Uuid::new_v4().to_string(), "path": "/new", "mode": "create",
+            }),
+            StatusCode::CONFLICT,
+        )
+        .await;
+    assert_eq!(
+        error,
+        json!({
+            "error": tonic::Code::FailedPrecondition.to_string(),
+            "message": "Direct writes require an S3 backend and sms-rustfs",
+        })
+    );
+    h.raw(
+        "POST",
+        &format!("{}/handles", h.base()),
+        br#"{"path":"/new","mode":"create"}"#.to_vec(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    h.raw(
+        "PUT",
+        &format!("{}/handles/{reader}/data?offset=0", h.base()),
+        b"bad".to_vec(),
+        StatusCode::METHOD_NOT_ALLOWED,
+    )
+    .await;
+    h.raw(
+        "POST",
+        &format!("{}/handles/{reader}/close", h.base()),
+        vec![],
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    h.json(
+        "DELETE",
+        &format!("/handles/{reader}"),
+        Value::Null,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(h.fixture.bytes("/binary").await, b"\0\xff\r\n");
+}
+
 #[tokio::test]
 async fn project_fs_http_legacy_grants_fail_closed_without_ui_gate() {
-    let h = Harness::new(16).await;
+    let h = HttpTestHarness::new(16).await;
     h.fixture
         .fs
         .projects
@@ -24,7 +90,13 @@ async fn project_fs_http_legacy_grants_fail_closed_without_ui_gate() {
     for (method, path, body) in [
         ("GET", "/list?path=/", Value::Null),
         ("GET", "/settings", Value::Null),
-        ("POST", "/handles", json!({"path":"/new","mode":"create"})),
+        (
+            "POST",
+            "/writes",
+            json!({
+                "write_id":uuid::Uuid::new_v4().to_string(), "path":"/new","mode":"create"
+            }),
+        ),
     ] {
         let response = h.json(method, path, body, StatusCode::CONFLICT).await;
         assert_eq!(
@@ -36,7 +108,7 @@ async fn project_fs_http_legacy_grants_fail_closed_without_ui_gate() {
 
 #[tokio::test]
 async fn project_fs_http_directory_settings_pagination_and_conflicts() {
-    let h = Harness::new(16).await;
+    let h = HttpTestHarness::new(16).await;
     let settings = h
         .json("GET", "/settings", Value::Null, StatusCode::OK)
         .await;
@@ -108,25 +180,14 @@ async fn project_fs_http_directory_settings_pagination_and_conflicts() {
     .await;
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_http_upload_close_append_replace_and_binary_download() {
-    let h = Harness::new(16).await;
-    let id = h.open("/data", "create").await;
-    let url = format!("{}/handles/{id}", h.base());
+    let h = HttpTestHarness::new(16).await;
+    let id = h.begin("/data", "create", None).await;
     let bytes = b"\0\xff\r\n";
     for _ in 0..2 {
-        let response = h
-            .raw(
-                "PUT",
-                &format!("{url}/data?offset=0"),
-                bytes.to_vec(),
-                StatusCode::OK,
-            )
-            .await;
-        assert_eq!(
-            serde_json::from_slice::<Value>(&response).unwrap(),
-            json!({"next_offset":4})
-        );
+        h.upload(&id, bytes).await;
     }
     h.json(
         "GET",
@@ -135,67 +196,38 @@ async fn project_fs_http_upload_close_append_replace_and_binary_download() {
         StatusCode::NOT_FOUND,
     )
     .await;
-    let closed = h
-        .raw("POST", &format!("{url}/close"), vec![], StatusCode::OK)
-        .await;
+    let closed = h.commit(&id).await;
+    assert_eq!(h.commit(&id).await, closed);
+    let append = h.begin("/data", "append", Some(1)).await;
     assert_eq!(
-        h.raw("POST", &format!("{url}/close"), vec![], StatusCode::OK)
-            .await,
-        closed
-    );
-    let append = h
-        .json(
-            "POST",
-            "/handles",
-            json!({"path":"/data","mode":"append","expected_revision":1}),
-            StatusCode::OK,
+        h.raw(
+            "GET",
+            &format!("{}/writes/{append}/base?offset=0&length=16", h.base()),
+            vec![],
+            StatusCode::OK
         )
-        .await;
-    assert_eq!(append["offset"], 4);
-    let append = append["handle_id"].as_str().unwrap();
-    h.raw(
-        "PUT",
-        &format!("{}/handles/{append}/data?offset=4", h.base()),
-        b"tail\n".to_vec(),
-        StatusCode::OK,
-    )
-    .await;
-    h.json(
-        "POST",
-        &format!("/handles/{append}/close"),
-        Value::Null,
-        StatusCode::OK,
-    )
-    .await;
+        .await,
+        bytes
+    );
+    h.upload(&append, b"\0\xff\r\ntail\n").await;
+    h.commit(&append).await;
     let reader = h.open("/data", "read").await;
     let download = format!("{}/handles/{reader}/data?offset=0&length=65536", h.base());
     assert_eq!(
         h.raw("GET", &download, vec![], StatusCode::OK).await,
         b"\0\xff\r\ntail\n"
     );
-    let replacement = h.open("/data", "replace").await;
-    h.raw(
-        "PUT",
-        &format!("{}/handles/{replacement}/data?offset=0", h.base()),
-        b"new\n".to_vec(),
-        StatusCode::OK,
-    )
-    .await;
-    h.json(
-        "POST",
-        &format!("/handles/{replacement}/close"),
-        Value::Null,
-        StatusCode::OK,
-    )
-    .await;
+    let replacement = h.begin("/data", "replace", Some(2)).await;
+    h.upload(&replacement, b"new\n").await;
+    h.commit(&replacement).await;
     // An open reader is a snapshot, including over the transport / 已打开读句柄经传输层仍保持快照。
     assert_eq!(
         h.raw("GET", &download, vec![], StatusCode::OK).await,
         b"\0\xff\r\ntail\n"
     );
     h.json(
-        "POST",
-        &format!("/handles/{reader}/close"),
+        "DELETE",
+        &format!("/handles/{reader}"),
         Value::Null,
         StatusCode::OK,
     )
@@ -203,53 +235,43 @@ async fn project_fs_http_upload_close_append_replace_and_binary_download() {
     assert_eq!(h.fixture.bytes("/data").await, b"new\n");
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_http_rejects_oversize_without_advancing_or_publishing() {
-    let h = Harness::new(65536).await;
-    let id = h.open("/bounded", "create").await;
-    let url = format!("{}/handles/{id}", h.base());
-    h.raw(
-        "PUT",
-        &format!("{url}/data?offset=0"),
-        vec![b'x'; 65537],
-        StatusCode::PAYLOAD_TOO_LARGE,
+    let h = HttpTestHarness::new(65536).await;
+    let id = h.begin("/bounded", "create", None).await;
+    let error = h
+        .json(
+            "POST",
+            &format!("/writes/{id}/prepare"),
+            json!({"size":65537, "sha256":vec![0;32], "content_type":"application/octet-stream"}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    assert_eq!(error["message"], "File exceeds upload limit");
+    // Rejected Prepare must not freeze the session or consume its retry.
+    // 被拒绝的 Prepare 不得冻结会话，也不得消耗重试机会。
+    let session = h
+        .json("GET", &format!("/writes/{id}"), Value::Null, StatusCode::OK)
+        .await;
+    assert_eq!(session["state"], 1);
+    h.json(
+        "GET",
+        "/entry?path=/bounded",
+        Value::Null,
+        StatusCode::NOT_FOUND,
     )
     .await;
     let exact = vec![b'a'; 65536];
-    h.raw(
-        "PUT",
-        &format!("{url}/data?offset=0"),
-        exact.clone(),
-        StatusCode::OK,
-    )
-    .await;
-    let error = h
-        .raw(
-            "PUT",
-            &format!("{url}/data?offset=65536"),
-            vec![b'b'],
-            StatusCode::CONFLICT,
-        )
-        .await;
-    assert_eq!(
-        serde_json::from_slice::<Value>(&error).unwrap()["message"],
-        "EFBIG"
-    );
-    h.raw("POST", &format!("{url}/close"), vec![], StatusCode::OK)
-        .await;
+    h.upload(&id, &exact).await;
+    h.commit(&id).await;
     assert_eq!(h.fixture.bytes("/bounded").await, exact);
-    let abandoned = h.open("/abandoned", "create").await;
-    h.raw(
-        "PUT",
-        &format!("{}/handles/{abandoned}/data?offset=0", h.base()),
-        b"discard".to_vec(),
-        StatusCode::OK,
-    )
-    .await;
+    let abandoned = h.begin("/abandoned", "create", None).await;
+    h.upload(&abandoned, b"discard").await;
     for _ in 0..2 {
         h.json(
             "DELETE",
-            &format!("/handles/{abandoned}"),
+            &format!("/writes/{abandoned}"),
             Value::Null,
             StatusCode::OK,
         )
@@ -264,22 +286,24 @@ async fn project_fs_http_rejects_oversize_without_advancing_or_publishing() {
     .await;
     h.json(
         "POST",
-        &format!("/handles/{abandoned}/close"),
+        &format!("/writes/{abandoned}/commit"),
         Value::Null,
-        StatusCode::NOT_FOUND,
+        StatusCode::CONFLICT,
     )
     .await;
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_http_rejects_identity_injection_and_cross_project_handles() {
-    let h = Harness::new(16).await;
+    let h = HttpTestHarness::new(16).await;
     for extra in ["owner", "task_id", "project_id"] {
-        let mut body = json!({"path":"/file","mode":"create"});
+        let mut body =
+            json!({"write_id":uuid::Uuid::new_v4().to_string(),"path":"/file","mode":"create"});
         body[extra] = json!("forged");
         h.raw(
             "POST",
-            &format!("{}/handles", h.base()),
+            &format!("{}/writes", h.base()),
             serde_json::to_vec(&body).unwrap(),
             StatusCode::UNPROCESSABLE_ENTITY,
         )
@@ -292,37 +316,42 @@ async fn project_fs_http_rejects_identity_injection_and_cross_project_handles() 
         StatusCode::UNPROCESSABLE_ENTITY,
     )
     .await;
-    let id = h.open("/file", "create").await;
-    let other = h.fixture.fs.projects.create("other", "", "").await.unwrap();
-    let url = format!("/admin/api/projects/{}/fs/handles/{id}", other.project_id);
+    // Old content-plane endpoints must stay removed.
+    // 旧内容面接口必须保持移除。
+    h.raw(
+        "POST",
+        &format!("{}/handles", h.base()),
+        br#"{"path":"/file","mode":"create"}"#.to_vec(),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    let id = h.begin("/file", "create", None).await;
     h.raw(
         "PUT",
-        &format!("{url}/data?offset=0"),
+        &format!("{}/handles/{id}/data?offset=0", h.base()),
         b"bad".to_vec(),
-        StatusCode::NOT_FOUND,
+        StatusCode::METHOD_NOT_ALLOWED,
     )
     .await;
     h.raw(
         "POST",
-        &format!("{url}/close"),
+        &format!("{}/handles/{id}/close", h.base()),
         vec![],
         StatusCode::NOT_FOUND,
     )
     .await;
-    h.raw("DELETE", &url, vec![], StatusCode::OK).await;
+    let other = h.fixture.fs.projects.create("other", "", "").await.unwrap();
+    let url = format!("/admin/api/projects/{}/fs/writes/{id}", other.project_id);
+    h.raw("GET", &url, vec![], StatusCode::NOT_FOUND).await;
     h.raw(
-        "PUT",
-        &format!("{}/handles/{id}/data?offset=0", h.base()),
-        b"good\n".to_vec(),
-        StatusCode::OK,
-    )
-    .await;
-    h.json(
         "POST",
-        &format!("/handles/{id}/close"),
-        Value::Null,
-        StatusCode::OK,
+        &format!("{url}/commit"),
+        vec![],
+        StatusCode::NOT_FOUND,
     )
     .await;
+    h.raw("DELETE", &url, vec![], StatusCode::NOT_FOUND).await;
+    h.upload(&id, b"good\n").await;
+    h.commit(&id).await;
     assert_eq!(h.fixture.bytes("/file").await, b"good\n");
 }

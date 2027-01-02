@@ -74,6 +74,34 @@ make compose-up-https-wasmi
 - `compose` 栈里的 `sms` 与 `spearlet` 现在都会跟随同一个 `WASM_BACKEND` 编译，避免同一仓库 crate 在 Docker 构建时出现 backend feature 不一致
 - 如果你希望 `wasmi` 也构建带 `node + llama-server` 的更完整镜像，可以显式覆盖，例如 `make compose-up-wasmi SPEARLET_BUILD_TARGET=runtime_with_node_and_llama`
 
+### 统一镜像存储
+
+[统一 Dockerfile](../deploy/docker/spear/Dockerfile) 同时包含 `sms` 和 `spearlet`。两个后端分支都显式禁用 Cargo 默认 feature，仅启用指定 Wasm 后端及 `rocksdb,sms-rustfs`；因此 SMS 的持久化元数据和 S3/RustFS 直接上传能力不再依赖 crate 的默认 feature。
+
+运行时使用 `10001:10001` 身份，以 `/var/lib/spear` 为工作目录，并提供可写的数据、本地模型和日志目录。每个服务实例应在 `/var/lib/spear` 挂载独立持久化卷，不要让多个 SMS 进程共用同一 RocksDB 目录。已有数据不会迁移或删除。
+
+```bash
+make image-spear WASM_BACKEND=wasmi SPEAR_IMAGE_TARGET=runtime
+bash scripts/cargo.sh test --locked --test docker_image_contracts
+```
+
+契约测试直接执行各 Dockerfile 的真实 shell 分支，覆盖 Wasmi、WasmEdge 和非法后端，精确校验 Cargo 参数，无需下载镜像。测试通过不能替代 Linux 镜像构建或真实 daemon 验收。
+
+### 企业 Cargo CA
+
+经批准的企业网关可能签发依赖下载的 TLS 证书，宿主机已信任其 CA，但构建镜像尚未信任。此时通过可选 BuildKit secret 提供已经受信任的**公开 CA 证书**，不能提供私钥或未经验证的服务端证书：
+
+```bash
+docker build --platform linux/arm64 --target runtime \
+  --build-arg WASM_BACKEND=wasmi --build-arg USE_CARGO_MIRROR=0 \
+  --secret id=cargo_ca,src="$CARGO_CA_PEM" \
+  -f deploy/docker/spear/Dockerfile -t spear:local .
+```
+
+Cargo 步骤在临时文件系统中合并镜像正常 CA 包与此 secret，仅对该步骤设置 `CARGO_HTTP_CAINFO`。证书校验始终开启；不提交证书、不将证书复制到镜像层，也不安装到运行时。不传 secret 时保持正常信任行为。此选项覆盖 Cargo 下载，不覆盖无关的 Node/CMake 下载或运行时 HTTPS 信任。
+
+构建阶段默认并行两个 Cargo 任务，以限制本地 Docker 虚拟机内存使用；较大构建机可通过 `--build-arg CARGO_BUILD_JOBS=N` 调整并行度。
+
 ## 调整本地节点数
 
 ```bash

@@ -308,7 +308,8 @@ impl KubernetesRuntime {
         Ok(stdout)
     }
 
-    /// Generate job manifest YAML / 生成作业清单 YAML
+    /// Generate a structured Job; kubectl accepts JSON as well as YAML.
+    /// 生成结构化 Job；kubectl 同时接受 JSON 与 YAML。
     fn generate_job_manifest(
         &self,
         instance_config: &InstanceConfig,
@@ -323,129 +324,85 @@ impl KubernetesRuntime {
 
         let mut env_vars = Vec::new();
         for (key, value) in &self.runtime_config.global_environment {
-            env_vars.push(format!(
-                "        - name: {}\n          value: \"{}\"",
-                key, value
-            ));
+            env_vars.push(serde_json::json!({"name": key, "value": value}));
         }
         for (key, value) in &execution_context.headers {
-            env_vars.push(format!(
-                "        - name: HEADER_{}\n          value: \"{}\"",
-                key.to_uppercase(),
-                value
-            ));
+            env_vars.push(serde_json::json!({
+                "name": format!("HEADER_{}", key.to_uppercase()), "value": value
+            }));
         }
 
-        let env_section = if env_vars.is_empty() {
-            String::new()
-        } else {
-            format!("      env:\n{}", env_vars.join("\n"))
-        };
-
-        format!(
-            r#"apiVersion: batch/v1
-kind: Job
-metadata:
-  name: {}
-  namespace: {}
-  labels:
-    app: spear-execution
-    execution-id: {}
-spec:
-  completionMode: {}
-  parallelism: {}
-  completions: {}
-  activeDeadlineSeconds: {}
-  backoffLimit: {}
-  ttlSecondsAfterFinished: {}
-  template:
-    metadata:
-      labels:
-        app: spear-execution
-        execution-id: {}
-    spec:
-      restartPolicy: {}
-      serviceAccountName: {}
-      securityContext:
-        runAsNonRoot: {}
-        runAsUser: {}
-        runAsGroup: {}
-        fsGroup: {}
-      dnsPolicy: {}
-      hostNetwork: {}
-      hostPID: {}
-      hostIPC: {}
-      containers:
-      - name: executor
-        image: {}
-        imagePullPolicy: {}
-        command: ["{}", "-c"]
-        args: ["echo 'Execution started'; sleep 10; echo 'Execution completed'"]
-{}
-        resources:
-          requests:
-            cpu: {}
-            memory: {}
-            ephemeral-storage: {}
-          limits:
-            cpu: {}
-            memory: {}
-            ephemeral-storage: {}
-        securityContext:
-          allowPrivilegeEscalation: false
-          readOnlyRootFilesystem: true
-          capabilities:
-            drop:
-            - ALL
-"#,
-            job_name,
-            self.config.namespace,
-            execution_context.execution_id,
-            self.config.job_config.completion_mode,
-            self.config.job_config.parallelism.unwrap_or(1),
-            self.config.job_config.completions.unwrap_or(1),
-            self.config
-                .job_config
-                .active_deadline_seconds
-                .unwrap_or(3600),
-            self.config.job_config.backoff_limit.unwrap_or(3),
-            self.config
-                .job_config
-                .ttl_seconds_after_finished
-                .unwrap_or(300),
-            execution_context.execution_id,
-            self.config.job_config.restart_policy,
-            self.config
-                .service_account
-                .as_ref()
-                .unwrap_or(&"default".to_string()),
-            self.config.security_config.run_as_non_root,
-            self.config.security_config.run_as_user.unwrap_or(1000),
-            self.config.security_config.run_as_group.unwrap_or(1000),
-            self.config.security_config.fs_group.unwrap_or(1000),
-            self.config.network_config.dns_policy,
-            self.config.network_config.host_network,
-            self.config.network_config.host_pid,
-            self.config.network_config.host_ipc,
-            image,
-            self.config.image_pull_policy,
-            DEFAULT_SHELL_EXECUTABLE,
-            env_section,
-            self.config.resource_config.cpu_request,
-            self.config.resource_config.memory_request,
-            self.config
-                .resource_config
-                .ephemeral_storage_request
-                .as_ref()
-                .unwrap_or(&"1Gi".to_string()),
-            self.config.resource_config.cpu_limit,
-            self.config.resource_config.memory_limit,
-            self.config
-                .resource_config
-                .ephemeral_storage_limit
-                .as_ref()
-                .unwrap_or(&"2Gi".to_string()),
-        )
+        let resources = &self.config.resource_config;
+        let mut container = serde_json::json!({
+            "name": "executor",
+            "image": image,
+            "imagePullPolicy": self.config.image_pull_policy,
+            "command": [DEFAULT_SHELL_EXECUTABLE, "-c"],
+            "args": ["echo 'Execution started'; sleep 10; echo 'Execution completed'"],
+            "resources": {
+                "requests": {
+                    "cpu": resources.cpu_request,
+                    "memory": resources.memory_request,
+                    "ephemeral-storage": resources.ephemeral_storage_request.as_deref().unwrap_or("1Gi"),
+                },
+                "limits": {
+                    "cpu": resources.cpu_limit,
+                    "memory": resources.memory_limit,
+                    "ephemeral-storage": resources.ephemeral_storage_limit.as_deref().unwrap_or("2Gi"),
+                },
+            },
+            "securityContext": {
+                "allowPrivilegeEscalation": false,
+                "readOnlyRootFilesystem": true,
+                "capabilities": {"drop": ["ALL"]},
+            },
+        });
+        // Container fields stay at the same level, and serde escapes each string value.
+        // 容器字段保持同一层级，由 serde 转义每个字符串值。
+        if !env_vars.is_empty() {
+            container["env"] = env_vars.into();
+        }
+        let job = &self.config.job_config;
+        let security = &self.config.security_config;
+        let network = &self.config.network_config;
+        serde_json::json!({
+            "apiVersion": "batch/v1",
+            "kind": "Job",
+            "metadata": {
+                "name": job_name,
+                "namespace": self.config.namespace,
+                "labels": {"app": "spear-execution", "execution-id": execution_context.execution_id},
+            },
+            "spec": {
+                "completionMode": job.completion_mode,
+                "parallelism": job.parallelism.unwrap_or(1),
+                "completions": job.completions.unwrap_or(1),
+                "activeDeadlineSeconds": job.active_deadline_seconds.unwrap_or(3600),
+                "backoffLimit": job.backoff_limit.unwrap_or(3),
+                "ttlSecondsAfterFinished": job.ttl_seconds_after_finished.unwrap_or(300),
+                "template": {
+                    "metadata": {
+                        "labels": {"app": "spear-execution", "execution-id": execution_context.execution_id},
+                    },
+                    "spec": {
+                        "restartPolicy": job.restart_policy,
+                        "serviceAccountName": self.config.service_account.as_deref().unwrap_or("default"),
+                        "securityContext": {
+                            "runAsNonRoot": security.run_as_non_root,
+                            "runAsUser": security.run_as_user.unwrap_or(1000),
+                            "runAsGroup": security.run_as_group.unwrap_or(1000),
+                            "fsGroup": security.fs_group.unwrap_or(1000),
+                        },
+                        "dnsPolicy": network.dns_policy,
+                        "hostNetwork": network.host_network,
+                        "hostPID": network.host_pid,
+                        "hostIPC": network.host_ipc,
+                        "containers": [container],
+                    },
+                },
+            },
+        })
+        .to_string()
     }
 
     /// Get job status / 获取作业状态
@@ -552,7 +509,7 @@ impl Runtime for KubernetesRuntime {
 
         // Write manifest to temporary file and apply it
         // 将清单写入临时文件并应用
-        let temp_file = format!("/tmp/{}.yaml", job_name);
+        let temp_file = format!("/tmp/{}.json", job_name);
         tokio::fs::write(&temp_file, manifest)
             .await
             .map_err(|e| ExecutionError::RuntimeError {
@@ -562,11 +519,12 @@ impl Runtime for KubernetesRuntime {
         let apply_args =
             self.build_kubectl_args("apply", vec!["-f".to_string(), temp_file.clone()]);
 
-        self.execute_kubectl_command(apply_args).await?;
+        let apply_result = self.execute_kubectl_command(apply_args).await;
 
-        // Clean up temporary file
-        // 清理临时文件
+        // Remove the manifest on both apply outcomes, without replacing the primary error.
+        // 无论 apply 是否成功都清理清单，不覆盖原始错误。
         let _ = tokio::fs::remove_file(&temp_file).await;
+        apply_result?;
 
         // Wait for job completion
         // 等待作业完成
@@ -586,7 +544,7 @@ impl Runtime for KubernetesRuntime {
         let duration_ms = start_time.elapsed().as_millis() as u64;
 
         match completion_result {
-            Ok(_) => {
+            Ok(Ok(())) => {
                 // Job completed successfully, get logs
                 // 作业成功完成，获取日志
                 let logs = self.get_job_logs(&job_name).await.unwrap_or_default();
@@ -600,6 +558,12 @@ impl Runtime for KubernetesRuntime {
                     logs.into_bytes(),
                     duration_ms,
                 ))
+            }
+            Ok(Err(error)) => {
+                // A failed status query is not evidence of successful completion.
+                // 状态查询失败不能作为执行成功的依据。
+                let _ = self.delete_job(&job_name).await;
+                Err(error)
             }
             Err(_) => {
                 // Job timed out
@@ -748,6 +712,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
 
@@ -765,6 +730,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
 
@@ -818,6 +784,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
 
@@ -858,10 +825,20 @@ mod tests {
         let manifest =
             runtime.generate_job_manifest(&instance_config, "test-job", &execution_context);
 
-        assert!(manifest.contains("kind: Job"));
-        assert!(manifest.contains("test-job"));
-        assert!(manifest.contains("nginx:latest"));
-        assert!(manifest.contains("test-execution-123"));
+        let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(manifest["kind"], "Job");
+        assert_eq!(manifest["metadata"]["name"], "test-job");
+        assert_eq!(
+            manifest["spec"]["template"]["spec"]["containers"][0]["image"],
+            "nginx:latest"
+        );
+        assert_eq!(
+            manifest["metadata"]["labels"]["execution-id"],
+            "test-execution-123"
+        );
+        assert!(manifest["spec"]["template"]["spec"]["containers"][0]
+            .get("env")
+            .is_none());
     }
 
     #[test]
@@ -889,6 +866,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
 
@@ -916,6 +894,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
 
@@ -948,6 +927,7 @@ mod tests {
             settings,
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
 
@@ -963,6 +943,7 @@ mod tests {
             settings: HashMap::new(),
             global_environment: HashMap::new(),
             spearlet_config: None,
+            project_files: Default::default(),
             resource_pool: ResourcePoolConfig::default(),
         };
 

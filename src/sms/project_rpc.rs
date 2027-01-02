@@ -94,7 +94,7 @@ impl ProjectService for SmsServiceImpl {
         let id = request.into_inner().project_id;
         // The same lock covers task registration and child creation through persistence.
         // 同一锁覆盖 task 注册与子项目创建直到持久化完成。
-        let _guard = self.projects.membership.write().await;
+        let guard = self.projects.membership.clone().write_owned().await;
         self.projects.get(&id).await?;
         let tasks = self
             .task_queries()
@@ -116,7 +116,7 @@ impl ProjectService for SmsServiceImpl {
             ));
         }
         self.project_fs.ensure_empty(&id).await?;
-        self.projects.delete_unreferenced(&id).await?;
+        self.projects.delete_unreferenced(&id, guard).await?;
         Ok(Response::new(DeleteProjectResponse { success: true }))
     }
 }

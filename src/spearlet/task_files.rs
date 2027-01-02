@@ -1,12 +1,34 @@
 //! Execution-owned ProjectFS transport for MCP and Wasm / MCP 与 Wasm 的执行级 ProjectFS 传输。
 use crate::proto::sms::{project_file_system_service_client::ProjectFileSystemServiceClient, *};
 use crate::spearlet::{config::SpearletConfig, sms_connector::sms_channel_lazy};
+use std::{collections::BTreeSet, sync::Arc};
 use tonic::{transport::Channel, Request, Status};
+
+mod append;
+mod buffer;
+mod runtime;
+mod write;
+pub use runtime::ProjectFilesRuntime;
+
+/// Local transfer acknowledgement, never an SMS byte-write message.
+/// 本地传输确认，不是 SMS 字节写消息。
+#[derive(Debug, serde::Serialize)]
+pub(crate) struct WriteResult {
+    pub next_offset: u64,
+}
+
+#[cfg(test)]
+mod test_support;
+#[cfg(test)]
+mod tests;
 
 #[derive(Clone, Debug)]
 pub(crate) struct TaskFilesClient {
     client: ProjectFileSystemServiceClient<Channel>,
     identity: FsIdentity,
+    endpoint: String,
+    runtime: Arc<ProjectFilesRuntime>,
+    owner: Arc<runtime::ExecutionFileOwner>,
 }
 
 impl TaskFilesClient {
@@ -15,6 +37,7 @@ impl TaskFilesClient {
         config: Option<&SpearletConfig>,
         task_id: Option<&str>,
         execution_id: Option<&str>,
+        runtime: Arc<ProjectFilesRuntime>,
     ) -> Result<Self, Status> {
         let task_id = task_id
             .filter(|id| !id.trim().is_empty())
@@ -26,8 +49,12 @@ impl TaskFilesClient {
             config.ok_or_else(|| Status::unavailable("SMS configuration is unavailable"))?;
         let channel = sms_channel_lazy(config)
             .map_err(|_| Status::unavailable("SMS endpoint is unavailable"))?;
+        runtime.start_maintenance();
         Ok(Self {
             client: ProjectFileSystemServiceClient::new(channel),
+            endpoint: config.sms_grpc_addr.clone(),
+            owner: runtime.execution(&config.sms_grpc_addr, task_id, owner)?,
+            runtime,
             identity: FsIdentity {
                 principal: Some(fs_identity::Principal::TaskId(task_id.to_owned())),
                 owner: owner.to_owned(),
@@ -112,6 +139,9 @@ impl TaskFilesClient {
         mode: FsOpenMode,
         expected_revision: Option<u64>,
     ) -> Result<FsOpenResponse, Status> {
+        if mode != FsOpenMode::Read {
+            return self.open_write(path, mode, expected_revision).await;
+        }
         Ok(self
             .client
             .clone()
@@ -148,30 +178,47 @@ impl TaskFilesClient {
         handle_id: &str,
         offset: u64,
         data: Vec<u8>,
-    ) -> Result<FsWriteResponse, Status> {
-        Ok(self
-            .client
-            .clone()
-            .write(timed(FsWriteRequest {
-                handle: Some(self.handle_request(handle_id)),
-                offset,
-                data,
-            }))
-            .await?
-            .into_inner())
+    ) -> Result<WriteResult, Status> {
+        self.write_local(handle_id, offset, &data).await
     }
 
     /// Close has the server's upload budget plus transport grace; retry this handle on uncertainty.
     /// close 使用服务端上传预算加传输宽限；结果未知时重试同一句柄。
-    pub(crate) async fn close(&self, handle_id: &str, timeout_secs: u64) -> Result<FsEntry, Status> {
+    pub(crate) async fn close(
+        &self,
+        handle_id: &str,
+        timeout_secs: u64,
+    ) -> Result<FsEntry, Status> {
+        match self.runtime.get(&self.identity, &self.endpoint, handle_id) {
+            Ok(write) => return self.close_write(write, timeout_secs).await,
+            Err(error) if error.code() == tonic::Code::NotFound => {}
+            Err(error) => return Err(error),
+        }
         let mut request = Request::new(self.handle_request(handle_id));
         request.set_timeout(std::time::Duration::from_secs(
             timeout_secs.saturating_add(10),
         ));
-        Ok(self.client.clone().close(request).await?.into_inner())
+        Ok(self.client.clone().close_read(request).await?.into_inner())
     }
 
     pub(crate) async fn abort(&self, handle_id: &str) -> Result<FsOperationResult, Status> {
+        match self
+            .runtime
+            .cancel(&self.identity, &self.endpoint, handle_id)
+        {
+            Ok(write) => {
+                // Keep retries on AbortWrite after failure or a dropped request future.
+                // 请求失败或 future 被丢弃后，重试仍须进入 AbortWrite。
+                self.client
+                    .clone()
+                    .abort_write(timed(write.handle.clone()))
+                    .await?;
+                self.runtime.remove(handle_id);
+                return Ok(FsOperationResult { success: true });
+            }
+            Err(error) if error.code() == tonic::Code::NotFound => {}
+            Err(error) => return Err(error),
+        }
         Ok(self
             .client
             .clone()
@@ -181,11 +228,45 @@ impl TaskFilesClient {
     }
 
     pub(crate) async fn abort_owner(&self) -> Result<(), Status> {
-        self.client
+        // Fence pending opens before inspecting the registry; insert checks the same token.
+        // 检查注册表前阻止在途打开操作，插入时会检查相同取消标记。
+        self.owner.cancel.cancel();
+        self.owner.touch();
+        let writes = self.runtime.owner(&self.identity, &self.endpoint);
+        let projects: BTreeSet<_> = self.owner.projects.lock().clone();
+        // Release local admission before remote cleanup, even after Task deletion.
+        // 即使 Task 已删除，也先释放本地准入再做远端清理。
+        for write in writes {
+            self.runtime.remove(&write.handle.write_id);
+        }
+        let mut first_error = None;
+        for project_id in projects {
+            match self
+                .client
+                .clone()
+                .abort_write_owner(timed(FsWriteOwnerRequest {
+                    identity: Some(self.identity.clone()),
+                    project_id: project_id.clone(),
+                }))
+                .await
+            {
+                Ok(_) => {
+                    self.owner.projects.lock().remove(&project_id);
+                }
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if let Err(error) = self
+            .client
             .clone()
             .abort_owner(timed(self.identity.clone()))
-            .await?;
-        Ok(())
+            .await
+        {
+            first_error.get_or_insert(error);
+        }
+        first_error.map_or(Ok(()), Err)
     }
 
     fn path(&self, path: &str) -> FsPathRequest {

@@ -40,6 +40,7 @@ fn test_precheck_accepts_supported_spear_imports() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: super::super::super::ResourcePoolConfig::default(),
     })
     .unwrap();
@@ -65,6 +66,7 @@ fn test_precheck_rejects_unsupported_spear_imports() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: super::super::super::ResourcePoolConfig::default(),
     })
     .unwrap();
@@ -230,6 +232,7 @@ fn test_wasmedge_precheck_accepts_wasi_imports_when_enabled() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: super::super::super::ResourcePoolConfig::default(),
     })
     .unwrap();
@@ -286,6 +289,7 @@ fn test_wasmedge_precheck_rejects_unsupported_non_spear_imports() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: super::super::super::ResourcePoolConfig::default(),
     })
     .unwrap();

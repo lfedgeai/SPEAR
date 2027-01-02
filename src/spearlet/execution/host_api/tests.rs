@@ -153,6 +153,7 @@ fn test_cchat_send_pipeline_stub_backend() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -270,6 +271,7 @@ async fn test_cchat_send_attaches_backend_metadata_from_real_backend_response() 
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -332,6 +334,7 @@ async fn test_cchat_send_persists_transport_capture_artifacts_for_chat_http_back
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
     .with_archive_writer(writer.clone())
@@ -409,6 +412,7 @@ async fn test_cchat_send_persists_error_capture_artifacts_for_failed_chat_http_b
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
     .with_archive_writer(writer.clone())
@@ -494,6 +498,7 @@ fn test_cchat_send_persists_semantic_artifact() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
     .with_archive_writer(writer.clone())
@@ -574,6 +579,7 @@ fn test_cchat_send_auto_tool_call_loop_stub_backend() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -640,6 +646,7 @@ fn test_cchat_send_with_tools_persists_semantic_artifact_per_iteration() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
     .with_archive_writer(writer.clone())
@@ -725,6 +732,7 @@ fn test_cchat_send_allocates_monotonic_capture_paths_across_repeated_calls() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
     .with_archive_writer(writer.clone())
@@ -799,6 +807,7 @@ fn test_configured_openai_backend_missing_key_is_filtered() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -848,6 +857,7 @@ fn test_registry_credential_ref_missing_env_keeps_backend_registered() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     };
 
@@ -895,6 +905,7 @@ fn test_registry_credential_ref_with_env_registers_backend() {
         settings: HashMap::new(),
         global_environment: env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     };
 
@@ -943,6 +954,7 @@ fn test_registry_chat_http_profile_registers_custom_backend() {
         settings: HashMap::new(),
         global_environment: env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     };
 
@@ -991,6 +1003,7 @@ fn test_realtime_ws_plan_uses_resolved_env_template() {
         settings: HashMap::new(),
         global_environment: env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     };
 
@@ -1019,6 +1032,7 @@ fn test_cchat_response_fd_is_epollin() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1047,6 +1061,7 @@ fn test_close_makes_epollhup() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1081,6 +1096,7 @@ fn test_rtasr_write_backpressure_and_epollout() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1116,6 +1132,7 @@ async fn test_rtasr_read_epollin_and_eagain() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1172,6 +1189,7 @@ fn test_rtasr_connect_rejects_unknown_transport_instead_of_falling_back_to_stub(
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1241,6 +1259,7 @@ async fn test_rtasr_websocket_transport_receives_events() {
         settings: HashMap::new(),
         global_environment: env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1350,6 +1369,7 @@ async fn test_rtasr_websocket_transport_transitions_to_connected_after_session_a
         settings: HashMap::new(),
         global_environment: env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1417,6 +1437,7 @@ fn test_rtasr_autoflush_set_and_get() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1458,6 +1479,7 @@ fn test_rtasr_autoflush_legacy_payload_is_accepted() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1492,6 +1514,7 @@ fn test_rtasr_default_segmentation_is_server_vad() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1600,6 +1623,7 @@ async fn test_rtasr_websocket_flush_sends_commit() {
         settings: HashMap::new(),
         global_environment: env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1722,6 +1746,7 @@ async fn test_rtasr_websocket_autoflush_bytes_sends_commit() {
         settings: HashMap::new(),
         global_environment: env,
         spearlet_config: Some(cfg),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1805,6 +1830,7 @@ async fn test_mic_read_epollin_and_close_hup() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1865,6 +1891,7 @@ async fn test_mic_stub_pcm16_base64_loops() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1936,6 +1963,7 @@ async fn test_user_stream_inbound_read_epollin_and_eagain() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -1977,6 +2005,7 @@ async fn test_user_stream_outbound_write_eagain_and_epollout() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -2047,6 +2076,7 @@ async fn test_user_stream_ctl_discovers_stream_ids() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 
@@ -2136,6 +2166,7 @@ async fn test_mic_device_returns_pcm16_frames() {
         settings: HashMap::new(),
         global_environment: HashMap::new(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     });
 

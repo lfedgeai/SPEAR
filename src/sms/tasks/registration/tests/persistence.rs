@@ -71,12 +71,15 @@ async fn cancellation_keeps_membership_and_projection_locked_until_commit() {
     let projects = registration.projects.clone();
     let snapshots = registration.task_repository.clone();
     let deleting = tokio::spawn(async move {
-        let _guard = projects.membership.write().await;
+        let guard = projects.membership.clone().write_owned().await;
         let tasks = snapshots.list_tasks().await.unwrap();
         if tasks.iter().any(|t| t.project_id == project_id) {
             return false;
         }
-        projects.delete_unreferenced(&project_id).await.unwrap();
+        projects
+            .delete_unreferenced(&project_id, guard)
+            .await
+            .unwrap();
         true
     });
     // Closing admission must wait for the orphaned RPC's durable commit.
@@ -126,16 +129,15 @@ async fn cancellation_keeps_membership_and_projection_locked_until_commit() {
 async fn deletion_winning_membership_lock_rejects_registration() {
     let registration = fixture(Arc::new(MemoryKvStore::new()));
     let input = input(&registration).await;
-    let guard = registration.projects.membership.write().await;
+    let guard = registration.projects.membership.clone().write_owned().await;
     let worker = registration.clone();
     let project_id = input.project_id.clone();
     let caller = tokio::spawn(async move { worker.execute(input).await });
     registration
         .projects
-        .delete_unreferenced(&project_id)
+        .delete_unreferenced(&project_id, guard)
         .await
         .unwrap();
-    drop(guard);
     assert!(matches!(
         caller.await.unwrap(),
         Err(RegistrationError::Project(SmsError::NotFound(_)))

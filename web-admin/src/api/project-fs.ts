@@ -15,6 +15,12 @@ export type FsHandle = {
   handle_id: string; offset: number; entry: FsEntry; close_timeout_secs: number
 }
 export type FsWriteMode = 'create' | 'replace' | 'append'
+export type FsWriteSession = {
+  write_id: string; project_id: string; state: number; entry: FsEntry
+  expires_at_ms: number; max_expires_at_ms: number
+}
+export type FsUploadSpec = { size: number; sha256: number[]; content_type: string }
+export type FsUploadTicket = { url: string; headers: Record<string, string>; expires_in_secs: number }
 
 /** Validate mutation paths without silently normalizing names.
  * 校验修改路径，不静默规范化名称。 */
@@ -50,22 +56,44 @@ export function fsMove(project: string, path: string, destination: string) {
 export function fsRemove(project: string, path: string) {
   return fetchJson<{ success: boolean }>(buildAdminPath(`${base(project)}/entry`, { path }), { method: 'DELETE' })
 }
-export function fsOpen(project: string, path: string, mode: FsWriteMode | 'read', expected_revision?: number) {
+export function fsOpen(project: string, path: string, mode: 'read', expected_revision?: number) {
   return fetchJson<FsHandle>(`${base(project)}/handles`, json('POST', { path, mode, expected_revision }))
-}
-export function fsClose(project: string, handle: string) {
-  return fetchJson<FsEntry>(`${handlePath(project, handle)}/close`, { method: 'POST' })
 }
 export function fsAbort(project: string, handle: string) {
   return fetchJson<{ success: boolean }>(handlePath(project, handle), { method: 'DELETE' })
 }
-export async function fsWrite(project: string, handle: string, offset: number, body: Blob, signal?: AbortSignal) {
-  return fetchJson<{ next_offset: number }>(
-    buildAdminPath(`${handlePath(project, handle)}/data`, { offset }),
-    { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body, signal })
-}
 export async function fsRead(project: string, handle: string, offset: number, length: number, signal?: AbortSignal) {
   const response = await fetchResponse(
     buildAdminPath(`${handlePath(project, handle)}/data`, { offset, length }), { signal })
+  return response.arrayBuffer()
+}
+
+/** Only control metadata uses the administrator origin; bytes use the signed URL.
+ * 只有控制元数据经过管理端，文件字节使用签名 URL。 */
+function writePath(project: string, id: string) {
+  return `${base(project)}/writes/${encodeURIComponent(id)}`
+}
+export function fsBeginWrite(project: string, id: string, path: string, mode: FsWriteMode, expected_content_revision?: number) {
+  return fetchJson<FsWriteSession>(`${base(project)}/writes`,
+    json('POST', { write_id: id, path, mode, expected_content_revision }))
+}
+export function fsPrepareUpload(project: string, id: string, spec: FsUploadSpec) {
+  return fetchJson<{ session: FsWriteSession; ticket: FsUploadTicket }>(
+    `${writePath(project, id)}/prepare`, json('POST', spec))
+}
+export function fsRenewWrite(project: string, id: string) {
+  return fetchJson<FsWriteSession>(`${writePath(project, id)}/renew`, { method: 'POST' })
+}
+export function fsCommitWrite(project: string, id: string) {
+  return fetchJson<FsEntry>(`${writePath(project, id)}/commit`, { method: 'POST' })
+}
+export function fsWriteStatus(project: string, id: string) {
+  return fetchJson<FsWriteSession>(writePath(project, id))
+}
+export function fsAbortWrite(project: string, id: string) {
+  return fetchJson<FsWriteSession>(writePath(project, id), { method: 'DELETE' })
+}
+export async function fsReadWriteBase(project: string, id: string, offset: number, length: number, signal: AbortSignal) {
+  const response = await fetchResponse(buildAdminPath(`${writePath(project, id)}/base`, { offset, length }), { signal })
   return response.arrayBuffer()
 }

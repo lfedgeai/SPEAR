@@ -8,6 +8,11 @@ use std::{path::PathBuf, time::Duration};
 #[cfg(test)]
 mod tests;
 
+// Direct upload uses the existing SDK only for signing and verified metadata.
+// 直传仅使用现有 SDK 签名并读取经过验证的元数据。
+#[cfg(feature = "sms-rustfs")]
+pub mod upload;
+
 /// Backend settings only; callers own bucket and namespace isolation.
 /// 仅包含后端配置；调用方负责 bucket 与命名空间隔离。
 pub struct S3ContentConfig<'a> {

@@ -27,7 +27,7 @@ export default function ProjectFsDialog({ action, busy, error, progress, onCance
     <DialogContent className="max-w-lg">
       <DialogHeader className="static" title={title}
         description={action.kind === 'remove' ? tr('delete_this_entry_directories_must_be_empty_this_cannot_be_undone')
-          : upload ? tr('content_is_saved_only_after_close_is_confirmed_append_includes_the_existing')
+          : upload ? tr('upload_commit_contract')
             : tr('use_an_absolute_path_names_allow_letters_digits_dots_underscores_and_hyphen')} />
       <div className="space-y-4">
         <label className="block space-y-2 text-sm">{tr('path')} <Input aria-label={tr('filesystem_path')} value={path} disabled={busy || ['remove', 'replace', 'append'].includes(action.kind)}

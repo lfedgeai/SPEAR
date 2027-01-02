@@ -165,6 +165,7 @@ async fn test_wasm_user_stream_echo_roundtrip() {
             sms_http_addr: "127.0.0.1:8080".to_string(),
             ..Default::default()
         }),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     };
 

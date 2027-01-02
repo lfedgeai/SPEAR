@@ -81,7 +81,7 @@ impl ProjectFsRepository {
                     ["project", "fs", "write", project] => {
                         self.writable(project).await?;
                     }
-                    _ => return Err(Status::data_loss("Unknown ProjectFS metadata key")),
+                    _ => self.validate_session_metadata(&pair).await?,
                 }
             }
         }

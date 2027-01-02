@@ -1,10 +1,10 @@
 //! Failure injection at the real KV boundary and persistent reopening / 真实 KV 边界故障注入与持久化重开。
 use super::test_support::Fixture;
-// Reopen fixtures only exist with the persistent RocksDB backend.
-// 持久化重开 fixture 仅在启用 RocksDB 后端时存在。
-#[cfg(feature = "rocksdb")]
+// Writer reopen fixtures require both persistent metadata and direct uploads.
+// 写入重开 fixture 同时要求持久化元数据与直传能力。
+#[cfg(all(feature = "rocksdb", feature = "sms-rustfs"))]
 use super::service::ProjectFileSystem;
-#[cfg(feature = "rocksdb")]
+#[cfg(all(feature = "rocksdb", feature = "sms-rustfs"))]
 use crate::sms::{projects::ProjectRepository, task_repository::TaskRepository};
 use crate::storage::kv::{
     AtomicWriteError, KvKey, KvMutation, KvPair, KvStore, KvValue, MemoryKvStore, RangeOptions,
@@ -13,6 +13,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+#[cfg(feature = "sms-rustfs")]
 use tonic::Code;
 
 #[derive(Debug, Default)]
@@ -52,11 +53,15 @@ async fn project_fs_legacy_revocation_requires_sync_and_project_delete_clears_se
         .exists(&format!("project:fs:write:{project}"))
         .await
         .unwrap());
-    let _guard = f.fs.projects.membership.write().await;
+    let guard = f.fs.projects.membership.clone().write_owned().await;
     f.fs.ensure_empty(project).await.unwrap();
-    f.fs.projects.delete_unreferenced(project).await.unwrap();
+    f.fs.projects
+        .delete_unreferenced(project, guard)
+        .await
+        .unwrap();
     for key in [
         format!("project:fs:write:{project}"),
+        format!("project:fs:write_epoch:{project}"),
         format!("project:files:{project}"),
         format!("project:record:{project}"),
     ] {
@@ -158,6 +163,7 @@ impl KvStore for UncertainKv {
     }
 }
 
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_close_recovers_lost_kv_ack_without_replaying_append() {
     let kv = Arc::new(UncertainKv::default());
@@ -180,9 +186,42 @@ async fn project_fs_close_recovers_lost_kv_ack_without_replaying_append() {
         f.fs.close(&f.admin, &fd.handle_id).await.unwrap(),
         committed
     );
-    assert_eq!(f.fs.handles.budget.used.load(Ordering::Acquire), 0);
+    assert_eq!(f.fs.runtime.used_bytes(), 0);
 }
 
+#[cfg(feature = "sms-rustfs")]
+#[tokio::test]
+async fn project_fs_lost_ack_then_rename_does_not_replay_append() {
+    let kv = Arc::new(UncertainKv::default());
+    let f = Fixture::with_kv(kv.clone(), 16, 24).await;
+    f.create("/log", b"first\n").await;
+    let fd = f.fs.open(&f.admin, "/log", "append", None).await.unwrap();
+    f.fs.write(&f.admin, &fd.handle_id, 6, b"next\n")
+        .await
+        .unwrap();
+    kv.fail_put_ack.store(true, Ordering::Release);
+    assert_eq!(
+        f.fs.close(&f.admin, &fd.handle_id)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::Unavailable
+    );
+    // Rename retains the commit identity while advancing only node revision.
+    // 改名保留提交身份，仅递增节点版本。
+    f.fs.move_entry(&f.admin, "/log", "/renamed").await.unwrap();
+    let committed = f.fs.close(&f.admin, &fd.handle_id).await.unwrap();
+    assert_eq!(committed.path, "/log");
+    assert_eq!(committed.revision, 2);
+    assert_eq!(committed.content_revision, 2);
+    assert_eq!(f.bytes("/renamed").await, b"first\nnext\n");
+    assert_eq!(
+        f.fs.close(&f.admin, &fd.handle_id).await.unwrap(),
+        committed
+    );
+}
+
+#[cfg(feature = "sms-rustfs")]
 #[tokio::test]
 async fn project_fs_upload_failure_keeps_old_content_and_allows_same_handle_retry() {
     let f = Fixture::new().await;
@@ -196,12 +235,14 @@ async fn project_fs_upload_failure_keeps_old_content_and_allows_same_handle_retr
     let backup = f.disk.path().join("backup");
     tokio::fs::rename(&root, &backup).await.unwrap();
     tokio::fs::write(&root, b"not a directory").await.unwrap();
+    // Commit verifies HEAD after a failed PUT; the object is still absent.
+    // PUT 失败后 Commit 校验 HEAD，此时对象仍不存在。
     assert_eq!(
         f.fs.close(&f.admin, &fd.handle_id)
             .await
             .unwrap_err()
             .code(),
-        Code::Unavailable
+        Code::NotFound
     );
     assert_eq!(
         f.fs.stat(&f.admin, "/file").await.unwrap().content_revision,
@@ -212,7 +253,7 @@ async fn project_fs_upload_failure_keeps_old_content_and_allows_same_handle_retr
             .await
             .unwrap_err()
             .message(),
-        "EBUSY"
+        "Write is frozen or terminal"
     );
     tokio::fs::remove_file(&root).await.unwrap();
     tokio::fs::rename(&backup, &root).await.unwrap();
@@ -221,7 +262,7 @@ async fn project_fs_upload_failure_keeps_old_content_and_allows_same_handle_retr
     assert_eq!(f.bytes("/file").await, b"new");
 }
 
-#[cfg(feature = "rocksdb")]
+#[cfg(all(feature = "rocksdb", feature = "sms-rustfs"))]
 #[tokio::test]
 async fn project_fs_rocksdb_reopen_preserves_committed_files_and_drops_unclosed_buffers() {
     let metadata = tempfile::tempdir().unwrap();
@@ -237,12 +278,14 @@ async fn project_fs_rocksdb_reopen_preserves_committed_files_and_drops_unclosed_
         .await
         .unwrap();
     let Fixture {
-        fs,
+        mut fs,
         tasks,
         config,
         admin,
         disk: _disk,
+        ..
     } = f;
+    Arc::get_mut(&mut fs).unwrap().shutdown().await;
     drop(fs);
     drop(tasks);
     let kv: Arc<dyn KvStore> =
@@ -270,10 +313,10 @@ async fn project_fs_rocksdb_reopen_preserves_committed_files_and_drops_unclosed_
     );
     assert_eq!(
         reopened
-            .close(&admin, &pending.handle_id)
+            .write_status(&admin, &pending.handle_id)
             .await
-            .unwrap_err()
-            .code(),
-        Code::NotFound
+            .unwrap()
+            .state,
+        super::write_session::WriteState::Open
     );
 }

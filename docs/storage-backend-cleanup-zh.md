@@ -69,7 +69,10 @@ libclang 及项目正常的原生依赖；其他平台直接透传。
 后端专用测试辅助函数及导入仅在 RocksDB 或 RustFS 测试需要时编译，
 避免 Memory-only 构建出现未使用辅助函数的 warning。
 
-AWS SDK 仅保留用于显式创建 RustFS bucket。
+AWS SDK 用于显式创建 RustFS bucket，以及 `sms-rustfs` feature 下的窄接口
+[不可变上传适配器](../src/storage/content/upload.rs)。适配器签名条件 PUT，
+并通过 HEAD 检查真实 SHA-256；不替换 OpenDAL 的读取/删除，也不持有元数据。
+参见[分布式写入方案](project-filesystem-distributed-write-zh.md)。
 `object_store` 保留为独立 S3 验收客户端的开发依赖。
 
 ## 资源测量

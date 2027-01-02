@@ -1,5 +1,7 @@
 //! Real memory KV with observable calls and deterministic publication faults.
 //! 真实内存 KV，加调用观测及确定性提交故障。
+//! Test-only fault injection, excluded from normal builds.
+//! 仅供测试注入故障，不进入正常构建。
 use crate::storage::kv::{
     AtomicWriteError, KvKey, KvMutation, KvPair, KvStore, KvValue, MemoryKvStore, RangeOptions,
 };
@@ -14,6 +16,10 @@ pub(super) struct ObservedKv {
     pub whole_scans: AtomicUsize,
     pub reject: AtomicBool,
     pub pause: AtomicBool,
+    pub lose_ack: AtomicBool,
+    pub fail_sync: AtomicBool,
+    pub sync_calls: AtomicUsize,
+    pub last_batch: std::sync::Mutex<Vec<KvMutation>>,
     pub entered: Notify,
     pub resume: Notify,
 }
@@ -36,6 +42,13 @@ impl KvStore for ObservedKv {
         self.inner.exists(key).await
     }
     async fn sync(&self) -> Result<(), crate::storage::kv::KvError> {
+        self.sync_calls.fetch_add(1, Ordering::AcqRel);
+        if self.fail_sync.load(Ordering::Acquire) {
+            return Err(crate::storage::kv::KvError::backend(
+                "test fault",
+                std::io::Error::other("Injected sync failure"),
+            ));
+        }
         self.inner.sync().await
     }
     async fn apply_atomic(&self, mutations: &[KvMutation]) -> Result<(), AtomicWriteError> {
@@ -46,7 +59,14 @@ impl KvStore for ObservedKv {
             self.entered.notify_one();
             self.resume.notified().await;
         }
-        self.inner.apply_atomic(mutations).await
+        self.inner.apply_atomic(mutations).await?;
+        *self.last_batch.lock().unwrap() = mutations.to_vec();
+        if self.lose_ack.swap(false, Ordering::AcqRel) {
+            return Err(AtomicWriteError::Unknown(
+                "Injected lost acknowledgement".into(),
+            ));
+        }
+        Ok(())
     }
     async fn scan_prefix_page(
         &self,

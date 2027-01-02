@@ -38,6 +38,7 @@ fn host(url: String) -> DefaultHostApi {
         settings: Default::default(),
         global_environment: Default::default(),
         spearlet_config: Some(config),
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
 }

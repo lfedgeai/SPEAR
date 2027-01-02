@@ -1,41 +1,31 @@
 #!/usr/bin/env bash
+# The Rust fixture owns all Docker resources; this wrapper never removes named containers.
+# 所有 Docker 资源由 Rust 夹具持有；此包装脚本绝不按名称删除容器。
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 OS="$(uname -s)"
-E2E_CLEANUP="${E2E_CLEANUP:-1}"
-KEEP_DOCKER_RESOURCES="${KEEP_DOCKER_RESOURCES:-0}"
-
-NET_NAME="${NET_NAME:-spear-e2e-net}"
-SMS_CONTAINER_NAME="${SMS_CONTAINER_NAME:-spear-e2e-sms}"
-SPEARLET_CONTAINER_NAME="${SPEARLET_CONTAINER_NAME:-spear-e2e-spearlet}"
-
-cleanup() {
-  set +e
-  if [[ "$E2E_CLEANUP" == "1" && "$KEEP_DOCKER_RESOURCES" != "1" ]]; then
-    docker rm -f "$SMS_CONTAINER_NAME" "$SPEARLET_CONTAINER_NAME" >/dev/null 2>&1 || true
-    docker network rm "$NET_NAME" >/dev/null 2>&1 || true
+WASM_BACKEND="${WASM_BACKEND:-wasmi}"
+case "$WASM_BACKEND" in
+  wasmi|wasmedge) ;;
+  *) echo "unsupported WASM_BACKEND / 不支持的 WASM_BACKEND: $WASM_BACKEND" >&2; exit 2 ;;
+esac
+export WASM_BACKEND
+if [[ "$OS" != Linux && -z "${E2E_BIN_DIR:-}" ]]; then
+  if [[ "${E2E_LINUX:-0}" == 1 ]]; then
+    exec make e2e-linux
   fi
-}
-trap cleanup EXIT
-
-if [[ "$OS" == "Linux" ]]; then
-  if ! docker info >/dev/null 2>&1; then
-    echo "docker daemon not reachable" >&2
-    exit 1
-  fi
-  docker network inspect "$NET_NAME" >/dev/null 2>&1 || docker network create "$NET_NAME" >/dev/null
-  docker rm -f "$SMS_CONTAINER_NAME" "$SPEARLET_CONTAINER_NAME" >/dev/null 2>&1 || true
-  cargo build
-  DOCKER=1 cargo test --test testcontainers_e2e -- --ignored --nocapture
-  exit 0
+  echo "set E2E_BIN_DIR to Linux binaries / 请设置 Linux 二进制目录" >&2
+  exit 2
 fi
 
-if [[ "${E2E_LINUX:-0}" == "1" ]]; then
-  make e2e-linux
-  exit 0
+docker info >/dev/null
+features="$WASM_BACKEND,rocksdb,sms-rustfs"
+if [[ -z "${E2E_BIN_DIR:-}" ]]; then
+  bash scripts/cargo.sh build --locked -p spear-next --no-default-features \
+    --features "$features" --bin sms --bin spearlet
 fi
-
-echo "skip docker e2e on non-Linux host (set E2E_LINUX=1 to run via e2e-linux)" >&2
+exec bash scripts/cargo.sh test --locked -p spear-next --no-default-features \
+  --features "$features" --test testcontainers_e2e -- --ignored --nocapture --test-threads=1

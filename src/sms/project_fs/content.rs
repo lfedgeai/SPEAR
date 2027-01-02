@@ -7,6 +7,18 @@ use tonic::Status;
 
 pub(crate) struct ContentStore {
     store: SharedContentStore,
+    #[cfg(test)]
+    pub(super) read_pause: Option<std::sync::Arc<ReadPause>>,
+}
+
+/// Per-store fault injection pauses the actual read future, never the pin implementation.
+/// 每个存储实例的故障注入暂停实际读取 future，不替换 pin 实现。
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct ReadPause {
+    pub enabled: std::sync::atomic::AtomicBool,
+    pub entered: tokio::sync::Notify,
+    pub resume: tokio::sync::Notify,
 }
 
 impl ContentStore {
@@ -30,6 +42,8 @@ impl ContentStore {
                 store: SharedContentStore::local(root)
                     .await
                     .map_err(storage_error)?,
+                #[cfg(test)]
+                read_pause: None,
             }),
             ContentStorage::S3 {
                 bucket,
@@ -46,6 +60,8 @@ impl ContentStore {
                     allow_http: *allow_http,
                 })
                 .map_err(storage_error)?,
+                #[cfg(test)]
+                read_pause: None,
             }),
         }
     }
@@ -79,6 +95,16 @@ impl ContentStore {
         let end = offset
             .checked_add(length)
             .ok_or_else(|| Status::out_of_range("Read range overflow"))?;
+        #[cfg(test)]
+        if let Some(pause) = &self.read_pause {
+            if pause
+                .enabled
+                .swap(false, std::sync::atomic::Ordering::AcqRel)
+            {
+                pause.entered.notify_one();
+                pause.resume.notified().await;
+            }
+        }
         self.store
             .read(&self.path(project, content), offset, end - offset)
             .await

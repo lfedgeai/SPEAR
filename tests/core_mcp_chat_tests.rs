@@ -45,6 +45,7 @@ fn host(config: Option<SpearletConfig>) -> DefaultHostApi {
         settings: Default::default(),
         global_environment: Default::default(),
         spearlet_config: config,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
 }

@@ -18,6 +18,7 @@ fn host(config: SpearletConfig, execution: &str) -> DefaultHostApi {
         settings: Default::default(),
         global_environment: Default::default(),
         spearlet_config: Some(config),
+        project_files: Default::default(),
         resource_pool: Default::default(),
     })
     .with_task_policy("task-phase5-contract".into(), Arc::new(Default::default()));
@@ -41,10 +42,11 @@ async fn call(domain: &FilesBuiltinDomain, tool: &str, args: Value) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg(feature = "sms-rustfs")]
 async fn project_fs_mcp_writes_directories_and_owner_isolation() {
     let (f, config, server) = Fixture::runtime().await;
     f.fs.settings(&f.admin, Some(true)).await.unwrap();
-    let domain = FilesBuiltinDomain::new(Some(config));
+    let domain = FilesBuiltinDomain::new(Some(config), Default::default());
     call(&domain, "files.mkdir", json!({"path":"/reports"})).await;
     let opened = call(
         &domain,
@@ -127,7 +129,7 @@ async fn project_fs_mcp_writes_directories_and_owner_isolation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn project_fs_mcp_rejects_identity_encoding_limits_and_readonly_writes() {
     let (_f, config, server) = Fixture::runtime().await;
-    let domain = FilesBuiltinDomain::new(Some(config.clone()));
+    let domain = FilesBuiltinDomain::new(Some(config.clone()), Default::default());
     assert_eq!(
         domain
             .call_tool(context("mcp"), "files.list", r#"{"path":"/","limit":65}"#)
@@ -149,9 +151,14 @@ async fn project_fs_mcp_rejects_identity_encoding_limits_and_readonly_writes() {
         })
         .is_empty());
     assert_eq!(
-        TaskFilesClient::new(Some(&config), Some("task-phase5-contract"), None)
-            .unwrap_err()
-            .code(),
+        TaskFilesClient::new(
+            Some(&config),
+            Some("task-phase5-contract"),
+            None,
+            Default::default()
+        )
+        .unwrap_err()
+        .code(),
         tonic::Code::PermissionDenied
     );
     for field in ["task_id", "project_id", "owner", "object_key"] {
@@ -201,10 +208,59 @@ async fn project_fs_mcp_rejects_identity_encoding_limits_and_readonly_writes() {
             .unwrap_err(),
         "length must not exceed 8192"
     );
+    // Node and content revisions are distinct public contracts, never compatibility aliases.
+    // 节点与内容版本是独立公开契约，绝不作为兼容别名。
+    for (args, expected) in [
+        (
+            json!({"path":"/input.bin","mode":"read","expected_content_revision":1}),
+            "Read requires expected_revision",
+        ),
+        (
+            json!({"path":"/input.bin","mode":"replace","expected_revision":1}),
+            "Write requires expected_content_revision",
+        ),
+    ] {
+        assert_eq!(
+            domain
+                .call_tool(context("mcp"), "files.open", &args.to_string())
+                .await
+                .unwrap_err(),
+            expected
+        );
+    }
+    #[cfg(not(feature = "sms-rustfs"))]
+    {
+        _f.fs.settings(&_f.admin, Some(true)).await.unwrap();
+        let client = TaskFilesClient::new(
+            Some(&config),
+            Some("task-phase5-contract"),
+            Some("no-upload"),
+            Default::default(),
+        )
+        .unwrap();
+        let error = client
+            .open("/no-upload", crate::proto::sms::FsOpenMode::Create, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+        assert_eq!(
+            error.message(),
+            "Direct writes require an S3 backend and sms-rustfs"
+        );
+    }
+    println!(
+        "UT_ALLOCATION {}",
+        json!({
+            "id":"allocation-185", "status":"not_applicable",
+            "source":"src/spearlet/task_files.rs:TaskFilesClient::open; src/spearlet/task_files/write.rs:begin_local",
+            "reason":"Mode dispatch introduces no capacity calculation. Begin constructs an empty Vec, append reserves only each actual returned base chunk; the configured limit is a rejection bound, not a preallocation size. capacity_tracks_payload_not_file_limit separately measures actual capacity for a fixed four-byte payload and limits 4/4096."
+        })
+    );
     server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg(feature = "sms-rustfs")]
 async fn project_fs_host_writes_pin_reads_and_abort_on_shutdown() {
     let (f, config, server) = Fixture::runtime().await;
     f.fs.settings(&f.admin, Some(true)).await.unwrap();
@@ -245,6 +301,7 @@ async fn project_fs_host_writes_pin_reads_and_abort_on_shutdown() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg(feature = "sms-rustfs")]
 async fn project_fs_host_failed_close_retries_same_handle_without_replay() {
     let (f, config, server) = Fixture::runtime().await;
     f.fs.settings(&f.admin, Some(true)).await.unwrap();
@@ -268,6 +325,7 @@ async fn project_fs_host_failed_close_retries_same_handle_without_replay() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[cfg(feature = "sms-rustfs")]
 async fn project_fs_host_owner_cleanup_survives_task_deletion_and_is_scoped() {
     let (f, config, server) = Fixture::runtime().await;
     f.fs.settings(&f.admin, Some(true)).await.unwrap();

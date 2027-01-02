@@ -68,12 +68,14 @@ async fn wait_for_rustfs(
 }
 
 #[tokio::test]
-#[ignore]
+#[ignore = "Requires Docker and rustfs/rustfs / 需要 Docker 和 rustfs/rustfs"]
 async fn e2e_rustfs_blob_store_round_trips_and_enforces_lifecycle() {
-    if !docker_available() {
-        eprintln!("Docker daemon not reachable, skipping RustFS E2E test");
-        return;
-    }
+    // Explicit selection must fail when prerequisites are absent.
+    // 显式选择此测试后，缺少前置条件必须失败。
+    assert!(
+        docker_available(),
+        "Docker daemon is required for RustFS E2E"
+    );
 
     let docker = clients::Cli::default();
     let image = GenericImage::new("rustfs/rustfs", "latest")
@@ -171,4 +173,21 @@ async fn e2e_rustfs_blob_store_round_trips_and_enforces_lifecycle() {
         store.get_blob_metadata(&created.key).await,
         Err(BlobStoreError::NotFound)
     ));
+}
+
+#[test]
+fn explicitly_selected_e2e_fails_without_docker() {
+    let empty_path = tempfile::tempdir().unwrap();
+    // Isolate PATH in the child, without changing the test runner's environment.
+    // 仅隔离子进程 PATH，不修改测试运行器的环境。
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "e2e_rustfs_blob_store_round_trips_and_enforces_lifecycle",
+            "--ignored",
+        ])
+        .env("PATH", empty_path.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(101), "{output:?}");
 }

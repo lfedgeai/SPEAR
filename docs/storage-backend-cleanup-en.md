@@ -74,8 +74,12 @@ native cache usage and RSS measurements must be reported separately.
 Backend-specific test helpers and imports are compiled only when RocksDB or
 RustFS tests need them, keeping Memory-only builds free of unused-helper warnings.
 
-AWS SDK remains solely for explicit RustFS bucket provisioning. `object_store`
-remains a dev dependency for independent S3 acceptance tests.
+AWS SDK remains for explicit RustFS bucket provisioning and the narrow
+[immutable upload adapter](../src/storage/content/upload.rs), gated by
+`sms-rustfs`. The adapter signs conditional PUT requests and checks verified
+SHA-256 through HEAD; it does not replace OpenDAL reads/deletes or own metadata.
+See the [distributed-write proposal](project-filesystem-distributed-write-en.md).
+`object_store` remains a dev dependency for independent S3 acceptance tests.
 
 ## Resource Measurement
 

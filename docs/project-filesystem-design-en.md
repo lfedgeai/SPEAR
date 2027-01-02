@@ -1,5 +1,7 @@
 # Project Virtual Filesystem Design
 
+> Distributed-write update: the original SMS-buffer architecture and validation results below are historical, not current acceptance claims. Durable controls, browser direct uploads and the shared Spearlet write runtime are connected; old server byte transports and buffers are removed. See [the RocksDB redesign](project-filesystem-distributed-write-en.md) and [current controls](project-filesystem-api-en.md) for current behavior and unfinished validation.
+
 > Current storage supports RocksDB (persistent) and Memory (volatile). References here to Sled/evmap, the old factory and legacy environment variables are historical, not executable configuration. See [backend consolidation](storage-backend-cleanup-en.md) for current commands, data protection and validation limits.
 
 Status: runtime entry points, legacy grant retirement, and indexed metadata are implemented. Current validation covers RocksDB metadata durability, Memory visibility/abort behavior, and isolated RustFS/S3 acceptance through the production content adapter. Remaining limits are recorded in [backend validation](./project-filesystem-validation-en.md) and [indexed metadata](./project-filesystem-indexes-en.md). Current APIs are documented in [ProjectFS Transport](./project-filesystem-api-en.md). [Chinese version](./project-filesystem-design-zh.md).
@@ -86,11 +88,16 @@ The [indexed metadata implementation](project-filesystem-indexes-en.md) replaces
 
 Content uses an independent directory or bucket/prefix, for example `project-fs/<project_id>/content/<content_id>`. Each publication uses a new content key rather than overwriting the current version. User paths are unrelated to storage keys.
 
-Serialize directory mutations and publication checks within each Project; do not hold the Project mutation lock during upload. Creating, renaming, moving a node, or deleting an empty directory changes one node key and its corresponding indexes in one batch, without rewriting descendants. Project deletion retains existing membership coordination and must also reject a nonempty filesystem or active write handles, preventing close from resurrecting a deleted Project.
+Coordinate mutations by file identity, sibling name, shared ancestors, quota and content identity; independent files within one Project can publish concurrently. Upload holds no metadata guards. Creating, renaming, moving a node, or deleting an empty directory changes one node key and its corresponding indexes in one batch, without rewriting descendants. Project deletion retains existing membership coordination and must also reject a nonempty filesystem or active write handles, preventing close from resurrecting a deleted Project. See [coordination implementation](./project-filesystem-distributed-write-en.md#19-p1-domain-coordination).
 
-The [KvStore](../src/storage/kv.rs) now provides a bounded mixed `apply_atomic` batch, not generic CAS or cross-store transactions. Its older default `batch_put` still writes entries individually and is not used for filesystem publication. Sled confirms the native batch with a flush; RocksDB uses synchronous WAL; memory/evmap remain explicitly volatile. Unknown acknowledgements require a successful `sync` barrier before subsequent metadata access, and GC also confirms prior writes. Owned membership/project guards survive request cancellation until native publication finishes. In-process locks do not support multiple SMS writers.
+The [KvStore](../src/storage/kv.rs) now provides a bounded mixed `apply_atomic` batch, not generic CAS or cross-store transactions. Its older default `batch_put` still writes entries individually and is not used for filesystem publication. Sled confirms the native batch with a flush; RocksDB uses synchronous WAL; memory/evmap remain explicitly volatile. Unknown acknowledgements require a successful `sync` barrier before subsequent metadata access, and GC also confirms prior writes. Owned membership/Task/domain guards survive request cancellation until native publication finishes. In-process locks do not support multiple SMS writers.
 
 ## 5. Write Handles, Buffers, And Append
+
+The following describes the still-active byte-write API. Internal durable sessions,
+policy epochs, upload/append pins and GC claims now exist, but distributed commit and
+transport wiring remain pending. Project deletion also rejects active durable sessions.
+See [P2 foundations](project-filesystem-distributed-write-en.md#20-p2-session-and-gc-foundations).
 
 Distinguish write modes explicitly rather than claiming equivalence to all POSIX flags:
 
@@ -122,15 +129,16 @@ Closing a write FD:
 
 1. Serialize operations on the handle, freeze the buffer, and prevent concurrent writes or duplicate independent submissions.
 2. Precheck identity, permissions, and version; upload content to a key dedicated to this operation.
-3. Acquire the Project mutation lock and recheck Project, parent/file identity, write permission, name, and base version.
-4. Save the file node's new content reference, size, versions, and close operation ID. This single-key publication switches visibility.
+3. Acquire membership, per-Task access (for Task callers), and ordered domain guards; revalidate their discovered resource set, Project, parent/file identity, write permission, name, and base content version.
+4. Atomically save the file node's content reference, size, versions, close operation ID, and changed indexes. This batch switches visibility; retain Task access through publication.
 5. Release buffer and FD after success; handle failure or unknown outcomes as below.
 
 Other handles see old content before close; newly created files are invisible. Closing a read FD only releases resources. Even when close uses multipart upload, it produces one content object, not a persistent chunk manifest.
 
 ### Failure, Retry, And Cancellation
 
-- When two writers modify the same base version, only one can publish; the other receives a conflict. Do not merge automatically or replay append against the latest version.
+- When two writers modify the same base `content_revision`, only one can publish; the other receives a conflict. Do not merge automatically or replay append against the latest version.
+- Rename and ancestor movement do not change the content baseline. Close uses the stable file ID and preserves the latest name/parent; deletion followed by recreation never rebinds an old writer. See [distributed-write implementation progress](project-filesystem-distributed-write-en.md).
 - A definite upload failure does not publish; a definite conflict preserves the current file. A KV error does not necessarily prove that the write did not happen: distinguish definite failures from unknown outcomes.
 - Network timeout does not mean submission failure. Retry with the same handle, close operation ID, and original version, without appending content again.
 - Report duplicate success only with matching submission evidence; `last_commit_id` is not an unlimited history. If later changes have replaced the record, or the node has been deleted, do not guess success or replay automatically.

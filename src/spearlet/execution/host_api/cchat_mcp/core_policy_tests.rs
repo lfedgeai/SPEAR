@@ -15,6 +15,7 @@ fn host(disabled: bool) -> DefaultHostApi {
         settings: Default::default(),
         global_environment: Default::default(),
         spearlet_config: None,
+        project_files: Default::default(),
         resource_pool: ResourcePoolConfig::default(),
     })
     .with_instance_id("agent-1".into())

@@ -27,7 +27,7 @@ Unchanged: RPC/HTTP contracts, KV keys and serialization, Objects/ProjectFS name
 | [tasks/domain.rs](../src/sms/tasks/domain.rs) | Groups TaskRegistry, repositories, and validation | Preserve this cohesive boundary |
 | [admin_credentials.rs](../src/sms/admin_credentials.rs) | Snapshot persistence, memory state, encryption, validation, and Watch | Currently a service/state object, not something to merely rename Repository |
 | [main.rs](../src/apps/sms/main.rs) | Creates one SMS service, shares Objects dependencies with HTTP/Admin, and manages listeners | Production already shares instances; do not claim every listener reopens databases |
-| [ProjectFS lifecycle](../src/sms/project_fs/lifecycle.rs) | Internally spawns a worker with a weak reference; index projectors have been replaced by [atomic commits](instance-execution-index-commits-en.md) | Weak references avoid one retention pattern but do not provide awaitable shutdown |
+| [ProjectFS lifecycle](../src/sms/project_fs/maintenance.rs) | Internally spawns a worker with a weak reference; index projectors have been replaced by [atomic commits](instance-execution-index-commits-en.md) | Weak references avoid one retention pattern but do not provide awaitable shutdown |
 
 `SmsProcessSharedState` currently groups only assignment, backend registry, and placement. Passing the same bundle to multiple full constructor calls does not also share other database handles, filesystem services, or worker loops.
 

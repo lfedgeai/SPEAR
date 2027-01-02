@@ -1,14 +1,60 @@
 # 代码覆盖率测试指南
 
-## 概述
+## 当前入口
 
-本文档介绍如何在 SPEAR Next 项目中进行代码覆盖率测试。代码覆盖率是衡量测试质量的重要指标，帮助我们了解代码的测试覆盖情况。
+覆盖率衡量执行过的代码，本身不能证明测试质量。当前 [B7 总账](project-filesystem-acceptance-2027-01-02-zh.md)分别记录后端、SDK、应用、共享 UI 与真实进程证据。
 
-## 工具选择
+使用已安装的 `cargo-llvm-cov 0.8.5` 和匹配的 `llvm-tools-preview`。脚本检查版本，前置条件缺失则失败；不安装工具、不回退到 tarpaulin、不删除旧报告、不吞失败。
 
-### 模块化重构后的可复现基线
+```bash
+make coverage                         # wasmi,rocksdb；完整 spear-next package
+make coverage COVERAGE_LANE=direct    # wasmi,rocksdb,sms-rustfs；完整 package
+make coverage-quick                   # 显式筛选 ProjectFS 相关测试
+make coverage coverage-html coverage-lcov  # 一次采集，导出三种格式
+bash scripts/coverage.sh default /tmp/spear-default-new
+bash scripts/coverage.sh direct /tmp/spear-direct-new
+bash scripts/quick-coverage.sh /tmp/spear-project-fs-new
+```
 
-先在两个前端目录分别运行 `npm ci`，然后从仓库根目录独立执行：
+显式输出目录必须不存在。未指定时，在 `COVERAGE_DIR` 下创建新目录（Make 默认 `target/coverage`）。每轮保存 `run.txt`、`exclusions.txt`、`summary.json`、`lcov.info` 和 `html/`。通过 `make coverage-open COVERAGE_REPORT=<实际-html-index>` 显式打开某一份报告。
+
+Wasmi 与 WasmEdge 互斥，不使用 `--all-features` 跑矩阵。`default` 和 `direct` 覆盖 `--lib --bins --tests`；`project-fs` 是筛选范围，不能代表全仓。一轮 `--no-report` 采集供三次 `report` 导出使用。[脚本契约](../tests/coverage_scripts_test.py)验证选择、失败传播和报告保留。
+
+feature 参数只用于采集。`report` 通过 package/lock 选择及导出选项复用已采集产物；首轮真实 B7 导出曾因传递仅用于编译的 feature 参数而失败，当时测试已通过。修正后脚本通过 11 项契约，包括清理失败和跨通道 profile 隔离。工具 0.8.5 生成的 HTML 首页位于本轮目录下的 `html/html/index.html`。
+
+`COVERAGE_BUILD_DIR` 可以复用兼容的本地依赖缓存，但必须由同一轮任务独占至采集及全部导出结束。每轮采集前执行 `cargo llvm-cov clean --locked --workspace`，移除工作区插桩产物和 profiles，保留依赖缓存及历史报告；清理失败立即停止。`run.txt` 记录构建目录及清理模式。共享缓存通道必须顺序执行，输出目录分别保留；单独使用 `--no-report` 会累积 profiles，不能隔离执行轮次。
+
+B7 早期共享缓存报告缺少上述清理，混入了其他 feature 通道的命中。Profile-only 清理修正了命中，但留下旧二进制的覆盖率映射：默认通道仍 emitted 仅 sms-rustfs 启用的 `storage/content/upload.rs`。Workspace 清理同时隔离分子和分母，只有 profile-only 清理不够。旧导出保留为历史证据，不能作为独立基线；只使用[验收总账](project-filesystem-acceptance-2027-01-02-zh.md)注明的最终复测结果。
+
+最终清单审计还排除由 cfg(test) 注册的 `tests_*` 目录和 `test_utils.rs`，不只处理传统 `tests/` 和 `*_tests.rs` 文件。这移除了此前计入的五个测试专用文件。排除契约明确保留 `upload_backend.rs` 等混合生产文件，其内联测试贡献仍是已披露的分母限制。
+
+## 分母
+
+- Rust 导出排除已知测试专用路径，但测试仍执行。混有生产/内联测试的文件仍计入，不宣称纯生产覆盖率。`exclusions.txt` 保存实际表达式。
+- 按源码路径累加覆盖行和可执行行后相除，不平均百分比。重命名或移动前后的比较保留逐文件清单。
+- LLVM region 不是 branch。本入口未采集 Rust 分支覆盖率。
+- SDK native 测试、Wasm guest 执行、harness 覆盖率和 daemon 覆盖率彼此独立。guest 或 daemon 行为测试通过不等于源码已插桩。
+- 前端包含应用 `src` 和 `packages/web-ui/src`，包括未导入的可执行文件；排除测试和类型声明。Vitest 使用共享源码规范路径并对 React、i18n 去重。
+- 应用与共享 UI 分开统计。Admin 和 Console 消费共享 UI 时 emitted 分母可能不同，不能直接相加或平均为 union。
+
+使用锁文件选定且已安装的依赖，串行运行两个应用：
+
+```bash
+COVERAGE_REPORT_DIR=/tmp/spear-admin-new npm --prefix web-admin run coverage -- src source-boundaries.test.ts --maxWorkers=2
+COVERAGE_REPORT_DIR=/tmp/spear-console-new npm --prefix web-console run coverage -- src source-boundaries.test.ts --maxWorkers=2
+```
+
+V8 导出 HTML、LCOV 和逐文件清单 `coverage-summary.json`。其中汇总项包含共享 UI，不是应用单独的百分比。
+
+## 门禁状态
+
+B7 未部署活动 coverage CI job 或百分比门禁。先稳定本地结果和分母，再增加渐进门禁。既有测试保持启用，前置条件缺失、采集失败或未测通道必须明确记录。下方历史 70/80/90 百分比只是旧建议/配置，不是已部署保证。
+
+## 历史基线
+
+### 早期模块化重构
+
+以下命令和数值记录早期模块化重构，早于 B7 特性矩阵、排除规则及共享 UI 清单。保留用于追溯，不作为当前复现入口：
 
 ```bash
 npm --prefix web-admin run coverage -- --maxWorkers=2
@@ -34,7 +80,7 @@ Rust 采用 LLVM 默认文件范围，**含参与编译的测试代码**，不�
 
 我们使用 `cargo-llvm-cov` 作为主要的代码覆盖率工具。它跨平台（macOS/Linux）可用，并与 LLVM 工具链集成良好。
 
-`cargo-tarpaulin` 仍然保留作为历史/备用方案（主要适用于 Linux 环境）。
+以下各节仅记录旧设置。`tarpaulin.toml` 保留为历史文件，维护中的脚本不再调用它。其阈值及下方已废弃命令不能作为当前流程使用。
 
 ### 安装 cargo-llvm-cov
 
@@ -43,7 +89,7 @@ cargo install cargo-llvm-cov
 rustup component add llvm-tools-preview
 ```
 
-## 配置文件
+## 历史配置
 
 ### tarpaulin.toml
 
@@ -94,7 +140,7 @@ verbose = true
 no-clean = false
 ```
 
-## 使用方法
+## 历史用法（已替代）
 
 ### 1. 快速覆盖率测试
 
@@ -129,7 +175,7 @@ cargo llvm-cov --workspace --all-features --html --output-dir target/coverage
 cargo llvm-cov --workspace --all-features --lcov --output-path target/coverage/lcov.info
 ```
 
-## 输出格式
+## 历史输出格式
 
 ### HTML 报告
 
@@ -148,7 +194,7 @@ tarpaulin 历史输出：
 
 - 位置：`target/coverage/tarpaulin-report.json`
 
-## Makefile 目标
+## 历史 Makefile 目标
 
 项目提供了以下 Makefile 目标：
 
@@ -169,7 +215,7 @@ make coverage-quick
 make clean-coverage
 ```
 
-## 脚本说明
+## 历史脚本说明
 
 ### scripts/quick-coverage.sh
 
@@ -188,9 +234,9 @@ make clean-coverage
 - 包含错误处理和日志记录
 - 生成汇总报告
 
-## 覆盖率目标
+## 历史覆盖率建议
 
-### 当前设置
+### 原有设置
 
 - **最小覆盖率阈值**：70%
 - **目标覆盖率**：80%+
@@ -231,7 +277,7 @@ make clean-coverage
 - 关注覆盖率趋势变化
 - 针对低覆盖率模块制定改进计划
 
-## 故障排除
+## 历史故障排除
 
 ### 常见问题
 
@@ -260,12 +306,12 @@ make clean-coverage
 - 排除不必要的文件和目录
 - 使用 `--skip-clean` 跳过清理步骤（调试时）
 
-## 集成到 CI/CD
+## CI/CD 状态
 
-参考 `.github/workflows/coverage.yml` 文件，了解如何在 GitHub Actions 中集成代码覆盖率测试。
+过去提到的 `.github/workflows/coverage.yml` 不是活动工作流。当前本地入口与 [E2E 工作流](../.github/workflows/e2e.yaml)用途不同，E2E 不代表覆盖率门禁。
 
 ## 相关资源
 
-- [cargo-tarpaulin 官方文档](https://github.com/xd009642/tarpaulin)
-- [Rust 测试指南](https://doc.rust-lang.org/book/ch11-00-testing.html)
-- [代码覆盖率最佳实践](https://martinfowler.com/bliki/TestCoverage.html)
+- [B7 验收与缺口](project-filesystem-acceptance-2027-01-02-zh.md)
+- [模块职责](module-owners-zh.md)
+- [E2E 测试](e2e-testing-zh.md)

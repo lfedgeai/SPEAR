@@ -31,9 +31,12 @@ fn file(parent: &str, name: &str) -> Node {
 /// 独立注入持久化记录，再通过真实仓储校验。
 async fn tree(nodes: Vec<Node>, depth: usize) -> Result<ProjectFsRepository, tonic::Status> {
     let kv = Arc::new(MemoryKvStore::new());
-    kv.put(&"project:fs:layout".into(), &b"indexed-v1".to_vec())
-        .await
-        .unwrap();
+    kv.put(
+        &"project:fs:layout".into(),
+        &b"distributed-write-v1".to_vec(),
+    )
+    .await
+    .unwrap();
     kv.put(
         &"project:fs:stats:p1".into(),
         &nodes.len().to_string().into_bytes(),
@@ -74,10 +77,13 @@ async fn tree(nodes: Vec<Node>, depth: usize) -> Result<ProjectFsRepository, ton
 }
 
 async fn guards() -> PublicationGuards {
-    (
-        Arc::new(tokio::sync::RwLock::new(())).read_owned().await,
-        Arc::new(tokio::sync::Mutex::new(())).lock_owned().await,
-    )
+    PublicationGuards {
+        _membership: Arc::new(tokio::sync::RwLock::new(())).read_owned().await,
+        _domains: super::domain_locks::DomainLocks::default()
+            .acquire("p1", &Default::default())
+            .await,
+        _task_access: None,
+    }
 }
 
 #[test]
@@ -86,10 +92,22 @@ fn project_fs_config_rejects_invalid_limits_and_storage() {
     defaults.validate().unwrap();
     assert_eq!(defaults.max_write_buffer_bytes, 16 * 1024 * 1024);
     let mut invalid = defaults.clone();
-    invalid.max_write_buffer_bytes = defaults.max_total_buffer_bytes + 1;
-    assert_eq!(
-        invalid.validate().unwrap_err().code(),
-        Code::InvalidArgument
+    // Limits must be nonzero and representable by byte collections.
+    // 限额必须非零，且可由字节集合表示。
+    for limit in [0, isize::MAX as usize + 1] {
+        invalid.max_write_buffer_bytes = limit;
+        assert_eq!(
+            invalid.validate().unwrap_err().code(),
+            Code::InvalidArgument
+        );
+    }
+    invalid.max_write_buffer_bytes = isize::MAX as usize;
+    invalid.validate().unwrap();
+    assert!(
+        serde_json::from_value::<ProjectFsConfig>(serde_json::json!({
+            "max_total_buffer_bytes": 128
+        }))
+        .is_err()
     );
     for depth in [0, 33] {
         invalid = defaults.clone();
@@ -111,11 +129,27 @@ fn project_fs_config_rejects_invalid_limits_and_storage() {
         invalid.validate().unwrap_err().code(),
         Code::InvalidArgument
     );
+    println!(
+        "UT_ALLOCATION {}",
+        serde_json::json!({
+            "id":"allocation-34", "status":"not_applicable",
+            "source":"src/sms/project_fs/config.rs:ProjectFsConfig",
+            "reason":"Only scalar size/count/deadline declarations change; the removed total-buffer setting performs no allocation. Runtime buffers are separately measured against actual payload bytes."
+        })
+    );
+    println!(
+        "UT_ALLOCATION {}",
+        serde_json::json!({
+            "id":"allocation-35", "status":"not_applicable",
+            "source":"src/sms/project_fs/config.rs:ProjectFsConfig::default/validate",
+            "reason":"Default limits and validation compare scalar integers; they never allocate or reserve buffers from those values. The unchanged default storage root is a fixed string. Byte collection capacity is measured in the Spearlet buffer tests."
+        })
+    );
     // Cargo declarations do not size runtime collections / Cargo 声明不是运行时集合容量计算。
     for (id, source) in [
-        ("allocation-32", "Cargo.toml:16"),
-        ("allocation-33", "Cargo.toml:100"),
-        ("allocation-34", "Cargo.toml:143"),
+        ("cargo-declarations-32", "Cargo.toml:16"),
+        ("cargo-declarations-33", "Cargo.toml:100"),
+        ("cargo-declarations-34", "Cargo.toml:143"),
     ] {
         println!(
             "UT_ALLOCATION {}",
@@ -234,13 +268,17 @@ async fn project_fs_repository_reopens_and_renames_without_rewriting_children() 
     repo.initialize().await.unwrap();
     let mut parent = directory("", "docs");
     let child = file(&parent.id, "intro.md");
-    repo.save("p1", &parent, guards().await).await.unwrap();
-    repo.save("p1", &child, guards().await).await.unwrap();
+    repo.create_node("p1", &parent, guards().await)
+        .await
+        .unwrap();
+    repo.create_node("p1", &child, guards().await)
+        .await
+        .unwrap();
     let key = format!("project:fs:node:p1:{}", child.id);
     let child_before = kv.get(&key).await.unwrap();
     parent.name = "manuals".into();
     parent.bump().unwrap();
-    repo.save("p1", &parent, guards().await).await.unwrap();
+    repo.move_node("p1", &parent, guards().await).await.unwrap();
     assert_eq!(kv.get(&key).await.unwrap(), child_before);
     let reopened = ProjectFsRepository::new(kv, ProjectFsConfig::default());
     reopened.initialize().await.unwrap();
@@ -268,13 +306,13 @@ async fn project_fs_repository_fails_closed_on_corruption_and_node_limit() {
     };
     let repo = ProjectFsRepository::new(kv.clone(), config);
     repo.initialize().await.unwrap();
-    repo.save("p1", &directory("", "a"), guards().await)
+    repo.create_node("p1", &directory("", "a"), guards().await)
         .await
         .unwrap();
     // Enforce quota before publication, then separately reject corrupt persisted counts.
     // 发布前执行配额限制，再独立验证损坏的持久化计数会被拒绝。
     assert_eq!(
-        repo.save("p1", &directory("", "b"), guards().await)
+        repo.create_node("p1", &directory("", "b"), guards().await)
             .await
             .unwrap_err()
             .code(),

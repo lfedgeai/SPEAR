@@ -1,15 +1,13 @@
-//! Bounded binary transfers and explicit close / 有界二进制传输与显式 close。
+//! Read-only snapshot HTTP transport / 只读快照 HTTP 传输。
 use super::project_fs_admin::{api_error, identity, request, ApiError};
 use crate::{proto::sms::*, sms::gateway::GatewayState};
 use axum::{
-    body::Bytes,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::header,
     routing::{delete, get, post},
     Json, Router,
 };
 use serde::Deserialize;
-use std::time::Duration;
 
 pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
@@ -20,11 +18,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route(
             "/admin/api/projects/{project_id}/fs/handles/{handle_id}/data",
-            get(read).put(write),
-        )
-        .route(
-            "/admin/api/projects/{project_id}/fs/handles/{handle_id}/close",
-            post(close),
+            get(read),
         )
         .layer(DefaultBodyLimit::max(65536))
 }
@@ -33,9 +27,6 @@ pub(super) fn routes() -> Router<GatewayState> {
 #[serde(rename_all = "snake_case")]
 enum OpenMode {
     Read,
-    Create,
-    Replace,
-    Append,
 }
 
 #[derive(Deserialize)]
@@ -53,12 +44,6 @@ struct ReadQuery {
     length: u32,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WriteQuery {
-    offset: u64,
-}
-
 fn handle(project: String, handle_id: String) -> FsHandleRequest {
     FsHandleRequest {
         identity: identity(project),
@@ -73,9 +58,6 @@ async fn open(
 ) -> Result<Json<FsOpenResponse>, ApiError> {
     let mode = match body.mode {
         OpenMode::Read => FsOpenMode::Read,
-        OpenMode::Create => FsOpenMode::Create,
-        OpenMode::Replace => FsOpenMode::Replace,
-        OpenMode::Append => FsOpenMode::Append,
     };
     state
         .project_fs_client
@@ -115,48 +97,6 @@ async fn read(
         ],
         data,
     ))
-}
-
-async fn write(
-    State(state): State<GatewayState>,
-    Path((project, id)): Path<(String, String)>,
-    Query(query): Query<WriteQuery>,
-    data: Bytes,
-) -> Result<Json<FsWriteResponse>, ApiError> {
-    state
-        .project_fs_client
-        .clone()
-        .write(request(FsWriteRequest {
-            handle: Some(handle(project, id)),
-            offset: query.offset,
-            data: data.to_vec(),
-        }))
-        .await
-        .map(|r| Json(r.into_inner()))
-        .map_err(api_error)
-}
-
-async fn close(
-    State(state): State<GatewayState>,
-    Path((project, id)): Path<(String, String)>,
-) -> Result<Json<FsEntry>, ApiError> {
-    // Uploads have a separate deadline; timeout is an unknown result, not an abort.
-    // 上传使用独立截止时间；超时表示结果未知，不代表取消。
-    let mut req = tonic::Request::new(handle(project, id));
-    req.set_timeout(Duration::from_secs(
-        state
-            .config
-            .project_fs
-            .close_timeout_secs
-            .saturating_add(10),
-    ));
-    state
-        .project_fs_client
-        .clone()
-        .close(req)
-        .await
-        .map(|r| Json(r.into_inner()))
-        .map_err(api_error)
 }
 
 async fn abort(
